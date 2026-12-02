@@ -247,10 +247,10 @@ def get_version() -> str:
 ################################################################################
 
 
-SOFTWARE_VERSION = "-DSW_VERSION=vX.X.X"
-SOFTWARE_REVISION = "-DSW_REV=0"
-SOFTWARE_REVISION_SHORT = "-DSW_REV_SHORT=0"
-SOFTWARE_BRANCH = "-DSW_BRANCH=unknown"
+software_version = "-DSW_VERSION=vX.X.X"
+software_revision = "-DSW_REV=0"
+software_revision_short = "-DSW_REV_SHORT=0"
+software_branch = "-DSW_BRANCH=unknown"
 
 # Update GIT version information from git if git is installed and sandbox contains a repository.
 if shutil.which("git") is None:
@@ -258,10 +258,10 @@ if shutil.which("git") is None:
 elif run_git(["rev-parse",  "--is-inside-work-tree"]) is None:
     print("Project is without git repository, cannot determine versions and branches.")
 else:
-    SOFTWARE_VERSION = "-DSW_VERSION=" + get_version()
-    SOFTWARE_REVISION = "-DSW_REV=" + get_git_revision_hash()
-    SOFTWARE_REVISION_SHORT = "-DSW_REV_SHORT=" + get_git_revision_short_hash()
-    SOFTWARE_BRANCH = "-DSW_BRANCH=" + get_current_git_branch()
+    software_version = "-DSW_VERSION=" + get_version()
+    software_revision = "-DSW_REV=" + get_git_revision_hash()
+    software_revision_short = "-DSW_REV_SHORT=" + get_git_revision_short_hash()
+    software_branch = "-DSW_BRANCH=" + get_current_git_branch()
 
     print("Software version       : " + get_version())
     print("Software revision long : " + get_git_revision_hash())
@@ -269,5 +269,5 @@ else:
     print("Software branch        : " + get_current_git_branch())
 
 # pylint: disable=undefined-variable
-env.Append(BUILD_FLAGS=[SOFTWARE_VERSION, SOFTWARE_REVISION,
-           SOFTWARE_REVISION_SHORT, SOFTWARE_BRANCH])  # type: ignore
+env.Append(BUILD_FLAGS=[software_version, software_revision,
+           software_revision_short, software_branch])  # type: ignore
