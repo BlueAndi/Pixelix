@@ -12,6 +12,7 @@
 - [GrabViaRestPlugin examples](#grabviarestplugin-examples)
   - [Bitcoin price in US$](#bitcoin-price-in-us)
   - [Github repository stargazers](#github-repository-stargazers)
+  - [GitHub Copilot usage](#github-copilot-usage)
   - [NINA - Warnings](#nina---warnings)
   - [Shelly PlugS - Power consumption](#shelly-plugs---power-consumption)
 - [Issues, Ideas And Bugs](#issues-ideas-and-bugs)
@@ -310,6 +311,77 @@ No additional manipulation of the value shall take place.
 Example result: ```321 stars```
 
 Find the complete plugin configuration in [githubStargazers.json](./rest/githubStargazers.json).
+
+### GitHub Copilot usage
+
+The used share of the GitHub Copilot premium requests is derived from the (undocumented) endpoint `https://api.github.com/copilot_internal/user`. It returns among other things:
+
+```json
+{
+    "quota_snapshots": {
+        "premium_interactions": {
+            "entitlement": 300,
+            "percent_remaining": 62.5,
+            "unlimited": false
+        }
+    }
+}
+```
+
+**Note:** The endpoint requires an `Authorization` header with a GitHub token and GitHub rejects requests without a `User-Agent`. Both are configured with the optional `headers` object of the plugin (see below). A classic personal access token with the scope `read:user` is sufficient. Create it at https://github.com/settings/tokens (Developer settings → Personal access tokens → Tokens (classic)). The token is stored in plain text in the plugin configuration and is readable via the REST API of the device. The endpoint is not part of the official GitHub API and may change.
+
+The additional request headers are configured as JSON object with header name and value.
+
+```json
+{
+    "headers": {
+        "Authorization": "token <your-github-token>",
+        "User-Agent": "Pixelix",
+        "Accept": "application/json"
+    }
+}
+```
+
+The filter is used to identify the value of interest.
+
+```json
+    "filter": {
+        "quota_snapshots": {
+            "premium_interactions": {
+                "percent_remaining": true
+            }
+        }
+    }
+```
+
+The github icon is chosen.
+
+```json
+{
+    "iconFileName": "/configuration/github.bmp"
+}
+```
+
+The format specifies how the usage will be shown. The percent sign must be escaped.
+
+```json
+{
+    "format": "%.0f %%"
+}
+```
+
+The API provides the remaining share, so it is converted to the used share: `value * -1 + 100`.
+
+```json
+{
+    "multiplier": -1,
+    "offset": 100
+}
+```
+
+Example result: ```38 %```
+
+Find the complete plugin configuration in [githubCopilotUsage.json](./rest/githubCopilotUsage.json).
 
 ### NINA - Warnings
 
