@@ -181,6 +181,11 @@ void HttpServiceWorker::performHttpRequest(const WorkerRequest& request, WorkerR
 
             LOG_DEBUG("HTTP client connected.");
 
+            for (const std::pair<String, String>& header : request.headers)
+            {
+                httpClient.addHeader(header.first, header.second);
+            }
+
             switch (request.method)
             {
             case HTTP_METHOD_GET:

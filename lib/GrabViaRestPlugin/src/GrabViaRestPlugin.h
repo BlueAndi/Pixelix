@@ -79,6 +79,7 @@ public:
         m_method("GET"),
         m_url(),
         m_filter(1024U),
+        m_headers(),
         m_iconFileName(),
         m_format("%s"),
         m_delimiter("::"),
@@ -300,6 +301,7 @@ private:
     String                   m_method;          /**< HTTP method. */
     String                   m_url;             /**< REST URL. */
     PsramJsonDocument        m_filter;          /**< Filter used for the response in JSON format. */
+    HttpHeaders              m_headers;         /**< Additional HTTP request headers. */
     String                   m_iconFileName;    /**< Icon file name. */
     String                   m_format;          /**< Format used to embed the retrieved filtered value. */
     String                   m_delimiter;       /**< Delimiter is used in case several values shall be shown, because of an JSON array. */

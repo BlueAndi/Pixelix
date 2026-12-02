@@ -110,7 +110,8 @@
     "temperature": true
 }
 </code></p>
-                <p><a href="https://github.com/BlueAndi/Pixelix/tree/Development/doc/grabConfigs/rest" target="_blank">Configuration examples</a> may help to configure.</p>
+                <p><a href="https://github.com/BlueAndi/Pixelix/tree/master/doc/grabConfigs/rest" target="_blank">Configuration examples</a> may help to configure.</p>
+                <p>The data is requested from the server every 2 minutes. If a request fails, a "?" is shown and it is retried after 10 seconds.</p>
                 <p>You decide how the result looks. Click into the format field and the tag editor opens: place the value as text or as number, add a unit, colors and alignment, and check the result in the preview.</p>
                 <p>A number is shown with "%f", e.g. "%.1f" for one decimal, anything else with "%s". Multiplier and offset are applied to numbers only.</p>
                 <h2>Configuration</h2>
@@ -121,6 +122,16 @@
                             <label class="form-label" for="pluginAlias">Plugin:</label>
                             <select class="form-select" id="pluginAlias" size="1">
                             </select>
+                        </div>
+                        <div class="form-group mb-3">
+                            <label class="form-label">Configuration file:</label>
+                            <div class="input-group">
+                                <button class="btn btn-outline-primary" type="button" id="btnConfigLoad">Load...</button>
+                                <button class="btn btn-outline-primary" type="button" id="btnConfigSave">Save...</button>
+                            </div>
+                            <input class="d-none" type="file" id="configFile" accept=".json,application/json" />
+                            <small class="form-text">Load a JSON configuration file into the form, e.g. one of the <a href="https://github.com/BlueAndi/Pixelix/tree/master/doc/grabConfigs/rest" target="_blank">configuration examples</a>, or
+                                save the current form as JSON file. Loading does not change the device, press "Update" afterwards.</small>
                         </div>
                         <div class="form-group mb-3">
                             <label class="form-label" for="method">Method:</label>
@@ -137,7 +148,7 @@
                         </div>
                         <div class="form-group mb-3">
                             <label class="form-label" for="filter">Filter:</label>
-                            <input class="form-control" type="text" id="filter" name="filter" value="null" size="80" />
+                            <textarea class="form-control font-monospace" id="filter" name="filter" rows="4" spellcheck="false">null</textarea>
                             <small class="form-text">Filter to identify the value in the JSON response. See details in <a href="https://arduinojson.org/news/2020/03/22/version-6-15-0/" target="_blank">ArduinoJson 6.15: Filtering done
                                     right</a> chapter.</small>
                         </div>
@@ -164,6 +175,11 @@
                             <label class="form-label" for="offset">Offset:</label>
                             <input class="form-control" type="number" id="offset" name="offset" value="0" />
                             <small class="form-text">Number which is added to a number value. Not used for string values.</small>
+                        </div>
+                        <div class="form-group mb-3">
+                            <label class="form-label" for="headers">Headers:</label>
+                            <textarea class="form-control font-monospace" id="headers" name="headers" rows="4" spellcheck="false">{}</textarea>
+                            <small class="form-text">Additional HTTP request headers as JSON object, e.g. {"Authorization": "token &lt;token&gt;", "User-Agent": "Pixelix"}. Note, they are stored in plain text on the device.</small>
                         </div>
                         <div class="form-check mb-3">
                             <input class="form-check-input" type="checkbox" id="scrollIcon" name="scrollIcon" value="0" />
@@ -378,6 +394,40 @@
                 }
             }
 
+            /**
+             * Format a filter for the input field. The device provides it as JSON string.
+             * @param {string|object} filter Filter as JSON string or object.
+             * @returns {string} Indented JSON, or the unchanged text if it is not valid JSON.
+             */
+            function formatFilter(filter) {
+                let text = "string" === typeof filter ? filter : JSON.stringify(filter);
+
+                try {
+                    text = JSON.stringify(JSON.parse(text), null, 4);
+                } catch {
+                    /* Keep the text as it is. */
+                }
+
+                return text;
+            }
+
+            /**
+             * Minify the filter text, which is sent to the device. Invalid JSON is sent unchanged.
+             * @param {string} text Filter text of the input field.
+             * @returns {string} Minified JSON.
+             */
+            function compactFilter(text) {
+                let result = text;
+
+                try {
+                    result = JSON.stringify(JSON.parse(text));
+                } catch {
+                    /* Keep the text as it is. */
+                }
+
+                return result;
+            }
+
             async function getConfig(pluginAlias) {
                 disableUI();
                 try {
@@ -389,12 +439,13 @@
                     /* The device handles the method case insensitive. */
                     document.getElementById("method").value = rsp.data.method.toUpperCase();
                     document.getElementById("url").value = rsp.data.url;
-                    document.getElementById("filter").value = JSON.stringify(rsp.data.filter);
+                    document.getElementById("filter").value = formatFilter(rsp.data.filter);
                     document.getElementById("iconFileName").value = rsp.data.iconFileName ?? "";
                     document.getElementById("format").value = rsp.data.format;
                     document.getElementById("multiplier").value = rsp.data.multiplier;
                     document.getElementById("offset").value = rsp.data.offset;
                     document.getElementById("scrollIcon").checked = rsp.data.scrollIcon;
+                    document.getElementById("headers").value = JSON.stringify(rsp.data.headers ?? {}, null, 4);
                 } catch (rsp) {
                     alert("Failed: " + utils.getErrorMsg(rsp));
                 } finally {
@@ -402,10 +453,125 @@
                 }
             }
 
+            /**
+             * Parse the headers input. An empty input means no headers.
+             * @returns {object} Headers as name/value pairs.
+             * @throws {Error} If the input is not a JSON object with string values.
+             */
+            function parseHeaders() {
+                const text = document.getElementById("headers").value.trim();
+                let headers = {};
+
+                if ("" !== text) {
+                    headers = JSON.parse(text);
+
+                    if ((null === headers) || ("object" !== typeof headers) || Array.isArray(headers) ||
+                        Object.values(headers).some((value) => "string" !== typeof value)) {
+                        throw new Error("Headers must be a JSON object with string values.");
+                    }
+                }
+
+                return headers;
+            }
+
+            /**
+             * Fill the form with a configuration. Keys which are not available are left unchanged.
+             * @param {object} cfg Configuration, e.g. loaded from a file.
+             */
+            function applyConfig(cfg) {
+                const textFields = ["url", "iconFileName", "format", "multiplier", "offset"];
+
+                if ("string" === typeof cfg.method) {
+                    document.getElementById("method").value = cfg.method.toUpperCase();
+                }
+
+                textFields.forEach((id) => {
+                    if (undefined !== cfg[id]) {
+                        document.getElementById(id).value = cfg[id];
+                    }
+                });
+
+                if (undefined !== cfg.filter) {
+                    document.getElementById("filter").value = formatFilter(cfg.filter);
+                }
+
+                if ("boolean" === typeof cfg.scrollIcon) {
+                    document.getElementById("scrollIcon").checked = cfg.scrollIcon;
+                }
+
+                if (undefined !== cfg.headers) {
+                    document.getElementById("headers").value = JSON.stringify(cfg.headers, null, 4);
+                }
+            }
+
+            /**
+             * Get the configuration of the form.
+             * @returns {object} Configuration, the same format as the configuration examples.
+             * @throws {Error} If the filter or the headers are invalid.
+             */
+            function collectConfig() {
+                const filterText = document.getElementById("filter").value;
+
+                return {
+                    method: document.getElementById("method").value,
+                    url: document.getElementById("url").value,
+                    filter: JSON.parse(filterText),
+                    iconFileName: document.getElementById("iconFileName").value,
+                    format: document.getElementById("format").value,
+                    multiplier: Number.parseFloat(document.getElementById("multiplier").value),
+                    offset: Number.parseFloat(document.getElementById("offset").value),
+                    scrollIcon: document.getElementById("scrollIcon").checked,
+                    headers: parseHeaders()
+                };
+            }
+
+            function loadConfigFile(file) {
+                const reader = new FileReader();
+
+                reader.addEventListener("load", () => {
+                    try {
+                        const cfg = JSON.parse(reader.result);
+
+                        if ((null === cfg) || ("object" !== typeof cfg) || Array.isArray(cfg)) {
+                            throw new Error("The file does not contain a JSON object.");
+                        }
+
+                        applyConfig(cfg);
+                    } catch (error) {
+                        alert("Failed to load configuration: " + error.message);
+                    }
+                });
+
+                reader.addEventListener("error", () => {
+                    alert("Failed to read the file.");
+                });
+
+                reader.readAsText(file);
+            }
+
+            function saveConfigFile() {
+                try {
+                    const content = JSON.stringify(collectConfig(), null, 4) + "\n";
+                    const link = document.createElement("a");
+                    const url = URL.createObjectURL(new Blob([content], { type: "application/json" }));
+
+                    link.href = url;
+                    link.download = "grabViaRestConfig.json";
+                    document.body.append(link);
+                    link.click();
+                    link.remove();
+                    URL.revokeObjectURL(url);
+                } catch (error) {
+                    alert("Failed to save configuration: " + error.message);
+                }
+            }
+
             async function setConfig(pluginAlias) {
                 disableUI();
 
                 try {
+                    const headers = parseHeaders();
+
                     await utils.makeRequest({
                         method: "POST",
                         url: restClient.getBaseUri() + "/display/plugin/" + pluginAlias + "/grabConfig",
@@ -413,12 +579,13 @@
                         parameter: {
                             method: document.getElementById("method").value,
                             url: document.getElementById("url").value,
-                            filter: document.getElementById("filter").value,
+                            filter: compactFilter(document.getElementById("filter").value),
                             iconFileName: document.getElementById("iconFileName").value,
                             format: document.getElementById("format").value,
                             multiplier: document.getElementById("multiplier").value,
                             offset: document.getElementById("offset").value,
-                            scrollIcon: document.getElementById("scrollIcon").checked
+                            scrollIcon: document.getElementById("scrollIcon").checked,
+                            headers: JSON.stringify(headers)
                         }
                     });
                     alert("Ok.");
@@ -433,6 +600,23 @@
                 menu.addSubMenu(menu.data, "Plugins", pluginSubMenu);
                 menu.addSubMenu(menu.data, "Services", serviceSubMenu);
                 menu.create("menu", menu.data);
+
+                document.getElementById("btnConfigLoad").addEventListener("click", () => {
+                    document.getElementById("configFile").click();
+                });
+
+                document.getElementById("configFile").addEventListener("change", (event) => {
+                    const file = event.target.files[0];
+
+                    if (undefined !== file) {
+                        loadConfigFile(file);
+                    }
+
+                    /* Allow to load the same file again. */
+                    event.target.value = "";
+                });
+
+                document.getElementById("btnConfigSave").addEventListener("click", saveConfigFile);
 
                 /* Wire up event handlers. */
                 document.querySelectorAll("input[name='iconZoomOptions']").forEach((el) => {

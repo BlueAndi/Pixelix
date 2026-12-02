@@ -146,10 +146,11 @@ public:
      *
      * @param[in] url                 URL
      * @param[in] preProcessCallback  PreProcessCallback which will be called by the RestService to filter the received date.
+     * @param[in] headers             Optional additional request headers.
      *
      * @return If request is successful sent, it will return a valid restId otherwise it will return INVALID_REST_ID.
      */
-    uint32_t get(const String& url, PreProcessCallback preProcessCallback);
+    uint32_t get(const String& url, PreProcessCallback preProcessCallback, const HttpHeaders& headers = HttpHeaders());
 
     /**
      * Send POST request to host.
@@ -158,10 +159,11 @@ public:
      * @param[in] preProcessCallback  PreProcessCallback which will be called by the RestService to filter the received date.
      * @param[in] payload             Payload, which is copied by the underlying HTTP service.
      * @param[in] size                Payload size in byte
+     * @param[in] headers             Optional additional request headers.
      *
      * @return If request is successful sent, it will return a valid restId otherwise it will return INVALID_REST_ID.
      */
-    uint32_t post(const String& url, PreProcessCallback preProcessCallback, const uint8_t* payload = nullptr, size_t size = 0U);
+    uint32_t post(const String& url, PreProcessCallback preProcessCallback, const uint8_t* payload = nullptr, size_t size = 0U, const HttpHeaders& headers = HttpHeaders());
 
     /**
      * Send POST request to host.
@@ -249,7 +251,7 @@ private:
         uint32_t           restId;             /**< Used to identify plugin in RestService. */
         PreProcessCallback preProcessCallback; /**< Individual callback called when response arrives. */
         String             url;                /**< URL to be called. */
-
+        HttpHeaders        headers;            /**< Additional HTTP request headers. */
         /**
          * Data parameters, only valid for REQUEST_ID_POST.
          */
@@ -267,6 +269,7 @@ private:
             restId(INVALID_REST_ID),
             preProcessCallback(nullptr),
             url(),
+            headers(),
             data{ nullptr, 0U }
         {
         }
@@ -298,6 +301,7 @@ private:
             restId(other.restId),
             preProcessCallback(std::move(other.preProcessCallback)),
             url(std::move(other.url)),
+            headers(std::move(other.headers)),
             data{ other.data.data, other.data.size }
         {
             other.data.data = nullptr;
@@ -319,6 +323,7 @@ private:
                 restId             = other.restId;
                 preProcessCallback = std::move(other.preProcessCallback);
                 url                = std::move(other.url);
+                headers            = std::move(other.headers);
                 data               = other.data;
 
                 other.data.data    = nullptr;

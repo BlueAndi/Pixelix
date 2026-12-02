@@ -107,7 +107,7 @@ bool GrabViaRestPlugin::setTopic(const String& topic, const JsonObjectConst& val
 
     if (true == topic.equals(TOPIC_CONFIG))
     {
-        const size_t      JSON_DOC_SIZE = Json::getJsonSize(1024U);
+        const size_t      JSON_DOC_SIZE = Json::getJsonSize(2048U);
         PsramJsonDocument jsonDoc(JSON_DOC_SIZE);
         JsonObject        jsonCfg          = jsonDoc.to<JsonObject>();
         JsonVariantConst  jsonMethod       = value["method"];
@@ -118,6 +118,7 @@ bool GrabViaRestPlugin::setTopic(const String& topic, const JsonObjectConst& val
         JsonVariantConst  jsonMultiplier   = value["multiplier"];
         JsonVariantConst  jsonOffset       = value["offset"];
         JsonVariantConst  jsonScrollIcon   = value["scrollIcon"];
+        JsonVariantConst  jsonHeaders      = value["headers"];
 
         /* The received configuration may not contain all single key/value pair.
          * Therefore read first the complete internal configuration and
@@ -206,6 +207,32 @@ bool GrabViaRestPlugin::setTopic(const String& topic, const JsonObjectConst& val
         {
             jsonCfg["offset"] = jsonOffset.as<float>();
             isSuccessful      = true;
+        }
+
+        if (false == jsonHeaders.isNull())
+        {
+            if (true == jsonHeaders.is<JsonObjectConst>())
+            {
+                jsonCfg["headers"] = jsonHeaders.as<JsonObjectConst>();
+                isSuccessful       = true;
+            }
+            else if (true == jsonHeaders.is<String>())
+            {
+                /* Received as string, e.g. in case of a REST request with form encoded parameters. */
+                const size_t         JSON_DOC_HEADERS_SIZE = Json::getJsonSize(1024U);
+                PsramJsonDocument    jsonDocHeaders(JSON_DOC_HEADERS_SIZE);
+                DeserializationError result = deserializeJson(jsonDocHeaders, jsonHeaders.as<const char*>());
+
+                if ((DeserializationError::Ok == result) && (true == jsonDocHeaders.is<JsonObjectConst>()))
+                {
+                    jsonCfg["headers"] = jsonDocHeaders.as<JsonObjectConst>();
+                    isSuccessful       = true;
+                }
+            }
+            else
+            {
+                ;
+            }
         }
 
         /* The scroll behaviour may be received as string, e.g. in case of a
@@ -430,6 +457,13 @@ void GrabViaRestPlugin::getConfiguration(JsonObject& jsonCfg) const
     jsonCfg["multiplier"]   = m_multiplier;
     jsonCfg["offset"]       = m_offset;
     jsonCfg["scrollIcon"]   = m_view.isIconScrolling();
+
+    JsonObject jsonHeaders  = jsonCfg["headers"].to<JsonObject>();
+
+    for (const std::pair<String, String>& header : m_headers)
+    {
+        jsonHeaders[header.first] = header.second;
+    }
 }
 
 bool GrabViaRestPlugin::setConfiguration(const JsonObjectConst& jsonCfg)
@@ -443,6 +477,7 @@ bool GrabViaRestPlugin::setConfiguration(const JsonObjectConst& jsonCfg)
     JsonVariantConst jsonMultiplier   = jsonCfg["multiplier"];
     JsonVariantConst jsonOffset       = jsonCfg["offset"];
     JsonVariantConst jsonScrollIcon   = jsonCfg["scrollIcon"];
+    JsonVariantConst jsonHeaders      = jsonCfg["headers"];
 
     if (false == jsonMethod.is<String>())
     {
@@ -451,6 +486,10 @@ bool GrabViaRestPlugin::setConfiguration(const JsonObjectConst& jsonCfg)
     else if (false == jsonUrl.is<String>())
     {
         LOG_WARNING("JSON URL not found or invalid type.");
+    }
+    else if ((false == jsonHeaders.isNull()) && (false == jsonHeaders.is<JsonObjectConst>()))
+    {
+        LOG_WARNING("JSON headers invalid type.");
     }
     else if ((false == jsonFilter.is<String>()) &&
              (false == jsonFilter.is<JsonObjectConst>()) &&
@@ -486,6 +525,26 @@ bool GrabViaRestPlugin::setConfiguration(const JsonObjectConst& jsonCfg)
         m_offset                                   = jsonOffset.as<float>();
 
         setFilter(jsonFilter);
+
+        /* The headers are optional to stay compatible with a configuration,
+         * which was stored before they were introduced.
+         */
+        m_headers.clear();
+
+        if (true == jsonHeaders.is<JsonObjectConst>())
+        {
+            for (JsonPairConst header : jsonHeaders.as<JsonObjectConst>())
+            {
+                if (true == header.value().is<String>())
+                {
+                    m_headers.emplace_back(String(header.key().c_str()), header.value().as<String>());
+                }
+                else
+                {
+                    LOG_WARNING("JSON header %s ignored, value is not a string.", header.key().c_str());
+                }
+            }
+        }
 
         if (m_iconFileName != newIconFileName)
         {
@@ -552,7 +611,7 @@ bool GrabViaRestPlugin::startHttpRequest()
     {
         if (true == m_method.equalsIgnoreCase("GET"))
         {
-            m_dynamicRestId = RestService::getInstance().get(m_url, preProcessCallback);
+            m_dynamicRestId = RestService::getInstance().get(m_url, preProcessCallback, m_headers);
 
             if (RestService::INVALID_REST_ID == m_dynamicRestId)
             {
@@ -565,7 +624,7 @@ bool GrabViaRestPlugin::startHttpRequest()
         }
         else if (true == m_method.equalsIgnoreCase("POST"))
         {
-            m_dynamicRestId = RestService::getInstance().post(m_url, preProcessCallback);
+            m_dynamicRestId = RestService::getInstance().post(m_url, preProcessCallback, nullptr, 0U, m_headers);
 
             if (RestService::INVALID_REST_ID == m_dynamicRestId)
             {
