@@ -855,6 +855,11 @@ paths:
             type: number
           required: true
           description: Number which is added to a number value. Not used for string values.
+        - in: query
+          name: headers
+          schema:
+            type: string
+          description: Additional HTTP request headers as JSON object string, e.g. {"User-Agent":"Pixelix"}. An empty object removes all headers.
       responses:
         "200":
           description: Ok
@@ -3830,6 +3835,12 @@ components:
               type: number
               description: Number which is added to a number value. Not used for string values.
               example: 0
+            headers:
+              type: object
+              description: Additional HTTP request headers as name/value pairs.
+              additionalProperties:
+                type: string
+              example: { "User-Agent": "Pixelix" }
         status:
           type: string
           description: The request result.

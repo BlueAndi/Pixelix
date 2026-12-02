@@ -177,12 +177,11 @@ void RestService::process()
                 switch (req.id)
                 {
                 case REQUEST_ID_GET:
-                    m_activeHttpJobId = httpService.get(req.url.c_str());
+                    m_activeHttpJobId = httpService.get(req.url.c_str(), nullptr, req.headers);
                     break;
 
                 case REQUEST_ID_POST:
-                    m_activeHttpJobId = httpService.post(req.url.c_str(), req.data.data, req.data.size);
-                    break;
+                    m_activeHttpJobId = httpService.post(req.url.c_str(), req.data.data, req.data.size, nullptr, req.headers);
 
                 default:
                     isError = true;
@@ -215,7 +214,7 @@ void RestService::process()
     }
 }
 
-uint32_t RestService::get(const String& url, PreProcessCallback preProcessCallback)
+uint32_t RestService::get(const String& url, PreProcessCallback preProcessCallback, const HttpHeaders& headers)
 {
     uint32_t restId = INVALID_REST_ID;
 
@@ -229,6 +228,7 @@ uint32_t RestService::get(const String& url, PreProcessCallback preProcessCallba
         req.restId             = restId;
         req.preProcessCallback = preProcessCallback;
         req.url                = url;
+        req.headers            = headers;
 
         m_requestQueue.push_back(std::move(req));
 
@@ -238,7 +238,7 @@ uint32_t RestService::get(const String& url, PreProcessCallback preProcessCallba
     return restId;
 }
 
-uint32_t RestService::post(const String& url, PreProcessCallback preProcessCallback, const uint8_t* payload, size_t size)
+uint32_t RestService::post(const String& url, PreProcessCallback preProcessCallback, const uint8_t* payload, size_t size, const HttpHeaders& headers)
 {
     uint32_t restId = INVALID_REST_ID;
 
@@ -252,6 +252,7 @@ uint32_t RestService::post(const String& url, PreProcessCallback preProcessCallb
         req.restId             = restId;
         req.preProcessCallback = preProcessCallback;
         req.url                = url;
+        req.headers            = headers;
         req.data.data          = payload;
         req.data.size          = size;
 

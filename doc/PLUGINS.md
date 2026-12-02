@@ -60,6 +60,7 @@ Whether the icon scrolls together with the text or whether it stands still and o
 The plugin can grab information in JSON format via REST API and shows it on the display.
 Each part can be set separately via the [REST API](https://app.swaggerhub.com/apis/BlueAndi/Pixelix/1.10.0#/GrabViaRestPlugin).
 [Configuration examples](./grabConfigs/rest/) may help to configure.
+Optionally additional HTTP request headers (e.g. `Authorization`) can be configured with the `headers` object, which is available on the plugin's web page too. The web page can also load a JSON configuration file (like the [configuration examples](./grabConfigs/rest/)) into its form and save the current form as JSON file.
 
 Whether the icon scrolls together with the text or whether it stands still and only the text scrolls next to it, can be configured per plugin instance (`scrollIcon`), see [IconTextPlugin](#icontextplugin).
 

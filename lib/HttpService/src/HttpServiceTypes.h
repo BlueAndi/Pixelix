@@ -45,6 +45,7 @@
 #include <string.h>
 #include <limits>
 #include <utility>
+#include <vector>
 #include <HTTPClient.h>
 #include <Mutex.hpp>
 #include <PsAllocator.hpp>
@@ -73,6 +74,11 @@ typedef uint32_t HttpJobId;
 static constexpr HttpJobId INVALID_HTTP_JOB_ID = 0U;
 
 /**
+ * Additional HTTP request headers as list of name/value pairs.
+ */
+typedef std::vector<std::pair<String, String>> HttpHeaders;
+
+/**
  * This type defines the HTTP methods.
  */
 typedef enum
@@ -96,6 +102,7 @@ struct WorkerRequest
     const uint8_t*        payload; /**< Payload of the HTTP request (only for POST). */
     size_t                size;    /**< Size of the payload in byte (only for POST). */
     IHttpResponseHandler* handler; /**< Optional response handler which will be called when the response is available. */
+    HttpHeaders           headers; /**< Additional headers of the HTTP request. */
 
     /**
      * Constructs the HTTP request.
@@ -106,7 +113,8 @@ struct WorkerRequest
         method(HTTP_METHOD_GET),
         payload(nullptr),
         size(0U),
-        handler(nullptr)
+        handler(nullptr),
+        headers()
     {
     }
 
@@ -149,7 +157,8 @@ struct WorkerRequest
         method(other.method),
         payload(nullptr),
         size(other.size),
-        handler(other.handler)
+        handler(other.handler),
+        headers(other.headers)
     {
         if (nullptr != other.payload)
         {
@@ -178,7 +187,8 @@ struct WorkerRequest
         method(other.method),
         payload(other.payload),
         size(other.size),
-        handler(other.handler)
+        handler(other.handler),
+        headers(std::move(other.headers))
     {
         other.payload = nullptr;
         other.size    = 0U;
@@ -208,6 +218,7 @@ struct WorkerRequest
             url     = other.url;
             method  = other.method;
             handler = other.handler;
+            headers = other.headers;
 
             releasePayload(payload);
 
@@ -252,6 +263,7 @@ struct WorkerRequest
             payload       = other.payload;
             size          = other.size;
             handler       = other.handler;
+            headers       = std::move(other.headers);
 
             other.payload = nullptr;
             other.size    = 0U;

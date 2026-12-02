@@ -173,7 +173,7 @@ void HttpService::process()
     }
 }
 
-HttpJobId HttpService::get(const char* url, IHttpResponseHandler* handler)
+HttpJobId HttpService::get(const char* url, IHttpResponseHandler* handler, const HttpHeaders& headers)
 {
     HttpJobId         jobId = INVALID_HTTP_JOB_ID;
     MutexGuard<Mutex> guard(m_mutex);
@@ -192,6 +192,7 @@ HttpJobId HttpService::get(const char* url, IHttpResponseHandler* handler)
             request.payload = nullptr;
             request.size    = 0U;
             request.handler = handler;
+            request.headers = headers;
 
             m_requestList.emplace_back(std::move(request));
             jobId = m_requestList.back().jobId;
@@ -207,7 +208,7 @@ HttpJobId HttpService::get(const char* url, IHttpResponseHandler* handler)
     return jobId;
 }
 
-HttpJobId HttpService::post(const char* url, const uint8_t* payload, size_t size, IHttpResponseHandler* handler)
+HttpJobId HttpService::post(const char* url, const uint8_t* payload, size_t size, IHttpResponseHandler* handler, const HttpHeaders& headers)
 {
     HttpJobId         jobId = INVALID_HTTP_JOB_ID;
     MutexGuard<Mutex> guard(m_mutex);
@@ -224,6 +225,7 @@ HttpJobId HttpService::post(const char* url, const uint8_t* payload, size_t size
             request.url     = url;
             request.method  = HTTP_METHOD_POST;
             request.handler = handler;
+            request.headers = headers;
 
             if (true == request.setPayload(payload, size))
             {

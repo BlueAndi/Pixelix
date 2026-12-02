@@ -112,10 +112,11 @@ public:
      *
      * @param[in] url       URL of the HTTP GET request.
      * @param[in] handler   Optional response handler which will be called when the response is available.
+     * @param[in] headers   Optional additional request headers. They are copied internally.
      *
      * @return HTTP job id. If the job id is INVALID_HTTP_JOB_ID, the request could not be started.
      */
-    HttpJobId get(const char* url, IHttpResponseHandler* handler = nullptr);
+    HttpJobId get(const char* url, IHttpResponseHandler* handler = nullptr, const HttpHeaders& headers = HttpHeaders());
 
     /**
      * Send a HTTP POST request.
@@ -128,10 +129,11 @@ public:
      * @param[in] payload Payload of the HTTP POST request. The payload is copied internally.
      * @param[in] size    Size of the payload in byte.
      * @param[in] handler Optional response handler which will be called when the response is available.
+     * @param[in] headers Optional additional request headers. They are copied internally.
      *
      * @return HTTP job id. If the job id is INVALID_HTTP_JOB_ID, the request could not be started.
      */
-    HttpJobId post(const char* url, const uint8_t* payload, size_t size, IHttpResponseHandler* handler = nullptr);
+    HttpJobId post(const char* url, const uint8_t* payload, size_t size, IHttpResponseHandler* handler = nullptr, const HttpHeaders& headers = HttpHeaders());
 
     /**
      * Get the HTTP response for a previously started request.

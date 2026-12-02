@@ -6,7 +6,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
 
         <!-- Styles -->
-        <link id="bootstrap-css" rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" />
+        <link id="bootstrap-css" rel="stylesheet" type="text/css" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.8/css/bootstrap.min.css" />
         <script>
             (function () {
                 const cdnLink = document.getElementById("bootstrap-css");
@@ -57,7 +57,7 @@
         </header>
 
         <!-- Begin page content -->
-        <main role="main" class="flex-shrink-0">
+        <main class="flex-shrink-0">
             <div class="container">
                 <h1 class="mt-5">About</h1>
                 <h2>General</h2>
@@ -112,6 +112,11 @@
                                 <td>LGPL-3.0 License</td>
                             </tr>
                             <tr>
+                                <td><a href="https://github.com/mrcodetastic/ESP32-HUB75-MatrixPanel-DMA">ESP32 HUB75 LED MATRIX PANEL DMA Display</a></td>
+                                <td>DMA-driven driver for HUB75 LED matrix panels</td>
+                                <td>MIT License</td>
+                            </tr>
+                            <tr>
                                 <td><a href="https://github.com/ESP32Async/ESPAsyncWebServer">ESPAsyncWebServer</a></td>
                                 <td>ESPAsyncWebServer</td>
                                 <td>LGPL-3.0 License</td>
@@ -145,6 +150,16 @@
                                 <td><a href="https://github.com/adafruit/Adafruit_Sensor">Adafruit Sensor</a></td>
                                 <td>A unified sensor abstraction layer</td>
                                 <td>Apache License 2.0 License</td>
+                            </tr>
+                            <tr>
+                                <td><a href="https://github.com/adafruit/Adafruit_BusIO">Adafruit BusIO</a></td>
+                                <td>Abstracts I2C, SPI, and UART communication for Adafruit libraries</td>
+                                <td>MIT License</td>
+                            </tr>
+                            <tr>
+                                <td><a href="https://github.com/adafruit/RTClib">RTClib</a></td>
+                                <td>Arduino library for real-time clock modules</td>
+                                <td>MIT License</td>
                             </tr>
                             <tr>
                                 <td><a href="https://github.com/adafruit/DHT-sensor-library">DHT-sensor-library</a></td>
@@ -226,10 +241,10 @@
         </footer>
 
         <!-- Bootstrap JS bundle -->
-        <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js" onerror="this.onerror=null;this.src='/js/bootstrap.bundle.min.js';"></script>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.8/js/bootstrap.bundle.min.js" onerror="this.onerror=null;this.src='/js/bootstrap.bundle.min.js';"></script>
         <script>document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (el) { new bootstrap.Tooltip(el); });</script>
         <!-- Pixelix menu -->
-        <script type="text/javascript" src="/js/app-menu.js"></script>
+        <script src="/js/app-menu.js"></script>
 
         <script>
             document.addEventListener("DOMContentLoaded", () => {

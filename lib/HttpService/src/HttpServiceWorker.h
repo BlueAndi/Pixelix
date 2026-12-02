@@ -81,8 +81,8 @@ public:
 
 private:
 
-    /** Stack size for the worker task. */
-    static const size_t STACK_SIZE                                = 4096U;
+    /** Stack size for the worker task. The TLS handshake (ECDSA signature verification) needs a lot of stack. */
+    static const size_t STACK_SIZE                                = 8192U;
 
     /** Maximum wait time for mutex operations. */
     static const TickType_t MAX_WAIT_TIME                         = pdMS_TO_TICKS(100U);

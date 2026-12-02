@@ -1,0 +1,20 @@
+{
+    "method": "GET",
+    "url": "https://api.github.com/copilot_internal/user",
+    "filter": {
+        "quota_snapshots": {
+            "premium_interactions": {
+                "percent_remaining": true
+            }
+        }
+    },
+    "iconFileName": "/configuration/github.bmp",
+    "format": "{#FF0000}U %.0f %%",
+    "multiplier": -1,
+    "offset": 100,
+    "headers": {
+        "Authorization": "token <your-github-token>",
+        "User-Agent": "Pixelix",
+        "Accept": "application/json"
+    }
+}
