@@ -75,8 +75,15 @@ class InputMapper
 {
 public:
 
-    /** Minimum time between the start of two knob pulses in ms. */
-    static constexpr uint32_t KNOB_PULSE_SPACING_MS = 450U;
+    /**
+     * Minimum time between the start of two knob pulses in ms.
+     * The button handler consumes one queue item per main loop pass (about 20 ms),
+     * starts its 400 ms short pulse timer when the item is consumed and checks the
+     * expiry once per pass. The spacing is the 400 ms window, the 20 ms pulse, two
+     * loop periods (40 ms) and a margin for stalls, so that the timer is always
+     * evaluated before the next pulse is dequeued.
+     */
+    static constexpr uint32_t KNOB_PULSE_SPACING_MS = 600U;
 
     /** Max. number of pending knob steps. */
     static constexpr uint8_t KNOB_MAX_PENDING       = 3U;

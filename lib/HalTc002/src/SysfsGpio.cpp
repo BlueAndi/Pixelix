@@ -75,7 +75,8 @@ static const size_t PATH_SIZE = 64U;
 SysfsGpio::SysfsGpio(uint8_t gpioNo) :
     IGpioOut(),
     m_gpioNo(gpioNo),
-    m_valueFd(-1)
+    m_valueFd(-1),
+    m_isWriteError(false)
 {
 }
 
@@ -129,13 +130,26 @@ void SysfsGpio::write(bool level)
 {
     if (0 <= m_valueFd)
     {
-        const char value = (true == level) ? '1' : '0';
+        const char value     = (true == level) ? '1' : '0';
 
         /* The sysfs attribute is written from its begin every time. */
-        if (1 != pwrite(m_valueFd, &value, 1U, 0))
+        const bool isWritten = (1 == pwrite(m_valueFd, &value, 1U, 0));
+
+        /* Log only the changes, to avoid flooding the log. */
+        if ((false == isWritten) && (false == m_isWriteError))
         {
             LOG_ERROR("Failed to write GPIO %u: %s", m_gpioNo, strerror(errno));
         }
+        else if ((true == isWritten) && (true == m_isWriteError))
+        {
+            LOG_INFO("Writing GPIO %u recovered.", m_gpioNo);
+        }
+        else
+        {
+            ;
+        }
+
+        m_isWriteError = (false == isWritten);
     }
 }
 

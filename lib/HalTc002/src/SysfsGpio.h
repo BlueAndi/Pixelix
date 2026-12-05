@@ -97,8 +97,9 @@ private:
     /** Time between two attempts to configure the direction in ms. */
     static const uint32_t DIRECTION_RETRY_DELAY_MS = 10U;
 
-    uint8_t               m_gpioNo;  /**< Linux GPIO number. */
-    int                   m_valueFd; /**< File descriptor of the value file, -1 if closed. */
+    uint8_t               m_gpioNo;       /**< Linux GPIO number. */
+    int                   m_valueFd;      /**< File descriptor of the value file, -1 if closed. */
+    bool                  m_isWriteError; /**< Last write failed (used to log only changes). */
 
     SysfsGpio();
     SysfsGpio(const SysfsGpio& gpio);

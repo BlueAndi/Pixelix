@@ -315,16 +315,16 @@ static void testFastKnobStepsAreSpaced()
     mapper.update(NO_BUTTONS, 2, now);
     TEST_ASSERT_EQUAL(BUTTON_STATE_PRESSED, mapper.getState(BUTTON_ID_RIGHT));
 
-    for (now = 20U; now <= 440U; now += 20U)
+    for (now = 20U; now <= 580U; now += 20U)
     {
         mapper.update(NO_BUTTONS, 0, now);
         TEST_ASSERT_EQUAL(BUTTON_STATE_RELEASED, mapper.getState(BUTTON_ID_RIGHT));
     }
 
-    mapper.update(NO_BUTTONS, 0, 460U);
+    mapper.update(NO_BUTTONS, 0, 600U);
     TEST_ASSERT_EQUAL(BUTTON_STATE_PRESSED, mapper.getState(BUTTON_ID_RIGHT));
 
-    mapper.update(NO_BUTTONS, 0, 480U);
+    mapper.update(NO_BUTTONS, 0, 620U);
     TEST_ASSERT_EQUAL(BUTTON_STATE_RELEASED, mapper.getState(BUTTON_ID_RIGHT));
 }
 
@@ -382,7 +382,7 @@ static void testDirectionChangeClearsPending()
         if (BUTTON_STATE_PRESSED == mapper.getState(BUTTON_ID_LEFT))
         {
             ++leftPulses;
-            TEST_ASSERT_EQUAL_UINT32(460U, now);
+            TEST_ASSERT_EQUAL_UINT32(600U, now);
         }
     }
 
@@ -404,10 +404,10 @@ static void testPulseSpacingIsWrapSafe()
     mapper.update(NO_BUTTONS, 0, start + 20U);
     TEST_ASSERT_EQUAL(BUTTON_STATE_RELEASED, mapper.getState(BUTTON_ID_RIGHT));
 
-    mapper.update(NO_BUTTONS, 0, start + 440U); /* Wrapped to 0x000000B8. */
+    mapper.update(NO_BUTTONS, 0, start + 580U); /* Wrapped to 0x00000144. */
     TEST_ASSERT_EQUAL(BUTTON_STATE_RELEASED, mapper.getState(BUTTON_ID_RIGHT));
 
-    mapper.update(NO_BUTTONS, 0, start + 450U);
+    mapper.update(NO_BUTTONS, 0, start + 600U);
     TEST_ASSERT_EQUAL(BUTTON_STATE_PRESSED, mapper.getState(BUTTON_ID_RIGHT));
 }
 
