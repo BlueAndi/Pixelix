@@ -1,0 +1,253 @@
+# Ulanzi TC002 - hardware facts for the Pixelix port
+
+Research notes for the Pixelix port to the Ulanzi TC002 (SigmaStar SSD21x, Linux 4.9.84, 52x16 LED matrix behind a pixel MCU).
+Pixelix runs there as a cross-compiled Linux application.
+
+**Status: source research only. No fact in this document has been verified on a device yet.**
+Every fact carries one confidence tag:
+
+- `verified in source code`: read in publicly available source code for the TC002 (run on a device by its authors, not by us).
+- `stated in docs`: written in publicly available documentation for the TC002, not backed by code we read.
+- `unverified`: derived or constructed by us from the above, not observed anywhere.
+
+## Verified facts
+
+### 1. Pixel MCU serial protocol (/dev/ttyS1)
+
+| Fact | Value | Confidence |
+| --- | --- | --- |
+| Port and speed | `/dev/ttyS1`, 1 500 000 baud. 8N1 and no flow control are assumed, not stated. | verified in source code (baud), unverified (8N1) |
+| Older note | One older document still lists "115200 / 9600"; newer documentation supersedes this with 1 500 000 | stated in docs (superseded) |
+| Frame layout | `FF 55 <cmd> <len> <payload[len]> <sum_hi> <sum_lo>` | verified in source code (three independent implementations agree) |
+| Header | `0xFF 0x55` | verified in source code |
+| Length | 1 byte, payload length only; maximum 32 (longer frames are rejected); minimum frame is 6 bytes | verified in source code |
+| Checksum | 16-bit sum of all bytes from the `FF` header up to and including the last payload byte (checksum bytes excluded), sent big-endian (high byte first). Sum unsigned bytes. | verified in source code |
+| ACK for commands without data reply | `FF 55 FE 00 02 52` (command `FE`, length 0, checksum `0x0252`). The vendor demo waits for exactly this after `04` and `10`. | verified in source code |
+| Replies | Same framing, same command byte as the request (the vendor demo compares `recv[2] == send[2]` for 01, 02, 03, 11) | verified in source code |
+| Unsolicited frames | The MCU streams mic reports (command `01`) on its own when auto mic report is enabled; the parser must resynchronise and skip them | verified in source code |
+
+#### Command IDs
+
+| Cmd | Name | Request payload | Reply payload | Confidence |
+| --- | --- | --- | --- | --- |
+| `01` | queryMicValue | none | 2 bytes, 16-bit big-endian level | verified in source code |
+| `02` | queryUsbState | none | 1 byte | verified in source code |
+| `03` | queryBatteryPower | none | 3 bytes: percent, then 16-bit big-endian raw voltage (one implementation scales raw by 1.3235294 to millivolts) | verified in source code |
+| `04` | setAutoMicReport | 1 byte (0 or 1) | ACK `FE` | verified in source code |
+| `10` | powerOff | none | ACK `FE` | verified in source code |
+| `11` | queryMcuVersion | none | ASCII version string, e.g. `V1.0.17` | verified in source code |
+| `13` | led register | 3 bytes (per-channel current gain, register `0x16`, 0-63, default 30). Not needed for pixels; one implementation never sends it. | not known | stated in docs |
+| `06` | PCM acquisition | 2 bytes, 16-bit little-endian count of halves | PCM data | verified in source code |
+| `08` | identity query | none | not known | verified in source code (exists), unverified (content) |
+
+The MCU firmware upload commands (`updateMcu`: handshake plus CRC32 blocks) exist in the vendor library. They are not documented here and must not be used.
+
+#### Init and query version
+
+There is **no dedicated init command** on the wire. In the vendor demo "MCU initialization" means: open `/dev/ttyS1` at 1 500 000 baud, install the receive callback, and send **query version once**. The vendor demo states this is mandatory ("otherwise the LED panel will not work properly"). Why the panel depends on it is not documented; it is the only sequence known to work, so the port does it at start-up. (The vendor's `McuManager::initialize` only registers a callback and sets the retry count to 3.) Confidence: stated in docs.
+
+Literal query-version request (verified in source code):
+
+```text
+TX: FF 55 11 00 01 65
+    sum = 0xFF + 0x55 + 0x11 + 0x00 = 0x0165  ->  01 65
+```
+
+Confidence: verified in source code.
+
+Literal expected reply for a documented unit (MCU `V1.0.17`):
+
+```text
+RX: FF 55 11 07 56 31 2E 30 2E 31 37 02 E7
+    payload "V1.0.17" = 56 31 2E 30 2E 31 37 (7 bytes)
+    sum = 0x0165 + 0x07 + 0x017B = 0x02E7
+```
+
+Confidence: **unverified**. The framing is verified in source code and the version text comes from a published measurement, but this byte string was constructed by us. No source contains a capture of a real reply. Another MCU firmware gives another string, length and checksum. A robust implementation accepts any reply with `cmd == 11`, a valid checksum and a printable payload.
+
+Other literal requests (verified in source code):
+
+```text
+queryUsbState:        FF 55 02 00 01 56
+queryBatteryPower:    FF 55 03 00 01 57
+setAutoMicReport(0):  FF 55 04 01 00 01 59
+```
+
+Computed by us with the same rule (unverified): `powerOff` is `FF 55 10 00 01 64`.
+
+Timing: a known working implementation sends one outstanding request at a time with a 500 ms reply timeout and polls battery every `--mcu-poll` seconds and USB state every second; the vendor demo retries 3 times. Confidence: stated in docs.
+
+Open question: whether the init is needed once per power-up or before each SPI session. Both sources do it once at start-up.
+
+### 2. Display path (known, recorded with source)
+
+| Fact | Value | Confidence |
+| --- | --- | --- |
+| Panel | 52 x 16 RGB, 832 LEDs | stated in docs |
+| Bus | `/dev/spidev0.0`, SPI mode 0, 8 bit, 10 000 000 Hz | stated in docs |
+| Latch | GPIO 35, `/sys/class/gpio/gpio35`, idles high | stated in docs |
+| Per frame | gpio35 = 0, wait 1 ms, `write()` 3072 bytes, wait 1 ms, gpio35 = 1. The falling edge appears to reset the MCU receive pointer, the rising edge latches the frame. | stated in docs |
+| Frame | 3072 bytes = 16 rows x 192 bytes; row = 52 px x 3 bytes (R, G, B) + 36 zero bytes; rows top to bottom, pixels left to right | stated in docs |
+| Frame rate | Stock app: at least 15 ms between frames. The whole latch sequence measured 5 ms. | stated in docs |
+| Double buffering | The panel shows a frame when the next pulsed frame arrives (one frame of lag); write the final frame twice to leave an image | stated in docs |
+| Level curve | 0 -> 0, else `50 + (v-1) * 205 / 254`; brightness is applied before: `byte * brightness / 100` | stated in docs |
+| Pulse required | A plain write without the latch pulse never changes the panel | stated in docs |
+| Serial link and pixels | One implementation: the `/dev/ttyS1` link "is not needed for pixels". Vendor demo: MCU init is required or the panel does not work. | stated in docs (contradiction) |
+
+The contradiction in the last row is probably explained by the measuring implementation always having the MCU initialised by the stock app before taking over. Always do the init.
+
+### 3. Buttons and knob
+
+The sources show that buttons and knob are **claimed by kernel drivers and read through evdev**, not through raw GPIO or a userspace quadrature decoder. Raw sysfs access to GPIO 31-34, 10 and 11 is therefore unlikely to work (an export of a claimed line fails with `EBUSY`; unverified). The port should use evdev.
+
+| Fact | Value | Confidence |
+| --- | --- | --- |
+| Buttons driver | `gpio-keys-polled`, poll 20 ms, debounce 5 ms, active low | stated in docs (device tree read by a third party) |
+| GPIOs and keycodes | GPIO 31 = `KEY_UP` 103, GPIO 32 = `KEY_DOWN` 108, GPIO 33 = `KEY_LEFT` 105, GPIO 34 = `KEY_RIGHT` 106 | stated in docs |
+| Physical mapping (the device tree names are not positions) | 108 (GPIO 32) = left button; 105 (GPIO 33) = middle button; 106 (GPIO 34) = right button; 103 (GPIO 31) = knob push | verified in source code |
+| Button event node | `/dev/input/event67`, `EV_KEY`, value 1 = press, 0 = release | verified in source code |
+| Knob driver | `zkswe,ssd-knob`, GPIO 10 and 11 as edge interrupts (`knob_a`, `knob_b`, irq 55 and 56), exposed as input device `knob_key` | stated in docs |
+| Knob event node | `/dev/input/event68`, `EV_ABS`, code `ABS_X`; the value is a state code, not a counter | verified in source code |
+| Knob detent | One detent is two events in order. **Clockwise: value 8, then 1. Counter-clockwise: value 13, then 11.** The vendor demo remembers the start value (8 or 13) and emits a step on 1 or 11 only if the previous value matches. After a clockwise detent a lone 11 can follow 85-250 ms later (the knob settles back); One implementation ignores a lone half. | verified in source code (state codes), stated in docs (settling) |
+| Direction labels | One implementation first had the pairs the wrong way round and corrected it on 2026-09-11 by watching the panel; The vendor demo and that implementation agree: 8 then 1 is clockwise | stated in docs |
+| evdev record | `struct input_event` is 16 bytes on this ARM32 target (32-bit time fields) | verified in source code |
+| Node numbers | `event67` and `event68` are hard-coded in all known sources. A robust port finds the nodes by name in `/proc/bus/input/devices`. | unverified (stability) |
+| Debug tool | `/bin/getevent` exists on the device and prints raw evdev events | stated in docs |
+| Latency | Button edges are quantised to 20 ms, a press under about 20 ms can be missed; knob rotation is edge accurate | stated in docs |
+| Reset button | GPIO 2, polled every 10 ms by the stock `zkdaemon`; held 5 s at power-up it wipes `/data` and reflashes. Do not use it. | stated in docs |
+| Free LEDs | `GPIO_06` and `GPIO_85` (high = on) | stated in docs |
+| Amplifier enable | GPIO 9 | stated in docs |
+
+### 4. GPIO access method
+
+| Fact | Value | Confidence |
+| --- | --- | --- |
+| Interface | sysfs, `/sys/class/gpio/gpioN/{value,direction}` after `echo N > /sys/class/gpio/export`. The kernel has `gpiochip0` with 88 lines and `gpiod_export`. Whether `/dev/gpiochip*` nodes exist is not stated. | stated in docs |
+| Used by userspace | Only the latch GPIO 35 is driven from userspace, through the sysfs `value` file | verified in source code |
+| Vendor helper | `GpioHelper::output("GPIO_35", v)` (names like `GPIO_06`); `utils/GpioHelper.h` is not part of the published vendor demo, only referenced in its README | stated in docs |
+
+### 5. Stopping the stock app without a reboot
+
+| Fact | Value | Confidence |
+| --- | --- | --- |
+| Service | The stock app is the init service `zkswe`; its process is `zkgui` (a thin loader around `libzkgui.so`); `zkdaemon` and `zkdisplay` run next to it | stated in docs |
+| Stop | `setprop ctl.stop zkswe` (HTTP API and clock go away, the last frame stays on the panel) | stated in docs |
+| Start again | `setprop ctl.start zkswe` (back within about 3 s). `ctl.restart zkswe` is silently ignored by this init; use stop then start. | stated in docs |
+| Alternative | Killing `zkgui` is not documented; init would restart the service (about 1 s was observed for its own supervisor) | unverified |
+| Effect | Releases `/dev/spidev0.0` and `/dev/ttyS1`; nothing persists, a reboot always comes up stock | stated in docs |
+| Wi-Fi after stop | `wpa_supplicant` is its own init service (disabled, oneshot, started by the app with `ctl.start`) and keeps running. The DHCP client belongs to the stock app (the vendor busybox has no `udhcpc`), so a lease stays on `wlan0` until it expires and is not renewed. A known working network script loads `aic8800_bsp.ko` and `aic8800_fdrv.ko` from `/lib/modules/4.9.84` if `wlan0` is missing, starts the supplicant if `init.svc.wpa_supplicant` is not `running`, waits for carrier and starts `udhcpc` from its own static busybox. `getprop` only works with `ANDROID_PROPERTY_WORKSPACE` in the environment. | verified in source code (script), stated in docs (lease behaviour is our inference, unverified) |
+| Shell | adb shell is root. The vendor busybox is nearly empty (only `top` and `ifconfig` resolve). `/bin` has `cat ls cp mv rm mkdir chmod chown date df ps kill ping mount sync touch ln getprop setprop logcat reboot mksh sh`, plus `wpa_supplicant hostapd dnsmasq vold test_fb` and the `zk*` stack. A full busybox exists at `/res/bin/busybox` only on a device with a third-party runtime installed. | stated in docs |
+| adb | `adbd` on TCP 5555 without authentication; also over USB (`18d1:d002`) | stated in docs |
+
+### 6. Filesystems, /tmp, tools, time
+
+| Fact | Value | Confidence |
+| --- | --- | --- |
+| SoC and RAM | SigmaStar SSD21x, 2 x Cortex-A7 at 1.0 GHz (ARMv7, 32-bit), Linux 4.9.84 SMP PREEMPT, OpenWrt GCC 9.1.0. `MemTotal` about 36 MB; `MemAvailable` 12.5 MB with the stock app, 16 MB with the stock app replaced by a lean runtime | stated in docs |
+| /tmp | tmpfs, 16 MiB maximum (like `/dev`, `/mnt`, `/misc`); counts against RAM. `PATH` is `/sbin:/bin:/tmp:`. | stated in docs |
+| MTD partitions (32 MiB SPI NOR) | 0 `BOOT0` 320 KiB; 1 `KERNEL` 1.9 MiB; 2 `rootfs` 4.3 MiB squashfs ro; 3 `res` 8 MiB squashfs ro on `/res`; 4 `config` 704 KiB squashfs ro; 5 `MISC` 256 KiB raw; 6 `data` 8 MiB **jffs2** rw on `/data`; 7 `UDISK` 8.5 MiB vfat ro on `/mnt/storage` | stated in docs |
+| res partition | **squashfs, read-only** (app library, web UI, fonts, BT tools). Repacked on the host with `mksquashfs res res-new.sqsh -comp xz -b 128K -noappend`, run as root. | stated in docs |
+| Persistent writable storage | `/data` only (jffs2, 8 MiB) | stated in docs |
+| `/dev/mtd*` nodes | absent; create with `mknod` (block major 31, char major 90, minor 2N) | stated in docs |
+| hostapd | present in `/bin` (stock setup AP `U-Clock`) | stated in docs |
+| dnsmasq | present in `/bin` (DHCP and DNS for the setup AP) | stated in docs |
+| udhcpd | not mentioned in any source; the DHCP server is dnsmasq | unverified |
+| udhcpc | **absent** from the vendor busybox; third-party runtimes build their own static busybox for it | stated in docs |
+| mksquashfs, unsquashfs | not on the device; host tools only | stated in docs |
+| RTC | none (no `/dev/rtc*`); the clock starts at 1970 on each boot. The stock app sets it by SNTP at start and every 2 h from seven hard-coded IPv4 servers (`203.107.6.88`, `182.92.12.11`, `120.25.115.20`, `103.11.143.248`, `202.73.57.107`, `158.69.48.97`, `216.218.254.202`), no DNS. With the stock app stopped **nothing sets the time**, so Pixelix needs its own NTP client. | stated in docs |
+| Timezone | The OS runs in UTC; the stock app applies its timezone setting itself | stated in docs |
+| Manual time set | `date -u -s "YYYY-MM-DD HH:MM:SS"` works as root | stated in docs |
+| Audio | No ALSA (proprietary `mi_ao`), no I2C, no uinput | stated in docs |
+| Documented versions | app 1.1.1, MCU `V1.0.17`, model `Zkswe_SSD21X_SPINOR` | stated in docs |
+
+## Consequences for later tasks
+
+- Display driver (SPI plus GPIO 35 latch): use the numbers in section 2; the first frame test on the device decides about the 1 ms waits.
+- MCU session: implement the framing of section 1 with a resynchronising parser (skip bytes until `FF 55`), send query version at start, ignore unsolicited command `01` frames, one outstanding request, 500 ms timeout.
+- Input: read evdev, not raw GPIO. Buttons from `event67` (keycodes 108 left, 105 middle, 106 right, 103 knob push), knob from `event68` (`EV_ABS`, 8 then 1 = clockwise, 13 then 11 = counter-clockwise). Transitions per detent are two evdev events (one state pair). Find the nodes by name if possible.
+- If a global constraint of the plan says GPIO 31-34 / 10 / 11 are read through sysfs, change it to evdev.
+- Time: the stock app is the only NTP client, so Pixelix needs its own time source.
+- Wi-Fi: stopping `zkswe` leaves `wpa_supplicant` and the lease in place but nothing renews the lease; Pixelix needs its own DHCP client (static busybox `udhcpc` is not on the stock rootfs).
+
+## To verify on the device
+
+Everything above comes from source code and documentation. The owner has to confirm it on a real TC002 with adb. Fill in each result line, then change the confidence tag of the matching fact to `verified on device`.
+
+### Device inspection (adb)
+
+```sh
+adb shell cat /proc/mtd /proc/mounts
+```
+
+Result:
+
+```sh
+adb shell df -h /tmp
+```
+
+Result:
+
+```sh
+adb shell ls /sys/class/gpio /dev/gpiochip*
+```
+
+Result:
+
+```sh
+adb shell ps
+```
+
+Result:
+
+```sh
+adb shell which hostapd udhcpd udhcpc mksquashfs unsquashfs
+```
+
+Result:
+
+```sh
+adb shell date
+```
+
+Result:
+
+Additional checks worth doing in the same session (not in the original brief):
+
+```sh
+adb shell cat /proc/bus/input/devices
+adb shell getprop init.svc.wpa_supplicant
+adb shell ls -l /dev/ttyS1 /dev/spidev0.0 /dev/input
+```
+
+Result:
+
+### MCU (stock app stopped)
+
+```sh
+adb shell setprop ctl.stop zkswe
+# send FF 55 11 00 01 65 to /dev/ttyS1 at 1500000 baud and capture the reply
+```
+
+Result (raw reply bytes; expected `FF 55 11 07 56 31 2E 30 2E 31 37 02 E7` for MCU V1.0.17):
+
+### Buttons and knob (stock app stopped, export GPIOs 31-34, 10, 11 via sysfs, read `value`)
+
+```sh
+adb shell setprop ctl.stop zkswe
+adb shell 'for g in 31 32 33 34 10 11; do echo $g > /sys/class/gpio/export; done'
+adb shell 'for g in 31 32 33 34 10 11; do echo gpio$g: $(cat /sys/class/gpio/gpio$g/value); done'
+```
+
+Result (does the export succeed or fail with `Device or resource busy`):
+
+Active level of the buttons (value pressed versus released; GPIO 31 knob push, 32 left, 33 middle, 34 right):
+
+Knob transitions per detent on GPIO 10 and 11 (only if the export works) and which direction is clockwise:
+
+Knob through evdev (`getevent` on `/dev/input/event68`): values per detent, clockwise and counter-clockwise:
+
+Does the stock app come back with `setprop ctl.start zkswe`:
+
+Does Wi-Fi stay up after `ctl.stop zkswe`, and is the DHCP lease renewed:
+
+Does the system time stay set after `ctl.stop zkswe`:
