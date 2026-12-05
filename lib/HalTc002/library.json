@@ -1,0 +1,36 @@
+{
+    "name": "HalTc002",
+    "version": "0.1.0",
+    "description": "HAL for the Ulanzi TC002, which runs Pixelix on its Linux. It shares the host parts with the native environment.",
+    "authors": [
+        {
+            "name": "Andreas Merkle",
+            "email": "web@blue-andi.de",
+            "url": "https://github.com/BlueAndi",
+            "maintainer": true
+        }
+    ],
+    "license": "MIT",
+    "dependencies": [
+        {
+            "name": "HalCommon"
+        },
+        {
+            "name": "HalInterface"
+        },
+        {
+            "name": "HalNative"
+        },
+        {
+            "name": "Tc002Core"
+        },
+        {
+            "name": "Utilities"
+        }
+    ],
+    "frameworks": "*",
+    "platforms": "native",
+    "build": {
+        "includeDir": "src"
+    }
+}

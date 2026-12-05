@@ -1,0 +1,20 @@
+{
+    "name": "Tc002Core",
+    "version": "0.1.0",
+    "description": "Platform independent core of the Ulanzi TC002 drivers. It is a placeholder yet.",
+    "authors": [
+        {
+            "name": "Andreas Merkle",
+            "email": "web@blue-andi.de",
+            "url": "https://github.com/BlueAndi",
+            "maintainer": true
+        }
+    ],
+    "license": "MIT",
+    "dependencies": [],
+    "frameworks": "*",
+    "platforms": "*",
+    "build": {
+        "includeDir": "src"
+    }
+}

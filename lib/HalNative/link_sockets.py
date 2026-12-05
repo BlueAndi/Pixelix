@@ -4,6 +4,10 @@ The network of the host is based on sockets, see SocketCompat.hpp. On
 Windows they are provided by winsock, which must be linked explicitly. On Linux
 the sockets are part of the C library, therefore nothing has to be linked.
 
+The target operating system is taken from the PIXELIX_TARGET_OS construction
+variable, which a cross toolchain sets (see scripts/toolchain_zig.py). Without
+it, the host is the target.
+
 Author: Andreas Merkle <web@blue-andi.de>
 """
 
@@ -59,7 +63,9 @@ def _link_socket_library(build_env: Any) -> None:
     Returns:
         None.
     """
-    if sys.platform.startswith("win"):
+    target_os = build_env.get("PIXELIX_TARGET_OS", sys.platform)
+
+    if target_os.startswith("win"):
         # The library is appended to the linker command of the whole program,
         # not only of this library, therefore the global environment is used.
         build_env.Append(LIBS=["ws2_32"])
