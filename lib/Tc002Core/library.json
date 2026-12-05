@@ -14,6 +14,8 @@
     "dependencies": [{
         "name": "BaseGfx"
     }, {
+        "name": "HalInterface"
+    }, {
         "name": "YAGfx"
     }],
     "frameworks": "*",
