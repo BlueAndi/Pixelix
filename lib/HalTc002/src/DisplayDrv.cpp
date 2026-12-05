@@ -35,6 +35,10 @@
  *****************************************************************************/
 #include "DisplayDrv.h"
 
+#include <string.h>
+#include <ColorDef.hpp>
+#include <Logging.h>
+
 /******************************************************************************
  * Compiler Switches
  *****************************************************************************/
@@ -61,51 +65,126 @@
 
 DisplayDrv::DisplayDrv() :
     IDisplayDrv(),
-    m_isOn(false)
+    m_latch(CONFIG_TC002_GPIO_LATCH),
+    m_spi(),
+    m_serialPort(),
+    m_delay(),
+    m_transmitter(m_latch, m_spi, m_delay),
+    m_mcuSession(m_serialPort, m_delay),
+    m_isMcuReady(false),
+    m_mutex(),
+    m_condition(),
+    m_backBuffer(),
+    m_brightness(0U),
+    m_isOn(false),
+    m_isFramePending(false),
+    m_isBlackPending(false),
+    m_isRunning(false),
+    m_worker(),
+    m_frame{ 0U }
 {
 }
 
 DisplayDrv::~DisplayDrv()
 {
+    stop();
 }
 
 bool DisplayDrv::begin()
 {
+    /* The pixel MCU is initialized first, because the panel may not work
+     * without it. A failed initialization is retried with the next call.
+     */
+    if (false == m_isMcuReady)
+    {
+        m_isMcuReady = initMcu();
+    }
+
+    if ((false == m_worker.joinable()) && (true == openFrameDevices()))
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+
+            m_isRunning = true;
+        }
+
+        m_worker = std::thread(&DisplayDrv::run, this);
+    }
+
     this->clear();
     this->on();
 
-    return true;
+    return (true == m_isMcuReady) && (true == m_worker.joinable());
 }
 
 void DisplayDrv::show(const YAGfxBitmap& bitmap)
 {
-    /* No physical output yet. */
-    (void)bitmap;
+    std::lock_guard<std::mutex> lock(m_mutex);
+
+    if (true == m_isOn)
+    {
+        const uint16_t width  = (bitmap.getWidth() < m_backBuffer.getWidth()) ? bitmap.getWidth() : m_backBuffer.getWidth();
+        const uint16_t height = (bitmap.getHeight() < m_backBuffer.getHeight()) ? bitmap.getHeight() : m_backBuffer.getHeight();
+        uint16_t       y      = 0U;
+
+        for (y = 0U; y < height; ++y)
+        {
+            uint16_t x = 0U;
+
+            for (x = 0U; x < width; ++x)
+            {
+                m_backBuffer.drawPixel(static_cast<int16_t>(x), static_cast<int16_t>(y), bitmap.getColor(static_cast<int16_t>(x), static_cast<int16_t>(y)));
+            }
+        }
+
+        m_isFramePending = true;
+        m_condition.notify_one();
+    }
 }
 
 void DisplayDrv::setBrightness(uint8_t brightness)
 {
-    /* No physical output yet. */
-    (void)brightness;
+    std::lock_guard<std::mutex> lock(m_mutex);
+
+    m_brightness = brightness;
 }
 
 void DisplayDrv::clear()
 {
-    /* No physical output yet. */
+    std::lock_guard<std::mutex> lock(m_mutex);
+
+    m_backBuffer.fillScreen(ColorDef::BLACK);
+
+    if (true == m_isOn)
+    {
+        m_isFramePending = true;
+        m_condition.notify_one();
+    }
 }
 
 void DisplayDrv::off()
 {
-    m_isOn = false;
+    std::lock_guard<std::mutex> lock(m_mutex);
+
+    if (true == m_isOn)
+    {
+        m_isOn           = false;
+        m_isBlackPending = true;
+        m_condition.notify_one();
+    }
 }
 
 void DisplayDrv::on()
 {
+    std::lock_guard<std::mutex> lock(m_mutex);
+
     m_isOn = true;
 }
 
 bool DisplayDrv::isOn() const
 {
+    std::lock_guard<std::mutex> lock(m_mutex);
+
     return m_isOn;
 }
 
@@ -116,6 +195,116 @@ bool DisplayDrv::isOn() const
 /******************************************************************************
  * Private Methods
  *****************************************************************************/
+
+bool DisplayDrv::openFrameDevices()
+{
+    /* Both are opened, so every missing device is logged. */
+    const bool isLatchOpen = m_latch.open();
+    const bool isSpiOpen   = m_spi.open();
+
+    return (true == isLatchOpen) && (true == isSpiOpen);
+}
+
+bool DisplayDrv::initMcu()
+{
+    bool isSuccessful = false;
+
+    if (false == m_serialPort.open())
+    {
+        LOG_ERROR("Pixel MCU not initialized, serial port not available.");
+    }
+    else if (false == m_mcuSession.begin())
+    {
+        LOG_ERROR("Pixel MCU doesn't reply.");
+    }
+    else
+    {
+        LOG_INFO("Pixel MCU version: %s", m_mcuSession.getVersion().c_str());
+        isSuccessful = true;
+    }
+
+    return isSuccessful;
+}
+
+void DisplayDrv::stop()
+{
+    if (true == m_worker.joinable())
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+
+            m_isRunning = false;
+        }
+
+        m_condition.notify_one();
+        m_worker.join();
+    }
+
+    m_transmitter.stop();
+}
+
+void DisplayDrv::run()
+{
+    bool isRunning       = true;
+    bool isTransmitError = false;
+
+    while (true == isRunning)
+    {
+        uint8_t transmissions = 0U;
+        uint8_t idx           = 0U;
+
+        {
+            std::unique_lock<std::mutex> lock(m_mutex);
+
+            m_condition.wait(lock, [this]() {
+                return (false == m_isRunning) || (true == m_isFramePending) || (true == m_isBlackPending);
+            });
+
+            if (false == m_isRunning)
+            {
+                isRunning = false;
+            }
+            else if (true == m_isBlackPending)
+            {
+                /* A frame, which was shown before the power off, is dropped. */
+                (void)memset(m_frame, 0, sizeof(m_frame));
+                m_isBlackPending = false;
+                m_isFramePending = false;
+                transmissions    = BLACK_FRAME_REPEATS;
+            }
+            else
+            {
+                FrameEncoder::encode(m_backBuffer, m_brightness, m_frame);
+                m_isFramePending = false;
+                transmissions    = 1U;
+            }
+        }
+
+        /* The transmission blocks for the frame pacing, therefore it is done
+         * without holding the mutex.
+         */
+        for (idx = 0U; idx < transmissions; ++idx)
+        {
+            const bool isTransmitted = m_transmitter.transmit(m_frame);
+
+            /* Log only the changes, to avoid flooding the log. */
+            if ((false == isTransmitted) && (false == isTransmitError))
+            {
+                LOG_ERROR("Failed to transmit the frame.");
+            }
+            else if ((true == isTransmitted) && (true == isTransmitError))
+            {
+                LOG_INFO("Frame transmission recovered.");
+            }
+            else
+            {
+                ;
+            }
+
+            isTransmitError = (false == isTransmitted);
+        }
+    }
+}
 
 /******************************************************************************
  * External Functions

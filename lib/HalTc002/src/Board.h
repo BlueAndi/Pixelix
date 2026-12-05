@@ -51,6 +51,7 @@
 #include <LedDrv.h>
 #include <SystemDrv.h>
 #include <DisplayDrv.h>
+#include "InputPoller.h"
 #include "Pin.h"
 
 /******************************************************************************
@@ -141,11 +142,12 @@ public:
 
 private:
 
-    ButtonDrv  m_buttonDrv;  /**< Button driver */
-    BuzzerDrv  m_buzzerDrv;  /**< Buzzer driver */
-    LedDrv     m_ledDrv;     /**< Onboard LED driver */
-    SystemDrv  m_systemDrv;  /**< System driver */
-    DisplayDrv m_displayDrv; /**< Display driver */
+    ButtonDrv   m_buttonDrv;   /**< Button driver */
+    BuzzerDrv   m_buzzerDrv;   /**< Buzzer driver */
+    LedDrv      m_ledDrv;      /**< Onboard LED driver */
+    SystemDrv   m_systemDrv;   /**< System driver */
+    DisplayDrv  m_displayDrv;  /**< Display driver */
+    InputPoller m_inputPoller; /**< Input poller, which feeds the button driver. Destroyed before it. */
 
     /**
      * Constructs the board interface.
@@ -155,7 +157,8 @@ private:
         m_buzzerDrv(),
         m_ledDrv(),
         m_systemDrv(),
-        m_displayDrv()
+        m_displayDrv(),
+        m_inputPoller(m_buttonDrv, (0 != CONFIG_TC002_KNOB_INVERT))
     {
     }
 

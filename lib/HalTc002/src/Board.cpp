@@ -82,6 +82,9 @@ bool Board::init()
     m_buzzerDrv.init(Pin::buzzerOut);
     m_ledDrv.init(Pin::onBoardLedOut);
 
+    /* The buttons and the knob are read via the Linux input subsystem. */
+    m_inputPoller.start();
+
     /* The filesystem is rooted at the data folder, so the
      * webinterface and the plugin configurations are found.
      */

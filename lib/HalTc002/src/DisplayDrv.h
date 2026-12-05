@@ -29,8 +29,9 @@
  * @brief  Display driver for the Ulanzi TC002
  * @author Andreas Merkle <web@blue-andi.de>
  *
- * The LED matrix of the Ulanzi TC002 is driven by a pixel MCU. This driver is
- * a skeleton yet, which drops every frame. Only the power state is kept.
+ * The LED matrix of the Ulanzi TC002 is driven by a pixel MCU. The frames are
+ * sent via SPI and latched with a GPIO, the MCU itself is initialized via the
+ * serial port.
  *
  * @addtogroup HAL
  *
@@ -48,8 +49,18 @@
  * Includes
  *****************************************************************************/
 #include <stdint.h>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <IDisplayDrv.h>
 #include <YAGfxBitmap.h>
+#include <FrameEncoder.h>
+#include <FrameTransmitter.h>
+#include <McuSession.h>
+#include "SerialPort.h"
+#include "SpiDev.h"
+#include "SysfsGpio.h"
+#include "SystemDelay.h"
 
 /******************************************************************************
  * Macros
@@ -62,41 +73,49 @@
 /**
  * Display driver for the Ulanzi TC002.
  *
- * It behaves like a LED matrix of CONFIG_LED_MATRIX_WIDTH x
- * CONFIG_LED_MATRIX_HEIGHT pixels, but without any physical output yet.
+ * show() only copies the bitmap into a back buffer. A worker thread encodes
+ * the newest one and transmits it, because a transmission blocks up to the
+ * minimum frame interval. Frames, which are shown meanwhile, replace the
+ * pending one.
  */
 class DisplayDrv : public IDisplayDrv
 {
 public:
 
     /**
-     * Constructs the display driver.
+     * Constructs the display driver. No device is accessed yet.
      */
     DisplayDrv();
 
     /**
-     * Destroys the display driver.
+     * Destroys the display driver. The worker thread is stopped and the
+     * latch is left high.
      */
     virtual ~DisplayDrv();
 
     /**
-     * Initialize the display driver.
+     * Initialize the display driver: open the devices, initialize the pixel
+     * MCU and start the worker thread. Blocks up to 1.5 s, if the pixel MCU
+     * doesn't reply. Calling it again only retries the pixel MCU
+     * initialization, if it failed before.
      *
      * @return If successful, it will return true otherwise false.
      */
     bool begin() final;
 
     /**
-     * Show the framebuffer on the display.
+     * Show the framebuffer on the display. It is copied and transmitted
+     * asynchronously. Ignored while the display is off.
      *
-     * @param[in] bitmap    Framebuffer to show. Unused.
+     * @param[in] bitmap    Framebuffer to show.
      */
     void show(const YAGfxBitmap& bitmap) final;
 
     /**
-     * The display is ready, when the last pixel update is finished.
+     * The display is ready for the next show(). A pending frame is replaced
+     * by the next one, therefore it is always ready.
      *
-     * @return Always true, because no frame is transferred yet.
+     * @return Always true.
      */
     bool isReady() const final
     {
@@ -104,9 +123,9 @@ public:
     }
 
     /**
-     * Set the brightness.
+     * Set the brightness, which is used for the next transmitted frame.
      *
-     * @param[in] brightness    Brightness value [0; 255]. Unused.
+     * @param[in] brightness    Brightness value [0; 255].
      */
     void setBrightness(uint8_t brightness) final;
 
@@ -116,7 +135,8 @@ public:
     void clear() final;
 
     /**
-     * Power the display off.
+     * Power the display off. A black frame is sent and further frames are
+     * suppressed until on().
      */
     void off() final;
 
@@ -134,10 +154,59 @@ public:
 
 private:
 
-    bool m_isOn; /**< Is the display powered on? */
+    /** Back buffer type. */
+    using BackBuffer                            = YAGfxStaticBitmap<Tc002Frame::WIDTH, Tc002Frame::HEIGHT>;
+
+    /**
+     * Number of transmissions of a black frame, after the display is powered
+     * off. The panel shows a frame only when the next one arrives.
+     */
+    static const uint8_t    BLACK_FRAME_REPEATS = 2U;
+
+    SysfsGpio               m_latch;                         /**< Latch GPIO. */
+    SpiDev                  m_spi;                           /**< SPI to the pixel MCU. */
+    SerialPort              m_serialPort;                    /**< Serial port to the pixel MCU. */
+    SystemDelay             m_delay;                         /**< Time source. */
+    FrameTransmitter        m_transmitter;                   /**< Frame transmitter, used by the worker only. */
+    McuSession              m_mcuSession;                    /**< Pixel MCU session. */
+    bool                    m_isMcuReady;                    /**< Is the pixel MCU initialized? */
+    mutable std::mutex      m_mutex;                         /**< Protects the members below. */
+    std::condition_variable m_condition;                     /**< Signals the worker. */
+    BackBuffer              m_backBuffer;                    /**< Newest frame, protected by mutex. */
+    uint8_t                 m_brightness;                    /**< Brightness, protected by mutex. */
+    bool                    m_isOn;                          /**< Is the display powered on? Protected by mutex. */
+    bool                    m_isFramePending;                /**< Shall the back buffer be transmitted? Protected by mutex. */
+    bool                    m_isBlackPending;                /**< Shall a black frame be transmitted? Protected by mutex. */
+    bool                    m_isRunning;                     /**< Shall the worker run? Protected by mutex. */
+    std::thread             m_worker;                        /**< Worker thread, which transmits the frames. */
+    uint8_t                 m_frame[Tc002Frame::FRAME_SIZE]; /**< Encoded frame, used by the worker only. */
 
     DisplayDrv(const DisplayDrv& drv);
     DisplayDrv& operator=(const DisplayDrv& drv);
+
+    /**
+     * Open the devices for the frame transmission.
+     *
+     * @return If successful, it will return true otherwise false.
+     */
+    bool openFrameDevices();
+
+    /**
+     * Initialize the pixel MCU via the serial port.
+     *
+     * @return If successful, it will return true otherwise false.
+     */
+    bool initMcu();
+
+    /**
+     * Stop the worker thread and leave the latch high.
+     */
+    void stop();
+
+    /**
+     * Worker thread, which encodes and transmits the frames.
+     */
+    void run();
 };
 
 /******************************************************************************
