@@ -42,20 +42,30 @@ Layout on the device, same as deploy_native_fs.py uses for the native build:
 import argparse
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ################################################################################
 # Variables
 ################################################################################
 
+# Repository root, independent of the current directory.
+_ROOT_DIR = Path(__file__).resolve().parent.parent
+
 # Build folder of the TC002 environment.
-_PROGRAM = Path(".pio/build/ulanzi-tc002-LED-52x16/program")
+_PROGRAM = _ROOT_DIR / ".pio" / "build" / "ulanzi-tc002-LED-52x16" / "program"
 
 # Filesystem content.
-_DATA_DIR = Path("data")
+_DATA_DIR = _ROOT_DIR / "data"
 
 # Working directory on the device.
 _DEVICE_DIR = "/tmp/pixelix"
+
+# Command lines of Pixelix in the process list of the device.
+_PROCESS_MARKERS = (f"{_DEVICE_DIR}/program", f"./program --work-dir {_DEVICE_DIR}")
+
+# Exit code after an abort with Ctrl+C.
+_EXIT_INTERRUPTED = 130
 
 # Port of adbd over TCP.
 _ADB_TCP_PORT = 5555
@@ -148,6 +158,81 @@ def build_start_command(serial: str | None) -> list[str]:
     return _adb(serial, "shell", f"cd {_DEVICE_DIR} && exec ./program --work-dir {_DEVICE_DIR}")
 
 
+def build_ps_command(serial: str | None) -> list[str]:
+    """Create the command which lists the processes of the device.
+
+    Args:
+        serial: adb serial or None for the only device.
+
+    Returns:
+        list[str]: Command line.
+    """
+    return _adb(serial, "shell", "ps")
+
+
+def parse_program_pids(ps_output: str) -> list[int]:
+    """Find the processes of Pixelix in the output of ps.
+
+    The vendor busybox has neither pidof nor pkill, therefore the output is
+    parsed on the host. The first column is the process id.
+
+    Args:
+        ps_output: Output of ps.
+
+    Returns:
+        list[int]: Process ids of the running Pixelix instances.
+    """
+    pids: list[int] = []
+
+    for line in ps_output.splitlines():
+        tokens = line.split()
+
+        if tokens and tokens[0].isdigit() and any(marker in line for marker in _PROCESS_MARKERS):
+            pids.append(int(tokens[0]))
+
+    return pids
+
+
+def build_kill_command(serial: str | None, pids: list[int], force: bool = False) -> list[str]:
+    """Create the command which kills processes.
+
+    Args:
+        serial: adb serial or None for the only device.
+        pids: Process ids.
+        force: Send SIGKILL instead of SIGTERM.
+
+    Returns:
+        list[str]: Command line.
+    """
+    option = "-9 " if force else ""
+
+    return _adb(serial, "shell", f"kill {option}{' '.join(str(pid) for pid in pids)}")
+
+
+def kill_previous_instances(serial: str | None) -> None:
+    """Stop Pixelix instances which are still running on the device.
+
+    A program which is still running keeps the panel and the serial port and
+    blocks the push of a new program ("Text file busy"). It is asked to
+    terminate first and killed if it is still there one second later.
+
+    Args:
+        serial: adb serial or None for the only device.
+
+    Returns:
+        None.
+    """
+    for force in (False, True):
+        result = subprocess.run(build_ps_command(serial), check=False, capture_output=True, text=True)
+        pids = parse_program_pids(result.stdout)
+
+        if not pids:
+            break
+
+        subprocess.run(build_kill_command(serial, pids, force), check=False)
+        time.sleep(1)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create the command line parser.
 
@@ -160,14 +245,60 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main() -> int:
+def _run(serial: str | None, host: str | None) -> int:
     """Push, stop the stock app and run Pixelix.
+
+    Older adbd does not forward Ctrl+C to the program, therefore the program
+    is killed on the device afterwards.
+
+    Args:
+        serial: adb serial or None for the only device.
+        host: IP address of the device or None.
+
+    Returns:
+        int: Exit code.
+    """
+    ret = 0
+    stock_stopped = False
+
+    try:
+        if host is not None:
+            subprocess.run(["adb", "connect", f"{host}:{_ADB_TCP_PORT}"], check=True)
+
+        kill_previous_instances(serial)
+
+        for cmd in build_push_commands(serial, _PROGRAM, _DATA_DIR):
+            subprocess.run(cmd, check=True)
+
+        stock_stopped = True
+        subprocess.run(build_stop_command(serial), check=True)
+        print("Pixelix is running, press Ctrl+C to stop it.")
+        ret = subprocess.run(build_start_command(serial), check=False).returncode
+    except KeyboardInterrupt:
+        # Ctrl+C is the regular way to stop Pixelix, but an abort while pushing is not a success.
+        ret = 0 if stock_stopped else _EXIT_INTERRUPTED
+    except (OSError, subprocess.CalledProcessError) as exc:
+        print(f"Failed: {exc}", file=sys.stderr)
+        ret = 1
+    finally:
+        if stock_stopped:
+            try:
+                kill_previous_instances(serial)
+            except (OSError, KeyboardInterrupt):
+                print("Could not stop Pixelix on the device, reboot it.", file=sys.stderr)
+
+            print("Restore the stock app with: adb shell setprop ctl.start zkswe (or reboot the device).")
+
+    return ret
+
+
+def main() -> int:
+    """Check the build output and run Pixelix.
 
     Returns:
         int: Exit code.
     """
     args = build_parser().parse_args()
-    serial = resolve_serial(args.serial, args.host)
     ret = 0
 
     if not _PROGRAM.is_file():
@@ -177,21 +308,7 @@ def main() -> int:
         print(f"{_DATA_DIR} not found, the build creates it.", file=sys.stderr)
         ret = 1
     else:
-        try:
-            if args.host is not None:
-                subprocess.run(["adb", "connect", f"{args.host}:{_ADB_TCP_PORT}"], check=True)
-
-            for cmd in build_push_commands(serial, _PROGRAM, _DATA_DIR):
-                subprocess.run(cmd, check=True)
-
-            subprocess.run(build_stop_command(serial), check=True)
-            print("Pixelix is running, press Ctrl+C to stop it.")
-            ret = subprocess.run(build_start_command(serial), check=False).returncode
-        except KeyboardInterrupt:
-            ret = 0
-        except (OSError, subprocess.CalledProcessError) as exc:
-            print(f"Failed: {exc}", file=sys.stderr)
-            ret = 1
+        ret = _run(resolve_serial(args.serial, args.host), args.host)
 
     return ret
 

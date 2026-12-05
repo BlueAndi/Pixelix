@@ -180,11 +180,13 @@ Prerequisites: `adb` on the PC and the device reachable over USB or TCP (`adbd` 
 
    The script pushes `.pio/build/ulanzi-tc002-LED-52x16/program` and the `data/` folder to `/tmp/pixelix/` (so `/tmp/pixelix/data` like `.pio/build/native/fs/data` in the native build), makes the program executable, stops the stock app with `setprop ctl.stop zkswe` and starts `./program --work-dir /tmp/pixelix` in the foreground. Its log is shown in the terminal. `--host` connects with adb over TCP.
 
-3. Stop with Ctrl+C. The panel keeps its last frame and the device stays responsive.
+3. Stop with Ctrl+C. The panel keeps its last frame and the device stays responsive. Older `adbd` does not forward Ctrl+C to a program started without a terminal, so the script kills the program on the device when it exits and before each push (parsing `ps`, the device has neither `pidof` nor `pkill`). If a program is orphaned anyway (the PC crashed), a re-run kills it first, or run `adb shell ps` and `adb shell kill <pid>`.
 
 4. Restore the stock app: `adb shell setprop ctl.start zkswe` or reboot the device. Files in `/tmp` are lost on reboot.
 
 Note: `/tmp` is a 16 MiB tmpfs. The binary is stripped at link time (about 12.1 MB), so program plus `data/` (about 1.2 MB) must fit into it. If the push fails with "No space left on device", free `/tmp` or reboot.
+
+`/tmp` counts against RAM. With the stock app stopped only about 16 MB are available, so about 13.3 MB in `/tmp` leave little for the heap of Pixelix. Watch for an out-of-memory kill or a hang at start (`adb shell cat /proc/meminfo` before and after the start). All of `data/` is pushed; unused sub folders are not filtered because the data folder content needed by a feature profile cannot be determined reliably.
 
 ## Acceptance checklist (not yet run on a device)
 
@@ -203,6 +205,10 @@ Run the script and record the results.
   Result:
 
 - Stopping Pixelix (Ctrl+C) leaves the device responsive; `setprop ctl.start zkswe` or a reboot brings back the stock app (nothing persisted).
+
+  Result:
+
+- RAM headroom: `cat /proc/meminfo` before and after the start; no out-of-memory kill and no hang at start with program and `data/` in `/tmp`.
 
   Result:
 
