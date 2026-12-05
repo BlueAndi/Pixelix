@@ -1,0 +1,130 @@
+/* MIT License
+ *
+ * Copyright (c) 2019 - 2026 Andreas Merkle <web@blue-andi.de>
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+/*******************************************************************************
+    DESCRIPTION
+*******************************************************************************/
+/**
+ * @file   McuSession.cpp
+ * @brief  Pixel MCU session
+ * @author Andreas Merkle <web@blue-andi.de>
+ */
+
+/******************************************************************************
+ * Includes
+ *****************************************************************************/
+#include "McuSession.h"
+#include "McuFrameParser.h"
+#include "McuProtocol.h"
+
+/******************************************************************************
+ * Compiler Switches
+ *****************************************************************************/
+
+/******************************************************************************
+ * Macros
+ *****************************************************************************/
+
+/******************************************************************************
+ * Types and classes
+ *****************************************************************************/
+
+/******************************************************************************
+ * Prototypes
+ *****************************************************************************/
+
+/******************************************************************************
+ * Local Variables
+ *****************************************************************************/
+
+/******************************************************************************
+ * Public Methods
+ *****************************************************************************/
+
+McuSession::McuSession(ISerialPort& port, IDelay& delay) :
+    m_port(port),
+    m_delay(delay),
+    m_version()
+{
+}
+
+bool McuSession::begin()
+{
+    bool    isSuccessful = false;
+    uint8_t attempt      = 0U;
+
+    m_version            = "";
+
+    for (attempt = 0U; (attempt < RETRIES) && (false == isSuccessful); ++attempt)
+    {
+        uint8_t      request[McuProtocol::FRAME_OVERHEAD];
+        const size_t requestSize = McuProtocol::buildVersionQuery(request, sizeof(request));
+
+        if ((0U < requestSize) && (true == m_port.write(request, requestSize)))
+        {
+            isSuccessful = waitForVersion();
+        }
+    }
+
+    return isSuccessful;
+}
+
+/******************************************************************************
+ * Protected Methods
+ *****************************************************************************/
+
+/******************************************************************************
+ * Private Methods
+ *****************************************************************************/
+
+bool McuSession::waitForVersion()
+{
+    bool           isReceived = false;
+    McuFrameParser parser;
+    const uint32_t start   = m_delay.nowMs();
+    uint32_t       elapsed = 0U;
+
+    while ((false == isReceived) && (REPLY_TIMEOUT_MS > elapsed))
+    {
+        uint8_t      byte = 0U;
+        const size_t cnt  = m_port.read(&byte, sizeof(byte), REPLY_TIMEOUT_MS - elapsed);
+
+        if ((0U < cnt) && (true == parser.push(byte)) && (McuProtocol::CMD_VERSION == parser.getCmd()))
+        {
+            m_version  = String(reinterpret_cast<const char*>(parser.getPayload()), parser.getPayloadLen());
+            isReceived = true;
+        }
+
+        elapsed = m_delay.nowMs() - start;
+    }
+
+    return isReceived;
+}
+
+/******************************************************************************
+ * External Functions
+ *****************************************************************************/
+
+/******************************************************************************
+ * Local Functions
+ *****************************************************************************/

@@ -1,0 +1,386 @@
+/* MIT License
+ *
+ * Copyright (c) 2019 - 2026 Andreas Merkle <web@blue-andi.de>
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+/*******************************************************************************
+    DESCRIPTION
+*******************************************************************************/
+/**
+ * @brief  Test the TC002 pixel MCU protocol and session.
+ * @author Andreas Merkle <web@blue-andi.de>
+ */
+
+/******************************************************************************
+ * Includes
+ *****************************************************************************/
+#include <unity.h>
+#include <string.h>
+#include <McuProtocol.h>
+#include <McuFrameParser.h>
+#include <McuSession.h>
+
+/******************************************************************************
+ * Compiler Switches
+ *****************************************************************************/
+
+/******************************************************************************
+ * Macros
+ *****************************************************************************/
+
+/******************************************************************************
+ * Types and classes
+ *****************************************************************************/
+
+/**
+ * Fake serial port and clock. Received bytes are scripted. If no byte is
+ * left, a read waits for the whole timeout by advancing the fake clock.
+ */
+class FakePort : public ISerialPort, public IDelay
+{
+public:
+
+    uint8_t  rx[64];    /**< Scripted bytes to receive. */
+    size_t   rxSize;    /**< Number of scripted bytes. */
+    size_t   rxPos;     /**< Next byte to receive. */
+    size_t   writeCnt;  /**< Number of write calls. */
+    uint8_t  lastTx[8]; /**< Last written data. */
+    size_t   lastTxLen; /**< Length of the last written data. */
+    uint32_t now;       /**< Fake time in ms. */
+
+    FakePort() :
+        ISerialPort(),
+        IDelay(),
+        rx(),
+        rxSize(0U),
+        rxPos(0U),
+        writeCnt(0U),
+        lastTx(),
+        lastTxLen(0U),
+        now(0U)
+    {
+    }
+
+    void script(const uint8_t* data, size_t size)
+    {
+        memcpy(&rx[rxSize], data, size);
+        rxSize += size;
+    }
+
+    bool write(const uint8_t* data, size_t size) final
+    {
+        ++writeCnt;
+        lastTxLen = (sizeof(lastTx) < size) ? sizeof(lastTx) : size;
+        memcpy(lastTx, data, lastTxLen);
+        return true;
+    }
+
+    size_t read(uint8_t* data, size_t size, uint32_t timeoutMs) final
+    {
+        size_t cnt = 0U;
+
+        if ((rxPos < rxSize) && (0U < size))
+        {
+            data[0U] = rx[rxPos];
+            ++rxPos;
+            cnt = 1U;
+        }
+        else
+        {
+            now += timeoutMs;
+        }
+
+        return cnt;
+    }
+
+    void delayMs(uint32_t ms) final
+    {
+        now += ms;
+    }
+
+    uint32_t nowMs() final
+    {
+        return now;
+    }
+};
+
+/******************************************************************************
+ * Prototypes
+ *****************************************************************************/
+
+static size_t pushAll(McuFrameParser& parser, const uint8_t* data, size_t size);
+
+/******************************************************************************
+ * Local Variables
+ *****************************************************************************/
+
+/** Query version request, FF 55 11 00 01 65. */
+static const uint8_t VERSION_QUERY[]         = { 0xFFU, 0x55U, 0x11U, 0x00U, 0x01U, 0x65U };
+
+/**
+ * Version reply "V1.0.17".
+ * Constructed from the documented framing, unverified on device.
+ */
+static const uint8_t VERSION_REPLY[]         = { 0xFFU, 0x55U, 0x11U, 0x07U, 0x56U, 0x31U, 0x2EU, 0x30U, 0x2EU, 0x31U, 0x37U, 0x02U, 0xE7U };
+
+/** Same as the version reply, but with a wrong checksum. */
+static const uint8_t VERSION_REPLY_BAD_SUM[] = { 0xFFU, 0x55U, 0x11U, 0x07U, 0x56U, 0x31U, 0x2EU, 0x30U, 0x2EU, 0x31U, 0x37U, 0x02U, 0xE8U };
+
+/** Unsolicited frame with cmd 01 and payload 00. */
+static const uint8_t UNSOLICITED[]           = { 0xFFU, 0x55U, 0x01U, 0x01U, 0x00U, 0x01U, 0x56U };
+
+/** ACK frame. */
+static const uint8_t ACK[]                   = { 0xFFU, 0x55U, 0xFEU, 0x00U, 0x02U, 0x52U };
+
+/******************************************************************************
+ * Public Methods
+ *****************************************************************************/
+
+/******************************************************************************
+ * Protected Methods
+ *****************************************************************************/
+
+/******************************************************************************
+ * Private Methods
+ *****************************************************************************/
+
+/******************************************************************************
+ * External Functions
+ *****************************************************************************/
+
+/** Version query matches the documented bytes. */
+static void testBuildVersionQuery()
+{
+    uint8_t buffer[8U];
+
+    TEST_ASSERT_EQUAL_UINT32(sizeof(VERSION_QUERY), McuProtocol::buildVersionQuery(buffer, sizeof(buffer)));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(VERSION_QUERY, buffer, sizeof(VERSION_QUERY));
+}
+
+/** The checksum is the big endian 16 bit sum of all bytes before it. */
+static void testBuildFrameChecksum()
+{
+    const uint8_t payload[]  = { 0x01U };
+    const uint8_t expected[] = { 0xFFU, 0x55U, 0x04U, 0x01U, 0x01U, 0x01U, 0x5AU };
+    uint8_t       buffer[8U];
+
+    TEST_ASSERT_EQUAL_UINT32(sizeof(expected), McuProtocol::buildFrame(0x04U, payload, sizeof(payload), buffer, sizeof(buffer)));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, buffer, sizeof(expected));
+}
+
+/** Too small buffer. */
+static void testBuildIntoTooSmallBufferFails()
+{
+    uint8_t buffer[8U];
+
+    TEST_ASSERT_EQUAL_UINT32(0U, McuProtocol::buildVersionQuery(buffer, 5U));
+}
+
+/** Too long payload. */
+static void testBuildPayloadTooLongFails()
+{
+    uint8_t payload[McuProtocol::MAX_PAYLOAD + 1U] = { 0U };
+    uint8_t buffer[64U];
+
+    TEST_ASSERT_EQUAL_UINT32(0U, McuProtocol::buildFrame(0x04U, payload, sizeof(payload), buffer, sizeof(buffer)));
+}
+
+/** Version reply is parsed. */
+static void testParseVersionReply()
+{
+    McuFrameParser parser;
+    size_t         idx = 0U;
+
+    for (idx = 0U; idx < (sizeof(VERSION_REPLY) - 1U); ++idx)
+    {
+        TEST_ASSERT_FALSE(parser.push(VERSION_REPLY[idx]));
+    }
+
+    TEST_ASSERT_TRUE(parser.push(VERSION_REPLY[sizeof(VERSION_REPLY) - 1U]));
+    TEST_ASSERT_EQUAL_UINT8(McuProtocol::CMD_VERSION, parser.getCmd());
+    TEST_ASSERT_EQUAL_UINT8(7U, parser.getPayloadLen());
+    TEST_ASSERT_EQUAL_UINT8_ARRAY("V1.0.17", parser.getPayload(), 7U);
+}
+
+/** ACK frame without payload. */
+static void testParseAck()
+{
+    McuFrameParser parser;
+
+    TEST_ASSERT_EQUAL_UINT32(1U, pushAll(parser, ACK, sizeof(ACK)));
+    TEST_ASSERT_EQUAL_UINT8(0xFEU, parser.getCmd());
+    TEST_ASSERT_EQUAL_UINT8(0U, parser.getPayloadLen());
+}
+
+/** Garbage in front of a frame is skipped. */
+static void testParseResyncsAfterGarbage()
+{
+    const uint8_t  garbage[] = { 0x00U, 0xFFU, 0x12U };
+    McuFrameParser parser;
+
+    TEST_ASSERT_EQUAL_UINT32(0U, pushAll(parser, garbage, sizeof(garbage)));
+    TEST_ASSERT_EQUAL_UINT32(1U, pushAll(parser, VERSION_REPLY, sizeof(VERSION_REPLY)));
+    TEST_ASSERT_EQUAL_UINT8(7U, parser.getPayloadLen());
+    TEST_ASSERT_EQUAL_UINT8_ARRAY("V1.0.17", parser.getPayload(), 7U);
+}
+
+/** A bad checksum drops the frame, the next frame is still parsed. */
+static void testParseRejectsBadChecksum()
+{
+    McuFrameParser parser;
+
+    TEST_ASSERT_EQUAL_UINT32(0U, pushAll(parser, VERSION_REPLY_BAD_SUM, sizeof(VERSION_REPLY_BAD_SUM)));
+    TEST_ASSERT_EQUAL_UINT32(1U, pushAll(parser, VERSION_REPLY, sizeof(VERSION_REPLY)));
+}
+
+/** A too long length drops the frame, the next frame is still parsed. */
+static void testParseRejectsTooLongLength()
+{
+    const uint8_t  tooLong[] = { 0xFFU, 0x55U, 0x11U, 0x21U };
+    McuFrameParser parser;
+
+    TEST_ASSERT_EQUAL_UINT32(0U, pushAll(parser, tooLong, sizeof(tooLong)));
+    TEST_ASSERT_EQUAL_UINT32(1U, pushAll(parser, VERSION_REPLY, sizeof(VERSION_REPLY)));
+}
+
+/** Unsolicited frames are skipped and the version is stored. */
+static void testSessionBeginSuccess()
+{
+    FakePort   port;
+    McuSession session(port, port);
+
+    port.script(UNSOLICITED, sizeof(UNSOLICITED));
+    port.script(VERSION_REPLY, sizeof(VERSION_REPLY));
+
+    TEST_ASSERT_TRUE(session.begin());
+    TEST_ASSERT_EQUAL_STRING("V1.0.17", session.getVersion().c_str());
+    TEST_ASSERT_EQUAL_UINT32(1U, port.writeCnt);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(VERSION_QUERY, port.lastTx, sizeof(VERSION_QUERY));
+}
+
+/** Without any reply, the query is sent three times. */
+static void testSessionTimeoutGivesFalse()
+{
+    FakePort   port;
+    McuSession session(port, port);
+
+    TEST_ASSERT_FALSE(session.begin());
+    TEST_ASSERT_EQUAL_UINT32(McuSession::RETRIES, port.writeCnt);
+    TEST_ASSERT_EQUAL_UINT32(McuSession::RETRIES * McuSession::REPLY_TIMEOUT_MS, port.now);
+    TEST_ASSERT_EQUAL_STRING("", session.getVersion().c_str());
+}
+
+/** A reply other than the version does not count as success. */
+static void testSessionIgnoresAckOnly()
+{
+    FakePort   port;
+    McuSession session(port, port);
+
+    port.script(ACK, sizeof(ACK));
+
+    TEST_ASSERT_FALSE(session.begin());
+}
+
+/** The clock wrap around does not break the timeout. */
+static void testSessionClockWrap()
+{
+    FakePort   port;
+    McuSession session(port, port);
+
+    port.now = 0xFFFFFF00U;
+
+    TEST_ASSERT_FALSE(session.begin());
+    TEST_ASSERT_EQUAL_UINT32(McuSession::RETRIES, port.writeCnt);
+}
+
+/**
+ * Main entry point.
+ *
+ * @param[in] argc  Number of arguments
+ * @param[in] argv  Arguments
+ *
+ * @return Test result
+ */
+int main(int argc, char** argv)
+{
+    UNITY_BEGIN();
+
+    RUN_TEST(testBuildVersionQuery);
+    RUN_TEST(testBuildFrameChecksum);
+    RUN_TEST(testBuildIntoTooSmallBufferFails);
+    RUN_TEST(testBuildPayloadTooLongFails);
+    RUN_TEST(testParseVersionReply);
+    RUN_TEST(testParseAck);
+    RUN_TEST(testParseResyncsAfterGarbage);
+    RUN_TEST(testParseRejectsBadChecksum);
+    RUN_TEST(testParseRejectsTooLongLength);
+    RUN_TEST(testSessionBeginSuccess);
+    RUN_TEST(testSessionTimeoutGivesFalse);
+    RUN_TEST(testSessionIgnoresAckOnly);
+    RUN_TEST(testSessionClockWrap);
+
+    return UNITY_END();
+}
+
+/**
+ * Setup a test. This function will be called before every test by unity.
+ */
+extern void setUp(void)
+{
+    /* Not used. */
+}
+
+/**
+ * Clean up test. This function will be called after every test by unity.
+ */
+extern void tearDown(void)
+{
+    /* Not used. */
+}
+
+/******************************************************************************
+ * Local Functions
+ *****************************************************************************/
+
+/**
+ * Push a byte sequence into the parser.
+ *
+ * @param[in] parser    Parser
+ * @param[in] data      Bytes
+ * @param[in] size      Number of bytes
+ *
+ * @return Number of pushes, which returned true.
+ */
+static size_t pushAll(McuFrameParser& parser, const uint8_t* data, size_t size)
+{
+    size_t frames = 0U;
+    size_t idx    = 0U;
+
+    for (idx = 0U; idx < size; ++idx)
+    {
+        if (true == parser.push(data[idx]))
+        {
+            ++frames;
+        }
+    }
+
+    return frames;
+}

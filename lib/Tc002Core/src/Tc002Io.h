@@ -131,6 +131,43 @@ public:
     virtual uint32_t nowMs()          = 0;
 };
 
+/**
+ * Serial port abstraction.
+ */
+class ISerialPort
+{
+public:
+
+    /**
+     * Destroys the interface.
+     */
+    virtual ~ISerialPort()
+    {
+    }
+
+    /**
+     * Write data to the serial port.
+     *
+     * @param[in] data  Data to write
+     * @param[in] size  Number of bytes
+     *
+     * @return If all bytes were written, it returns true otherwise false.
+     */
+    virtual bool write(const uint8_t* data, size_t size)                = 0;
+
+    /**
+     * Read data from the serial port. It waits until at least one byte is
+     * available or the timeout elapsed.
+     *
+     * @param[out] data         Read buffer
+     * @param[in]  size         Buffer size in bytes
+     * @param[in]  timeoutMs    Maximum wait time in milliseconds
+     *
+     * @return Number of read bytes, 0 on timeout.
+     */
+    virtual size_t read(uint8_t* data, size_t size, uint32_t timeoutMs) = 0;
+};
+
 /******************************************************************************
  * Variables
  *****************************************************************************/
