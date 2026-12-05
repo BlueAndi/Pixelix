@@ -1,0 +1,144 @@
+/* MIT License
+ *
+ * Copyright (c) 2019 - 2026 Andreas Merkle <web@blue-andi.de>
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+/*******************************************************************************
+    DESCRIPTION
+*******************************************************************************/
+/**
+ * @file   Tc002Io.h
+ * @brief  I/O abstractions used by the TC002 core
+ * @author Andreas Merkle <web@blue-andi.de>
+ *
+ * @addtogroup HAL
+ *
+ * @{
+ */
+
+#ifndef TC002_IO_H
+#define TC002_IO_H
+
+/******************************************************************************
+ * Compile Switches
+ *****************************************************************************/
+
+/******************************************************************************
+ * Includes
+ *****************************************************************************/
+#include <stdint.h>
+#include <stddef.h>
+
+/******************************************************************************
+ * Macros
+ *****************************************************************************/
+
+/******************************************************************************
+ * Types and Classes
+ *****************************************************************************/
+
+/**
+ * Digital output abstraction.
+ */
+class IGpioOut
+{
+public:
+
+    /**
+     * Destroys the interface.
+     */
+    virtual ~IGpioOut()
+    {
+    }
+
+    /**
+     * Write the output level.
+     *
+     * @param[in] level Output level (true: high, false: low)
+     */
+    virtual void write(bool level) = 0;
+};
+
+/**
+ * SPI output abstraction.
+ */
+class ISpiOut
+{
+public:
+
+    /**
+     * Destroys the interface.
+     */
+    virtual ~ISpiOut()
+    {
+    }
+
+    /**
+     * Write data to the SPI bus.
+     *
+     * @param[in] data  Data to write
+     * @param[in] size  Number of bytes
+     *
+     * @return If all bytes were written, it returns true otherwise false.
+     */
+    virtual bool write(const uint8_t* data, size_t size) = 0;
+};
+
+/**
+ * Time abstraction.
+ */
+class IDelay
+{
+public:
+
+    /**
+     * Destroys the interface.
+     */
+    virtual ~IDelay()
+    {
+    }
+
+    /**
+     * Wait for the given time.
+     *
+     * @param[in] ms    Time in milliseconds
+     */
+    virtual void delayMs(uint32_t ms) = 0;
+
+    /**
+     * Get the current time.
+     *
+     * @return Time in milliseconds, which may wrap around.
+     */
+    virtual uint32_t nowMs()          = 0;
+};
+
+/******************************************************************************
+ * Variables
+ *****************************************************************************/
+
+/******************************************************************************
+ * Functions
+ *****************************************************************************/
+
+#endif /* TC002_IO_H */
+
+/** @} */

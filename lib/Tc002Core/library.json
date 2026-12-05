@@ -1,7 +1,7 @@
 {
     "name": "Tc002Core",
     "version": "0.1.0",
-    "description": "Platform independent core of the Ulanzi TC002 drivers. It is a placeholder yet.",
+    "description": "Platform independent core of the Ulanzi TC002 drivers.",
     "authors": [
         {
             "name": "Andreas Merkle",
@@ -11,7 +11,11 @@
         }
     ],
     "license": "MIT",
-    "dependencies": [],
+    "dependencies": [{
+        "name": "BaseGfx"
+    }, {
+        "name": "YAGfx"
+    }],
     "frameworks": "*",
     "platforms": "*",
     "build": {
