@@ -99,7 +99,11 @@ public:
      * doesn't reply. Calling it again only retries the pixel MCU
      * initialization, if it failed before.
      *
-     * @return If successful, it will return true otherwise false.
+     * A silent pixel MCU is only logged, the driver keeps running, so the
+     * application and its web interface stay available.
+     *
+     * @return If the frame transport (SPI and latch GPIO) is available, it
+     *         will return true otherwise false.
      */
     bool begin() final;
 

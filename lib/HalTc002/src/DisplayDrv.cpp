@@ -114,7 +114,8 @@ bool DisplayDrv::begin()
     this->clear();
     this->on();
 
-    return (true == m_isMcuReady) && (true == m_worker.joinable());
+    /* A silent pixel MCU is not fatal, it is logged by initMcu() only. */
+    return m_worker.joinable();
 }
 
 void DisplayDrv::show(const YAGfxBitmap& bitmap)
@@ -215,7 +216,7 @@ bool DisplayDrv::initMcu()
     }
     else if (false == m_mcuSession.begin())
     {
-        LOG_ERROR("Pixel MCU doesn't reply.");
+        LOG_ERROR("Pixel MCU did not answer, LEDs may stay dark.");
     }
     else
     {
