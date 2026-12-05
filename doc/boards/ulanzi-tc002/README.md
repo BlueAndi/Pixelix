@@ -184,7 +184,7 @@ Prerequisites: `adb` on the PC and the device reachable over USB or TCP (`adbd` 
 
 4. Restore the stock app: `adb shell setprop ctl.start zkswe` or reboot the device. Files in `/tmp` are lost on reboot.
 
-Note: `/tmp` is limited to 16 MiB. If the push fails with "No space left on device", the program is too large for it (strip it).
+Note: `/tmp` is a 16 MiB tmpfs. The binary is stripped at link time (about 12.1 MB), so program plus `data/` (about 1.2 MB) must fit into it. If the push fails with "No space left on device", free `/tmp` or reboot.
 
 ## Acceptance checklist (not yet run on a device)
 

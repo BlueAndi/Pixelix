@@ -95,6 +95,18 @@ def target_flags() -> list[str]:
     return ["-target", ZIG_TARGET, f"-mcpu={ZIG_CPU}"]
 
 
+def link_flags() -> list[str]:
+    """Get the linker flags.
+
+    The binary is linked static and stripped: the device /tmp is a 16 MiB
+    tmpfs and symbols are not needed on the device.
+
+    Returns:
+        list[str]: Linker flags.
+    """
+    return target_flags() + ["-static", "-s"]
+
+
 def ensure_zig(python_exe: str) -> None:
     """Install the pinned Zig version with pip, if it is not available.
 
@@ -164,7 +176,7 @@ def setup_toolchain(build_env: Any, python_exe: str) -> None:
     build_env.AddMethod(tool_with_zig, "Tool")
     _apply_compilers(build_env, python_exe)
 
-    build_env.Append(CCFLAGS=target_flags(), LINKFLAGS=target_flags() + ["-static"])
+    build_env.Append(CCFLAGS=target_flags(), LINKFLAGS=link_flags())
 
     # On a Windows host SCons appends ".exe" to the program, which a Linux
     # executable does not have.

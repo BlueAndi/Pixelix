@@ -28,7 +28,7 @@
 import subprocess
 from unittest import mock
 
-from toolchain_zig import ZIG_VERSION, ensure_zig, target_flags, zig_command
+from toolchain_zig import ZIG_VERSION, ensure_zig, link_flags, target_flags, zig_command
 
 ###############################################################################
 # Variables
@@ -59,6 +59,19 @@ def test_target_flags() -> None:
         None.
     """
     assert target_flags() == ["-target", "arm-linux-musleabihf", "-mcpu=cortex_a7"]
+
+
+def test_link_flags_are_static_and_stripped() -> None:
+    """Check the binary is linked static and stripped.
+
+    Returns:
+        None.
+    """
+    flags = link_flags()
+
+    assert "-static" in flags
+    assert "-s" in flags
+    assert flags[:3] == target_flags()
 
 
 def test_zig_version_is_pinned() -> None:
