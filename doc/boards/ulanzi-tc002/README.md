@@ -160,6 +160,68 @@ The sources show that buttons and knob are **claimed by kernel drivers and read 
 | Audio | No ALSA (proprietary `mi_ao`), no I2C, no uinput | stated in docs |
 | Documented versions | app 1.1.1, MCU `V1.0.17`, model `Zkswe_SSD21X_SPINOR` | stated in docs |
 
+## Run Pixelix without installing
+
+Experimental. Pixelix runs from `/tmp` (RAM) of the device, nothing is written to flash.
+
+Prerequisites: `adb` on the PC and the device reachable over USB or TCP (`adbd` listens on port 5555).
+
+1. Build the firmware. The first build installs the Zig toolchain via pip and therefore needs network access.
+
+   ```sh
+   platformio run --environment ulanzi-tc002-LED-52x16
+   ```
+
+2. Run it from the repository root:
+
+   ```sh
+   python scripts/tc002_run.py [--serial <adb-serial>] [--host <ip>]
+   ```
+
+   The script pushes `.pio/build/ulanzi-tc002-LED-52x16/program` and the `data/` folder to `/tmp/pixelix/` (so `/tmp/pixelix/data` like `.pio/build/native/fs/data` in the native build), makes the program executable, stops the stock app with `setprop ctl.stop zkswe` and starts `./program --work-dir /tmp/pixelix` in the foreground. Its log is shown in the terminal. `--host` connects with adb over TCP.
+
+3. Stop with Ctrl+C. The panel keeps its last frame and the device stays responsive.
+
+4. Restore the stock app: `adb shell setprop ctl.start zkswe` or reboot the device. Files in `/tmp` are lost on reboot.
+
+Note: `/tmp` is limited to 16 MiB. If the push fails with "No space left on device", the program is too large for it (strip it).
+
+## Acceptance checklist (not yet run on a device)
+
+Run the script and record the results.
+
+- The panel shows the Pixelix boot screen and then the plugins; no flicker; colors correct (red/green/blue test via the IconText plugin).
+
+  Result:
+
+- Left/right buttons switch slots; middle button and knob push act as OK; one knob detent switches exactly one slot; turning two detents quickly switches two slots (~0.5 s apart).
+
+  Result:
+
+- Web interface reachable at `http://<device-ip>/`; display preview works; brightness change in the web interface changes the panel.
+
+  Result:
+
+- Stopping Pixelix (Ctrl+C) leaves the device responsive; `setprop ctl.start zkswe` or a reboot brings back the stock app (nothing persisted).
+
+  Result:
+
+- Does the panel show a frame one frame late (static image lag), and is the "black frame sent twice" in DisplayDrv needed?
+
+  Result:
+
+- Does `/dev/ttyS1` accept 1 500 000 baud and does the MCU answer the version query (log line "Pixel MCU did not answer" absent)?
+
+  Result:
+
+- Knob: two quick detents give two slot changes. If not, raise `InputMapper::KNOB_PULSE_SPACING_MS` from 450 to 500.
+
+  Result:
+
+- After `setprop ctl.stop zkswe`, Wi-Fi stays connected and the web interface is reachable on port 80.
+
+  Result:
+
 ## Consequences for later tasks
 
 - Display driver (SPI plus GPIO 35 latch): use the numbers in section 2; the first frame test on the device decides about the 1 ms waits.

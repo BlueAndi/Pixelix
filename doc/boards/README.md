@@ -27,6 +27,7 @@ To find out which part shall be connected to which pin of your development board
 - [Pixelix Board v2.0](#pixelix-board-v20)
 - [Pixelix Board v2.1](#pixelix-board-v21)
 - [Ulanzi TC001 smart pixel clock](#ulanzi-tc001-smart-pixel-clock)
+- [Ulanzi TC002 smart pixel clock (experimental)](#ulanzi-tc002-smart-pixel-clock-experimental)
 - [Issues, Ideas And Bugs](#issues-ideas-and-bugs)
 - [License](#license)
 - [Contribution](#contribution)
@@ -183,6 +184,13 @@ The Pixelix board v2.1 is the successor of Pixelix board v2.0. It was designed f
 - Pinning:
   - Board: [board:ulanzi-tc001-LED-32x8](../../config/board.ini)
   - Display: [display:led_matrix_row_major_alternating](../../config/display.ini)
+
+## Ulanzi TC002 smart pixel clock (experimental)
+
+Experimental: Pixelix runs as a Linux application on the clock, it is not flashed. Milestone 1 can only be started from a PC with adb, nothing is installed.
+
+- Environment: `ulanzi-tc002-LED-52x16`
+- Documentation: [Ulanzi TC002](./ulanzi-tc002/README.md)
 
 ## Issues, Ideas And Bugs
 
