@@ -168,6 +168,46 @@ public:
     virtual size_t read(uint8_t* data, size_t size, uint32_t timeoutMs) = 0;
 };
 
+/**
+ * UDP port abstraction. IP addresses are in host byte order.
+ */
+class IUdpPort
+{
+public:
+
+    /**
+     * Destroys the interface.
+     */
+    virtual ~IUdpPort()
+    {
+    }
+
+    /**
+     * Send a datagram.
+     *
+     * @param[in] data      Data to send
+     * @param[in] size      Number of bytes
+     * @param[in] dstIp     Destination IP address in host byte order
+     * @param[in] dstPort   Destination port
+     *
+     * @return If the datagram was sent, it returns true otherwise false.
+     */
+    virtual bool send(const uint8_t* data, size_t size, uint32_t dstIp, uint16_t dstPort)                      = 0;
+
+    /**
+     * Receive a datagram. It waits until a datagram is available or the timeout elapsed.
+     *
+     * @param[out] data         Receive buffer
+     * @param[in]  size         Buffer size in bytes
+     * @param[out] srcIp        Source IP address in host byte order
+     * @param[out] srcPort      Source port
+     * @param[in]  timeoutMs    Maximum wait time in milliseconds
+     *
+     * @return Number of received bytes, 0 on timeout.
+     */
+    virtual size_t receive(uint8_t* data, size_t size, uint32_t& srcIp, uint16_t& srcPort, uint32_t timeoutMs) = 0;
+};
+
 /******************************************************************************
  * Variables
  *****************************************************************************/
