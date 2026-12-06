@@ -54,6 +54,8 @@
  * Prototypes
  *****************************************************************************/
 
+static bool isKeyBitSet(const uint8_t* bits, size_t size, uint16_t code);
+
 /******************************************************************************
  * Local Variables
  *****************************************************************************/
@@ -88,6 +90,9 @@ static const int32_t KEY_VALUE_RELEASE    = 0;
 /** Max. number of events, which are read per device and poll cycle. */
 static const uint8_t MAX_EVENTS_PER_CYCLE = 64U;
 
+/** Size of the key state bit array in bytes, one bit per key code up to KEY_MAX. */
+static const size_t KEY_STATE_SIZE        = (static_cast<size_t>(KEY_MAX) / 8U) + 1U;
+
 /******************************************************************************
  * Public Methods
  *****************************************************************************/
@@ -118,6 +123,17 @@ void InputPoller::start()
         /* A missing device is logged by the input reader, the other one is used anyway. */
         (void)m_buttonInput.open(BUTTON_DEVICE_NAME, BUTTON_DEVICE_FALLBACK);
         (void)m_knobInput.open(KNOB_DEVICE_NAME, KNOB_DEVICE_FALLBACK);
+
+        /* The events report only changes, a button held already at start
+         * would be missed. The poll thread does not run yet, so the state is
+         * forwarded before the application asks for it.
+         */
+        if (true == m_buttonInput.isOpen())
+        {
+            readRawButtons();
+            m_inputMapper.update(m_rawButtons, 0, m_delay.nowMs());
+            forwardStates();
+        }
 
         m_isRunning = true;
         m_thread    = std::thread(&InputPoller::run, this);
@@ -185,10 +201,10 @@ void InputPoller::processButtonEvents()
         }
         else if ((EV_SYN == type) && (SYN_DROPPED == code))
         {
-            /* Events were lost, a release may be among them. Not logged,
-             * because the logging is not thread-safe.
+            /* Events were lost, a press or release may be among them. Not
+             * logged, because the logging is not thread-safe.
              */
-            releaseRawButtons();
+            readRawButtons();
         }
         else
         {
@@ -262,6 +278,24 @@ void InputPoller::updateRawButton(uint16_t code, int32_t value)
     }
 }
 
+void InputPoller::readRawButtons()
+{
+    uint8_t bits[KEY_STATE_SIZE];
+
+    if (false == m_buttonInput.readKeyState(bits, sizeof(bits)))
+    {
+        /* A held button is better lost than stuck. */
+        releaseRawButtons();
+    }
+    else
+    {
+        m_rawButtons.left     = isKeyBitSet(bits, sizeof(bits), KEY_CODE_LEFT);
+        m_rawButtons.middle   = isKeyBitSet(bits, sizeof(bits), KEY_CODE_MIDDLE);
+        m_rawButtons.right    = isKeyBitSet(bits, sizeof(bits), KEY_CODE_RIGHT);
+        m_rawButtons.knobPush = isKeyBitSet(bits, sizeof(bits), KEY_CODE_KNOB_PUSH);
+    }
+}
+
 void InputPoller::releaseRawButtons()
 {
     m_rawButtons.left     = false;
@@ -296,3 +330,27 @@ void InputPoller::forwardStates()
 /******************************************************************************
  * Local Functions
  *****************************************************************************/
+
+/**
+ * Is the bit of a key code set in a key state bit array?
+ *
+ * @param[in] bits  Key state bit array
+ * @param[in] size  Size of the bit array in bytes
+ * @param[in] code  Key code
+ *
+ * @return If the key is pressed, it will return true otherwise false.
+ */
+static bool isKeyBitSet(const uint8_t* bits, size_t size, uint16_t code)
+{
+    bool         isSet = false;
+    const size_t index = static_cast<size_t>(code) / 8U;
+
+    if ((nullptr != bits) && (size > index))
+    {
+        const uint8_t mask = static_cast<uint8_t>(1U << (code % 8U));
+
+        isSet              = (0U != (bits[index] & mask));
+    }
+
+    return isSet;
+}

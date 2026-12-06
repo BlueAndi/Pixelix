@@ -40,7 +40,9 @@
 #include <poll.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
+#include <linux/input.h>
 #include <Logging.h>
 
 /******************************************************************************
@@ -173,6 +175,24 @@ bool EvdevInput::readEvent(uint16_t& type, uint16_t& code, int32_t& value, uint3
                 value        = record.value;
                 isSuccessful = true;
             }
+        }
+    }
+
+    return isSuccessful;
+}
+
+bool EvdevInput::readKeyState(uint8_t* bits, size_t size)
+{
+    bool isSuccessful = false;
+
+    if ((0 <= m_fd) && (nullptr != bits) && (0U < size))
+    {
+        (void)memset(bits, 0, size);
+
+        /* The kernel copies at most size bytes and returns their number. */
+        if (0 <= ioctl(m_fd, EVIOCGKEY(size), bits))
+        {
+            isSuccessful = true;
         }
     }
 

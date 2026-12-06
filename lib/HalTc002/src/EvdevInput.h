@@ -98,6 +98,19 @@ public:
     bool readEvent(uint16_t& type, uint16_t& code, int32_t& value, uint32_t timeoutMs);
 
     /**
+     * Read the current state of all keys (EVIOCGKEY). The bit of a key code
+     * is set, if the key is pressed: bits[code / 8] & (1 << (code % 8)).
+     * The evdev events report only changes, the state is needed at start and
+     * after the kernel dropped events.
+     *
+     * @param[out] bits Key state bit array, all bits are cleared first
+     * @param[in]  size Size of the bit array in bytes
+     *
+     * @return If successful, it will return true otherwise false.
+     */
+    bool readKeyState(uint8_t* bits, size_t size);
+
+    /**
      * Close the device.
      */
     void close();

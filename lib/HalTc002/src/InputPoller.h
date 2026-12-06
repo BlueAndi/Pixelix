@@ -120,7 +120,7 @@ private:
 
     /**
      * Read all pending button events and update the raw button states.
-     * If the kernel dropped events (SYN_DROPPED), all buttons are released.
+     * If the kernel dropped events (SYN_DROPPED), the key state is read again.
      */
     void processButtonEvents();
 
@@ -139,6 +139,12 @@ private:
      * @param[in] value Key event value (1: press, 0: release, 2: autorepeat)
      */
     void updateRawButton(uint16_t code, int32_t value);
+
+    /**
+     * Read the current key state of the button device into the raw button
+     * states. If it can not be read, all raw buttons are released.
+     */
+    void readRawButtons();
 
     /**
      * Release all raw buttons.
