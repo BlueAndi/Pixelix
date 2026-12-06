@@ -48,6 +48,14 @@
  * Compile Switches
  *****************************************************************************/
 
+/**
+ * If 1, the host clock driver of this library is compiled (default). A target
+ * with a real network sets it to 0 and provides its own implementation.
+ */
+#ifndef CONFIG_HAL_NATIVE_NET_STUB
+#define CONFIG_HAL_NATIVE_NET_STUB 1
+#endif /* CONFIG_HAL_NATIVE_NET_STUB */
+
 /******************************************************************************
  * Includes
  *****************************************************************************/
@@ -82,6 +90,8 @@ public:
         return instance;
     }
 
+#if (0 != CONFIG_HAL_NATIVE_NET_STUB)
+
     /**
      * Initialize the clock driver.
      * The host provides the local time, therefore the configuration is not used.
@@ -96,6 +106,19 @@ public:
 
         m_isInitialized = true;
     }
+
+#else /* (0 != CONFIG_HAL_NATIVE_NET_STUB) */
+
+    /**
+     * Initialize the clock driver: set the time zone and the NTP server.
+     * The time is synchronized, as soon as the network is connected.
+     *
+     * @param[in] timeZone          Time zone string in POSIX format.
+     * @param[in] ntpServerAddress  Address of the NTP server.
+     */
+    void init(const String& timeZone, const String& ntpServerAddress);
+
+#endif /* (0 != CONFIG_HAL_NATIVE_NET_STUB) */
 
     /**
      * Get the local time.

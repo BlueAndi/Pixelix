@@ -118,6 +118,17 @@ public:
      */
     size_t receive(uint8_t* data, size_t size, uint32_t& srcIp, uint16_t& srcPort, uint32_t timeoutMs) final;
 
+    /**
+     * Get the file descriptor of the socket, e.g. to wait with poll() for
+     * datagrams together with other file descriptors.
+     *
+     * @return File descriptor, -1 if closed.
+     */
+    int getFd() const
+    {
+        return m_fd;
+    }
+
 private:
 
     int m_fd;        /**< File descriptor of the socket, -1 if closed. */

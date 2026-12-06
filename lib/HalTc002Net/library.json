@@ -1,7 +1,7 @@
 {
     "name": "HalTc002Net",
     "version": "0.1.0",
-    "description": "Linux network primitives of the Ulanzi TC002: UDP socket, process runner, interface configuration, driver loading, DNS configuration and the wpa_supplicant control interface.",
+    "description": "Linux network primitives of the Ulanzi TC002: UDP socket, process runner, interface configuration, driver loading, DNS configuration, the wpa_supplicant control interface, and the network worker with the WiFi and clock driver.",
     "authors": [
         {
             "name": "Andreas Merkle",
@@ -14,6 +14,9 @@
     "dependencies": [
         {
             "name": "ArduinoNative"
+        },
+        {
+            "name": "HalNative"
         },
         {
             "name": "Logging"
