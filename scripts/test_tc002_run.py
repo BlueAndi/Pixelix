@@ -70,24 +70,65 @@ def test_work_dir_is_created() -> None:
 
 
 def test_data_is_pushed_into_work_dir() -> None:
-    """The data folder ends up as /data/pixelix/data and the manifest is written last."""
-    cmds = tc002_run.build_data_push_commands(None, Path("data"), Path("m"))
+    """The content of the data folder is pushed into /data/pixelix/data and the manifest is written last."""
+    cmds = tc002_run.build_data_push_commands(None, Path("data"), Path("m"), [])
 
-    assert cmds[1] == ["adb", "push", "data", "/data/pixelix/"]
+    assert ["adb", "shell", "mkdir -p /data/pixelix/data"] in cmds
+    assert ["adb", "push", "data/.", "/data/pixelix/data"] in cmds
     assert cmds[-1] == ["adb", "push", "m", "/data/pixelix/data.manifest"]
 
 
-def test_only_delete_is_inside_work_dir() -> None:
-    """The only delete removes the old data and manifest below /data/pixelix."""
-    cmds = tc002_run.build_data_push_commands(None, Path("data"), Path("m"))
-    deletes = [c for c in cmds if c[1] == "shell"]
+def test_data_folder_is_never_removed() -> None:
+    """The data folder holds runtime state of Pixelix, it is never removed recursively."""
+    cmds = tc002_run.build_data_push_commands(None, Path("data"), Path("m"), ["a.txt"])
 
-    assert deletes == [["adb", "shell", "rm -r /data/pixelix/data /data/pixelix/data.manifest"]]
+    assert not any("rm -r" in c[-1] for c in cmds)
+
+
+def test_stale_files_are_deleted_one_by_one() -> None:
+    """Every stale file is deleted on its own inside /data/pixelix/data, before the push."""
+    cmds = tc002_run.build_data_push_commands(None, Path("data"), Path("m"), ["a.txt", "js/b c.js"])
+    deletes = [c for c in cmds if c[-1].startswith("rm ")]
+    push_index = cmds.index(["adb", "push", "data/.", "/data/pixelix/data"])
+
+    assert deletes == [
+        ["adb", "shell", "rm -f /data/pixelix/data.manifest"],
+        ["adb", "shell", "rm -f /data/pixelix/data/a.txt"],
+        ["adb", "shell", "rm -f '/data/pixelix/data/js/b c.js'"],
+    ]
+    assert all(cmds.index(c) < push_index for c in deletes)
+
+
+def test_stale_data_files() -> None:
+    """Only files of the old manifest which are not in the new one are stale."""
+    old = {"a": (1, "x"), "b": (2, "y"), "c/d": (3, "z")}
+    new = {"b": (5, "q"), "e": (1, "x")}
+
+    assert tc002_run.stale_data_files(old, new) == ["a", "c/d"]
+    assert tc002_run.stale_data_files(None, new) == []
+    assert tc002_run.stale_data_files(old, old) == []
+
+
+def test_stale_data_files_skips_unsafe_paths() -> None:
+    """Paths which could leave the data folder are never returned."""
+    unsafe = ["../x", "/etc/passwd", "a/../../b", "", "a//b", "./a", "a/.", "a\\b", "a\nb", "a\x00b"]
+    old = {path: (1, "x") for path in unsafe + ["ok/file.json"]}
+
+    assert tc002_run.stale_data_files(old, {}) == ["ok/file.json"]
+
+
+def test_is_safe_data_path() -> None:
+    """A safe path is relative and has only regular components."""
+    assert tc002_run.is_safe_data_path("js/app.js")
+    assert tc002_run.is_safe_data_path("a.b..c")
+    assert not tc002_run.is_safe_data_path("..")
+    assert not tc002_run.is_safe_data_path("/abs")
+    assert not tc002_run.is_safe_data_path("a/")
 
 
 def test_serial_is_passed_to_all_commands() -> None:
     """The adb serial is used by every command."""
-    cmds = tc002_run.build_push_commands("ABC", Path("prog")) + tc002_run.build_data_push_commands("ABC", Path("data"), Path("m"))
+    cmds = tc002_run.build_push_commands("ABC", Path("prog")) + tc002_run.build_data_push_commands("ABC", Path("data"), Path("m"), ["a"])
 
     assert all(c[:3] == ["adb", "-s", "ABC"] for c in cmds)
 

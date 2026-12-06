@@ -13,12 +13,15 @@ Layout on the device, same as deploy_native_fs.py uses for the native build:
     /tmp/pixelix/
         program             The firmware (static ARM executable).
     /data/pixelix/          Work directory, persistent.
-        data/               Copy of ./data, the filesystem content.
+        data/               Content of ./data plus the runtime state of Pixelix
+                            (plugin slots, plugin configurations, icons).
         data.manifest       JSON: relative path -> [size, sha1] of the pushed data.
         ...                 Settings and other files written by Pixelix.
 
 The data folder is pushed only if its manifest differs from the one on the
-device. The comparison runs on the host, the device has no sha1sum.
+device. The comparison runs on the host, the device has no sha1sum. The push
+overwrites, only files of the old manifest which are no longer in ./data are
+deleted, so the runtime state of Pixelix survives.
 """
 
 # MIT License
@@ -51,6 +54,7 @@ import hashlib
 import json
 import math
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -78,6 +82,9 @@ _WORK_DIR = "/data/pixelix"
 
 # Mount point whose free space is checked before the data folder is pushed.
 _WORK_MOUNT = "/data"
+
+# Name of the data folder in the work directory, the filesystem root of Pixelix.
+_DATA_NAME = "data"
 
 # Manifest of the pushed data folder on the device.
 _MANIFEST_NAME = "data.manifest"
@@ -153,27 +160,86 @@ def build_push_commands(serial: str | None, program: Path) -> list[list[str]]:
     ]
 
 
-def build_data_push_commands(serial: str | None, data_dir: Path, manifest: Path) -> list[list[str]]:
-    """Create the commands which replace the data folder on the device.
+def is_safe_data_path(path: str) -> bool:
+    """Decide if a manifest path stays inside the data folder.
 
-    The old data folder and manifest are removed first, so no stale files are
-    left and an aborted push is detected by the next run. This is the only
-    delete of the script and it stays inside the work directory. The data
-    folder is pushed to the work directory, so it ends up as <work dir>/data.
+    The manifest on the device is read back from the device, so its paths are
+    not trusted. A safe path is relative, has no empty, "." or ".." component
+    and contains no backslash or control character.
+
+    Args:
+        path: Relative path from a manifest, with slashes.
+
+    Returns:
+        bool: True if the path can be appended to the data folder.
+    """
+    components = path.split("/")
+    is_regular = all(component not in ("", ".", "..") for component in components)
+    has_bad_char = any((char == "\\") or (ord(char) < 0x20) or (ord(char) == 0x7F) for char in path)
+
+    return is_regular and (not has_bad_char)
+
+
+def stale_data_files(old_manifest: dict[str, tuple[int, str]] | None, new_manifest: dict[str, tuple[int, str]]) -> list[str]:
+    """Find the files which were pushed before, but are no longer part of the data folder.
+
+    Files which Pixelix creates at runtime (plugin slots, plugin configurations,
+    uploaded icons) are never in a manifest, so they are never stale. Unsafe
+    paths are skipped, see is_safe_data_path().
+
+    Args:
+        old_manifest: Manifest on the device or None if there is none.
+        new_manifest: Manifest of the local data folder.
+
+    Returns:
+        list[str]: Sorted relative paths of the files to delete.
+    """
+    stale: list[str] = []
+
+    if old_manifest is not None:
+        stale = sorted(path for path in old_manifest if (path not in new_manifest) and is_safe_data_path(path))
+
+    return stale
+
+
+def build_data_push_commands(serial: str | None, data_dir: Path, manifest: Path, stale: list[str]) -> list[list[str]]:
+    """Create the commands which update the data folder on the device.
+
+    The data folder on the device is also the filesystem root of Pixelix and
+    holds its runtime state, therefore it is never removed. The old manifest is
+    removed first, so an aborted update leads to a full push on the next run.
+    Then the stale files are deleted one by one, only inside the data folder,
+    before the push, so a stale file can not block a new directory of the same
+    name. The push overwrites the existing files and keeps all others. The
+    manifest is written last.
+
+    The content is pushed as "<data dir>/." into the existing folder: adb
+    copies a directory into an existing destination as a child named after the
+    basename of the source, which is "." here, so the files land directly in
+    <work dir>/data and not in <work dir>/data/data.
 
     Args:
         serial: adb serial or None for the only device.
         data_dir: Local filesystem content folder.
         manifest: Local file with the manifest of the data folder.
+        stale: Relative paths of the stale files, see stale_data_files().
 
     Returns:
         list[list[str]]: Command lines, to be run in order.
     """
-    return [
-        _adb(serial, "shell", f"rm -r {_WORK_DIR}/data {_WORK_DIR}/{_MANIFEST_NAME}"),
-        _adb(serial, "push", str(data_dir), f"{_WORK_DIR}/"),
+    device_data_dir = f"{_WORK_DIR}/{_DATA_NAME}"
+    cmds = [_adb(serial, "shell", f"rm -f {_WORK_DIR}/{_MANIFEST_NAME}")]
+
+    for path in stale:
+        cmds.append(_adb(serial, "shell", f"rm -f {shlex.quote(f'{device_data_dir}/{path}')}"))
+
+    cmds += [
+        _adb(serial, "shell", f"mkdir -p {device_data_dir}"),
+        _adb(serial, "push", f"{data_dir.as_posix()}/.", device_data_dir),
         _adb(serial, "push", str(manifest), f"{_WORK_DIR}/{_MANIFEST_NAME}"),
     ]
+
+    return cmds
 
 
 def build_manifest(data_dir: Path) -> dict[str, tuple[int, str]]:
@@ -446,13 +512,12 @@ def _sync_data(serial: str | None, data_dir: Path) -> int:
             with tempfile.TemporaryDirectory() as temp_dir:
                 manifest_file = Path(temp_dir) / _MANIFEST_NAME
                 manifest_file.write_text(serialize_manifest(manifest), encoding="utf-8")
-                cmds = build_data_push_commands(serial, data_dir, manifest_file)
+                cmds = build_data_push_commands(serial, data_dir, manifest_file, stale_data_files(device_manifest, manifest))
 
-                # The old data does not exist on the first run, rm then fails and that is fine.
-                subprocess.run(cmds[0], check=False)
-
-                for cmd in cmds[1:]:
-                    subprocess.run(cmd, check=True)
+                for cmd in cmds:
+                    # The deletes are best effort, the files may be gone already.
+                    is_delete = cmd[-1].startswith("rm ")
+                    subprocess.run(cmd, check=not is_delete)
 
     return ret
 
