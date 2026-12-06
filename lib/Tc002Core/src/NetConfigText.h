@@ -89,7 +89,7 @@ public:
      * @param[in] passphrase    Passphrase, empty for an open access point.
      * @param[in] channel       Channel (2.4 GHz).
      *
-     * @return Configuration text or an empty string, if the passphrase is invalid.
+     * @return Configuration text or an empty string, if the passphrase is invalid or the SSID is empty or longer than 32 bytes.
      */
     static String hostapdConf(const char* iface, const String& ssid, const String& passphrase, uint8_t channel);
 

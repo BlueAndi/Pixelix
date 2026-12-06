@@ -57,6 +57,8 @@
 static const char* findLineValue(const char* text, const char* key);
 static bool        isLineEnd(char character);
 static bool        parseInt(const char* text, int32_t& value);
+static String      decodeEscaped(const char* text, size_t length);
+static int         hexValue(char character);
 
 /******************************************************************************
  * Local Variables
@@ -177,6 +179,7 @@ bool WpaCtrlProtocol::parseStatus(const String& reply, bool& isCompleted, String
     bool        isOk     = (nullptr != state);
 
     ssid                 = "";
+    isCompleted          = false;
 
     if (true == isOk)
     {
@@ -194,7 +197,7 @@ bool WpaCtrlProtocol::parseStatus(const String& reply, bool& isCompleted, String
             ++end;
         }
 
-        ssid = String(ssidText, static_cast<size_t>(end - ssidText));
+        ssid = decodeEscaped(ssidText, static_cast<size_t>(end - ssidText));
     }
 
     return isOk;
@@ -366,4 +369,116 @@ static bool parseInt(const char* text, int32_t& value)
     }
 
     return isOk;
+}
+
+/**
+ * Get the value of a hex digit.
+ *
+ * @param[in] character Character to convert.
+ *
+ * @return Value 0..15 or -1, if it is not a hex digit.
+ */
+static int hexValue(char character)
+{
+    int value = -1;
+
+    if (('0' <= character) && ('9' >= character))
+    {
+        value = character - '0';
+    }
+    else if (('a' <= character) && ('f' >= character))
+    {
+        value = character - 'a' + 10;
+    }
+    else if (('A' <= character) && ('F' >= character))
+    {
+        value = character - 'A' + 10;
+    }
+    else
+    {
+        ;
+    }
+
+    return value;
+}
+
+/**
+ * Decode the printf_encode() format of wpa_supplicant: escaped backslash, quote, control characters and hex bytes.
+ * A malformed or unknown sequence (trailing backslash, hex escape with less than two hex digits, or a
+ * zero byte, which a String can not hold) is kept literally.
+ *
+ * @param[in] text      Encoded text.
+ * @param[in] length    Length of the encoded text in bytes.
+ *
+ * @return Decoded text.
+ */
+static String decodeEscaped(const char* text, size_t length)
+{
+    String result;
+    size_t idx = 0U;
+
+    while (idx < length)
+    {
+        char   decoded  = text[idx];
+        size_t consumed = 1U;
+        char   buffer[2];
+
+        if (('\\' == text[idx]) && ((idx + 1U) < length))
+        {
+            const char next = text[idx + 1U];
+
+            consumed        = 2U;
+
+            switch (next)
+            {
+            case '\\':
+            case '"':
+                decoded = next;
+                break;
+
+            case 'n':
+                decoded = '\n';
+                break;
+
+            case 'r':
+                decoded = '\r';
+                break;
+
+            case 't':
+                decoded = '\t';
+                break;
+
+            case 'e':
+                decoded = '\x1B';
+                break;
+
+            case 'x': {
+                const int high = ((idx + 3U) < length) ? hexValue(text[idx + 2U]) : -1;
+                const int low  = ((idx + 3U) < length) ? hexValue(text[idx + 3U]) : -1;
+
+                if ((0 <= high) && (0 <= low) && ((0 != high) || (0 != low)))
+                {
+                    decoded  = static_cast<char>((high << 4) | low);
+                    consumed = 4U;
+                }
+                else
+                {
+                    consumed = 1U;
+                }
+                break;
+            }
+
+            default:
+                consumed = 1U;
+                break;
+            }
+        }
+
+        buffer[0]  = decoded;
+        buffer[1]  = '\0';
+        result    += buffer;
+        idx       += consumed;
+    }
+
+    return result;
 }

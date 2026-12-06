@@ -157,6 +157,65 @@ static void testParseStatusCompleted()
 }
 
 /**
+ * wpa_supplicant printf-escaped SSIDs are decoded.
+ */
+static void testParseStatusDecodesSsid()
+{
+    bool   isCompleted = false;
+    String ssid;
+
+    TEST_ASSERT_TRUE(WpaCtrlProtocol::parseStatus("wpa_state=COMPLETED\nssid=Caf\\xc3\\xa9 \\\"Net\\\"\n", isCompleted, ssid));
+    TEST_ASSERT_EQUAL_STRING("Caf\xC3\xA9 \"Net\"", ssid.c_str());
+
+    TEST_ASSERT_TRUE(WpaCtrlProtocol::parseStatus("wpa_state=COMPLETED\nssid=a\\\\b\\xC3\\xA4\\t\\n\\r\\e\n", isCompleted, ssid));
+    TEST_ASSERT_EQUAL_STRING("a\\b\xC3\xA4\t\n\r\x1B", ssid.c_str());
+
+    /* Malformed sequences are kept literally. */
+    TEST_ASSERT_TRUE(WpaCtrlProtocol::parseStatus("wpa_state=COMPLETED\nssid=ab\\\n", isCompleted, ssid));
+    TEST_ASSERT_EQUAL_STRING("ab\\", ssid.c_str());
+    TEST_ASSERT_TRUE(WpaCtrlProtocol::parseStatus("wpa_state=COMPLETED\nssid=a\\x4\n", isCompleted, ssid));
+    TEST_ASSERT_EQUAL_STRING("a\\x4", ssid.c_str());
+    TEST_ASSERT_TRUE(WpaCtrlProtocol::parseStatus("wpa_state=COMPLETED\nssid=a\\xZZb\\q\n", isCompleted, ssid));
+    TEST_ASSERT_EQUAL_STRING("a\\xZZb\\q", ssid.c_str());
+}
+
+/**
+ * A missing wpa_state resets the output.
+ */
+static void testParseStatusResetsCompleted()
+{
+    bool   isCompleted = true;
+    String ssid("old");
+
+    TEST_ASSERT_FALSE(WpaCtrlProtocol::parseStatus("ssid=Home\n", isCompleted, ssid));
+    TEST_ASSERT_FALSE(isCompleted);
+}
+
+/**
+ * Risky passphrases are passed through unchanged.
+ */
+static void testRiskyPassphrases()
+{
+    TEST_ASSERT_EQUAL_STRING("SET_NETWORK 0 psk \"ab\"cdefgh\"", WpaCtrlProtocol::buildSetPsk(0, "ab\"cdefgh").c_str());
+    TEST_ASSERT_EQUAL_STRING("SET_NETWORK 0 psk \"ab\\cdefgh\"", WpaCtrlProtocol::buildSetPsk(0, "ab\\cdefgh").c_str());
+    TEST_ASSERT_TRUE(WpaCtrlProtocol::isValidPassphrase("ab\\cdefgh"));
+    TEST_ASSERT_NOT_NULL(strstr(NetConfigText::hostapdConf("wlan0", "Pixe", " #pass word ", 6U).c_str(), "\nwpa_passphrase= #pass word \n"));
+}
+
+/**
+ * Empty and too long SSIDs are rejected.
+ */
+static void testHostapdConfSsidLength()
+{
+    String ssid32("12345678901234567890123456789012");
+    String ssid33 = ssid32 + "x";
+
+    TEST_ASSERT_EQUAL_UINT32(0U, NetConfigText::hostapdConf("wlan0", "", "", 6U).length());
+    TEST_ASSERT_EQUAL_UINT32(0U, NetConfigText::hostapdConf("wlan0", ssid33, "", 6U).length());
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, NetConfigText::hostapdConf("wlan0", ssid32, "", 6U).length());
+}
+
+/**
  * Signal poll parsing.
  */
 static void testParseSignalPoll()
@@ -315,6 +374,10 @@ int main(int argc, char** argv)
     RUN_TEST(testPassphraseValidation);
     RUN_TEST(testParseNetworkId);
     RUN_TEST(testParseStatusCompleted);
+    RUN_TEST(testParseStatusDecodesSsid);
+    RUN_TEST(testParseStatusResetsCompleted);
+    RUN_TEST(testRiskyPassphrases);
+    RUN_TEST(testHostapdConfSsidLength);
     RUN_TEST(testParseSignalPoll);
     RUN_TEST(testParseEvents);
     RUN_TEST(testWpaSupplicantConf);

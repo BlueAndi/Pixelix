@@ -79,9 +79,11 @@ String NetConfigText::wpaSupplicantConf(const char* ctrlDir)
 String NetConfigText::hostapdConf(const char* iface, const String& ssid, const String& passphrase, uint8_t channel)
 {
     String     conf;
-    const bool isOpen = (0U == passphrase.length());
+    const bool isOpen      = (0U == passphrase.length());
 
-    if ((true == isOpen) || (true == WpaCtrlProtocol::isValidPassphrase(passphrase)))
+    const bool isSsidValid = ((0U < ssid.length()) && (32U >= ssid.length()));
+
+    if ((true == isSsidValid) && ((true == isOpen) || (true == WpaCtrlProtocol::isValidPassphrase(passphrase))))
     {
         conf  = "interface=";
         conf += iface;

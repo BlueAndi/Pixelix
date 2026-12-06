@@ -146,7 +146,9 @@ public:
      *
      * @param[in]   reply       Reply.
      * @param[out]  isCompleted Is the wpa_state COMPLETED?
-     * @param[out]  ssid        SSID of the current connection, empty if not provided.
+     * @param[out]  ssid        SSID of the current connection, empty if not provided. The printf-escaped
+     *                          text of wpa_supplicant (escaped backslash, quote, control characters and hex bytes)
+     *                          is decoded to the raw bytes. A malformed sequence is kept literally.
      *
      * @return If the reply contains a wpa_state, it returns true otherwise false.
      */
