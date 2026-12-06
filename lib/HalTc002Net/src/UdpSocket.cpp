@@ -40,6 +40,7 @@
 #include <poll.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
 #include <Logging.h>
@@ -60,7 +61,8 @@
  * Prototypes
  *****************************************************************************/
 
-static bool waitReadable(int fd, uint32_t timeoutMs);
+static uint64_t getMonotonicMs();
+static bool     waitReadable(int fd, uint32_t timeoutMs);
 
 /******************************************************************************
  * Local Variables
@@ -72,7 +74,8 @@ static bool waitReadable(int fd, uint32_t timeoutMs);
 
 UdpSocket::UdpSocket() :
     IUdpPort(),
-    m_fd(-1)
+    m_fd(-1),
+    m_lastErrno(0)
 {
 }
 
@@ -166,25 +169,76 @@ size_t UdpSocket::receive(uint8_t* data, size_t size, uint32_t& srcIp, uint16_t&
 {
     size_t receivedBytes = 0U;
 
-    if ((0 <= m_fd) && (nullptr != data) && (0U < size) && (true == waitReadable(m_fd, timeoutMs)))
+    if ((0 <= m_fd) && (nullptr != data) && (0U < size))
     {
-        struct sockaddr_in addr;
-        socklen_t          addrLen = sizeof(addr);
-        ssize_t            result  = -1;
+        const uint64_t deadline = getMonotonicMs() + timeoutMs;
+        bool           isDone   = false;
 
-        (void)memset(&addr, 0, sizeof(addr));
-
-        do
+        while (false == isDone)
         {
-            result = ::recvfrom(m_fd, data, size, MSG_DONTWAIT, reinterpret_cast<struct sockaddr*>(&addr), &addrLen);
-        }
-        while ((0 > result) && (EINTR == errno));
+            const uint64_t now       = getMonotonicMs();
+            const uint32_t remaining = (deadline > now) ? static_cast<uint32_t>(deadline - now) : 0U;
 
-        if ((0 < result) && (AF_INET == addr.sin_family))
-        {
-            srcIp         = ntohl(addr.sin_addr.s_addr);
-            srcPort       = ntohs(addr.sin_port);
-            receivedBytes = static_cast<size_t>(result);
+            if (false == waitReadable(m_fd, remaining))
+            {
+                isDone = true;
+            }
+            else
+            {
+                struct sockaddr_in addr;
+                struct iovec       iov;
+                struct msghdr      msg;
+                ssize_t            result = -1;
+
+                (void)memset(&addr, 0, sizeof(addr));
+                (void)memset(&msg, 0, sizeof(msg));
+                iov.iov_base    = data;
+                iov.iov_len     = size;
+                msg.msg_name    = &addr;
+                msg.msg_namelen = sizeof(addr);
+                msg.msg_iov     = &iov;
+                msg.msg_iovlen  = 1U;
+
+                result          = ::recvmsg(m_fd, &msg, MSG_DONTWAIT);
+
+                if (0 > result)
+                {
+                    if ((EINTR == errno) || (EAGAIN == errno) || (EWOULDBLOCK == errno))
+                    {
+                        /* Spurious wake-up, wait the remaining time. */
+                        isDone = (deadline <= getMonotonicMs());
+                    }
+                    else
+                    {
+                        /* Logged only, if the error changes, to avoid a log flood. */
+                        if (errno != m_lastErrno)
+                        {
+                            LOG_WARNING("Failed to receive UDP datagram: %s", strerror(errno));
+                            m_lastErrno = errno;
+                        }
+
+                        isDone = true;
+                    }
+                }
+                else if (0 != (msg.msg_flags & MSG_TRUNC))
+                {
+                    LOG_WARNING("Dropped UDP datagram, which is larger than %u bytes.", static_cast<unsigned int>(size));
+                    isDone = (deadline <= getMonotonicMs());
+                }
+                else if ((0 < result) && (AF_INET == addr.sin_family))
+                {
+                    srcIp         = ntohl(addr.sin_addr.s_addr);
+                    srcPort       = ntohs(addr.sin_port);
+                    receivedBytes = static_cast<size_t>(result);
+                    m_lastErrno   = 0;
+                    isDone        = true;
+                }
+                else
+                {
+                    /* Empty datagram or unexpected address family, ignore it. */
+                    isDone = (deadline <= getMonotonicMs());
+                }
+            }
         }
     }
 

@@ -61,8 +61,9 @@
  * Client of the wpa_supplicant (or hostapd) control interface, which is a
  * Unix datagram socket at <ctrlDir>/<iface>. It uses two sockets: one for
  * requests and one, which is attached to receive the events. The client
- * sockets are bound to /tmp/pixelix/wpa_ctrl_<pid>_req and
- * /tmp/pixelix/wpa_ctrl_<pid>_evt. It is used by one thread at a time.
+ * sockets are bound to /tmp/pixelix/wpa_ctrl_<pid>_<n>_req and
+ * /tmp/pixelix/wpa_ctrl_<pid>_<n>_evt, where n is unique for every opened
+ * socket of the process. It is used by one thread at a time.
  */
 class WpaCtrlSocket
 {
@@ -100,6 +101,7 @@ public:
 
     /**
      * Send a command and wait for its reply. Unsolicited messages are ignored.
+     * On a timeout the request socket is replaced, so a late reply is lost.
      *
      * @param[in]  command      Command, e.g. "STATUS"
      * @param[out] reply        Reply
@@ -149,18 +151,19 @@ private:
     /** Maximum wait time in ms for the reply of ATTACH. */
     static constexpr uint32_t ATTACH_TIMEOUT_MS = 1000U;
 
-    int                       m_reqFd;                     /**< Request socket, -1 if closed. */
-    int                       m_evtFd;                     /**< Event socket, -1 if closed. */
-    char                      m_reqPath[SOCKET_PATH_SIZE]; /**< Path of the bound request socket, empty if none. */
-    char                      m_evtPath[SOCKET_PATH_SIZE]; /**< Path of the bound event socket, empty if none. */
-    bool                      m_isAttached;                /**< Is the event socket attached? */
+    int                       m_reqFd;                        /**< Request socket, -1 if closed. */
+    int                       m_evtFd;                        /**< Event socket, -1 if closed. */
+    char                      m_reqPath[SOCKET_PATH_SIZE];    /**< Path of the bound request socket, empty if none. */
+    char                      m_evtPath[SOCKET_PATH_SIZE];    /**< Path of the bound event socket, empty if none. */
+    char                      m_serverPath[SOCKET_PATH_SIZE]; /**< Path of the control interface socket, empty if closed. */
+    bool                      m_isAttached;                   /**< Is the event socket attached? */
 
     WpaCtrlSocket(const WpaCtrlSocket& ctrl);
     WpaCtrlSocket& operator=(const WpaCtrlSocket& ctrl);
 
     /**
-     * Create a socket, bind it to the client path and connect it to the
-     * control interface. A stale socket file of the client path is removed.
+     * Create a socket, bind it to a new unique client path and connect it to
+     * the control interface. A stale socket file of the client path is removed.
      *
      * @param[in]  serverPath   Path of the control interface socket
      * @param[in]  suffix       Client path suffix, "req" or "evt"
@@ -169,6 +172,15 @@ private:
      * @return File descriptor of the socket, -1 on failure.
      */
     static int openSocket(const char* serverPath, const char* suffix, char (&clientPath)[SOCKET_PATH_SIZE]);
+
+    /**
+     * Replace the request socket by a new one with a new client path. A late
+     * reply of a timed out request is sent to the old path then and is never
+     * taken as reply of a later request, because the protocol has no request id.
+     *
+     * @return If successful, it will return true otherwise false.
+     */
+    bool reopenRequestSocket();
 
     /**
      * Close a socket and remove its socket file.

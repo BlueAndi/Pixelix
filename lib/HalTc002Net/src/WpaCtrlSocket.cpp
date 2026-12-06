@@ -35,6 +35,7 @@
  *****************************************************************************/
 #include "WpaCtrlSocket.h"
 
+#include <atomic>
 #include <errno.h>
 #include <poll.h>
 #include <stdio.h>
@@ -68,6 +69,9 @@ static bool     waitReadable(int fd, uint32_t timeoutMs);
  * Local Variables
  *****************************************************************************/
 
+/** Number of the next client socket, which makes its path unique within the process. */
+static std::atomic<uint32_t> gClientSocketNumber(0U);
+
 /******************************************************************************
  * Public Methods
  *****************************************************************************/
@@ -77,6 +81,7 @@ WpaCtrlSocket::WpaCtrlSocket() :
     m_evtFd(-1),
     m_reqPath(),
     m_evtPath(),
+    m_serverPath(),
     m_isAttached(false)
 {
 }
@@ -98,10 +103,9 @@ bool WpaCtrlSocket::open(const char* ctrlDir, const char* iface)
     }
     else
     {
-        char      serverPath[SOCKET_PATH_SIZE];
-        const int length = snprintf(serverPath, sizeof(serverPath), "%s/%s", ctrlDir, iface);
+        const int length = snprintf(m_serverPath, sizeof(m_serverPath), "%s/%s", ctrlDir, iface);
 
-        if ((0 > length) || (sizeof(serverPath) <= static_cast<size_t>(length)))
+        if ((0 > length) || (sizeof(m_serverPath) <= static_cast<size_t>(length)))
         {
             LOG_ERROR("Control interface path is too long.");
         }
@@ -111,22 +115,23 @@ bool WpaCtrlSocket::open(const char* ctrlDir, const char* iface)
         }
         else
         {
-            m_reqFd = openSocket(serverPath, "req", m_reqPath);
+            m_reqFd = openSocket(m_serverPath, "req", m_reqPath);
 
             if (0 <= m_reqFd)
             {
-                m_evtFd = openSocket(serverPath, "evt", m_evtPath);
+                m_evtFd = openSocket(m_serverPath, "evt", m_evtPath);
             }
 
-            if ((0 > m_reqFd) || (0 > m_evtFd))
-            {
-                close();
-            }
-            else
+            if ((0 <= m_reqFd) && (0 <= m_evtFd))
             {
                 isSuccessful = true;
             }
         }
+    }
+
+    if (false == isSuccessful)
+    {
+        close();
     }
 
     return isSuccessful;
@@ -148,6 +153,7 @@ void WpaCtrlSocket::close()
 
     closeSocket(m_reqFd, m_reqPath);
     closeSocket(m_evtFd, m_evtPath);
+    m_serverPath[0] = '\0';
 }
 
 bool WpaCtrlSocket::request(const String& command, String& reply, uint32_t timeoutMs)
@@ -170,6 +176,9 @@ bool WpaCtrlSocket::request(const String& command, String& reply, uint32_t timeo
         else if (false == receiveMessage(m_reqFd, reply, timeoutMs, true))
         {
             LOG_WARNING("No reply for %s.", name.c_str());
+
+            /* Its late reply would be taken as reply of the next request otherwise. */
+            (void)reopenRequestSocket();
         }
         else
         {
@@ -235,12 +244,13 @@ bool WpaCtrlSocket::readEvent(String& message, uint32_t timeoutMs)
 
 int WpaCtrlSocket::openSocket(const char* serverPath, const char* suffix, char (&clientPath)[SOCKET_PATH_SIZE])
 {
-    int                fd = -1;
+    int                fd     = -1;
+    const uint32_t     number = gClientSocketNumber.fetch_add(1U);
     struct sockaddr_un client;
     int                length = 0;
 
     (void)memset(&client, 0, sizeof(client));
-    length        = snprintf(client.sun_path, sizeof(client.sun_path), "%s/wpa_ctrl_%d_%s", CLIENT_DIR, static_cast<int>(getpid()), suffix);
+    length        = snprintf(client.sun_path, sizeof(client.sun_path), "%s/wpa_ctrl_%d_%u_%s", CLIENT_DIR, static_cast<int>(getpid()), static_cast<unsigned int>(number), suffix);
     clientPath[0] = '\0';
 
     if ((0 > length) || (sizeof(client.sun_path) <= static_cast<size_t>(length)))
@@ -287,6 +297,29 @@ int WpaCtrlSocket::openSocket(const char* serverPath, const char* suffix, char (
     }
 
     return fd;
+}
+
+bool WpaCtrlSocket::reopenRequestSocket()
+{
+    bool isSuccessful = false;
+
+    closeSocket(m_reqFd, m_reqPath);
+
+    if ('\0' != m_serverPath[0])
+    {
+        m_reqFd = openSocket(m_serverPath, "req", m_reqPath);
+
+        if (0 <= m_reqFd)
+        {
+            isSuccessful = true;
+        }
+        else
+        {
+            LOG_ERROR("Failed to replace the request socket.");
+        }
+    }
+
+    return isSuccessful;
 }
 
 void WpaCtrlSocket::closeSocket(int& fd, char (&clientPath)[SOCKET_PATH_SIZE])

@@ -113,13 +113,15 @@ public:
      * @param[out] srcPort      Source port
      * @param[in]  timeoutMs    Maximum wait time in milliseconds
      *
-     * @return Number of received bytes, 0 on timeout or error.
+     * @return Number of received bytes, 0 on timeout or error. A truncated
+     *         datagram (larger than the buffer) is dropped.
      */
     size_t receive(uint8_t* data, size_t size, uint32_t& srcIp, uint16_t& srcPort, uint32_t timeoutMs) final;
 
 private:
 
-    int m_fd; /**< File descriptor of the socket, -1 if closed. */
+    int m_fd;        /**< File descriptor of the socket, -1 if closed. */
+    int m_lastErrno; /**< Last logged receive error, 0 if none. */
 
     UdpSocket(const UdpSocket& socket);
     UdpSocket& operator=(const UdpSocket& socket);

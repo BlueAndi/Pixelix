@@ -165,7 +165,9 @@ bool NetIfConfig::setDefaultRoute(const char* iface, uint32_t gateway)
         char           devName[IFNAMSIZ];
         int            error = 0;
 
-        /* Replace an existing default route, the kernel would reject a second one. */
+        /* Replace an existing default route. The kernel adds a default route
+         * with another gateway as second route, therefore it is cleared first.
+         */
         (void)clearDefaultRoute(iface);
 
         (void)memset(&route, 0, sizeof(route));
