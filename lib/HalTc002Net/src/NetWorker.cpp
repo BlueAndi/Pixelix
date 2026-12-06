@@ -47,6 +47,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 #include <Logging.h>
@@ -79,8 +80,8 @@ static uint32_t generateXid();
 static bool     writeTextFile(const char* path, const String& text);
 static void     runHelper(const char* const* argv, uint32_t timeoutMs);
 static bool     isCtrlSocketPresent();
+static void     removeStaleCtrlSocket();
 static void     ipToString(uint32_t ip, char* buffer, size_t size);
-static bool     isValidApIp(uint32_t ip);
 static String   getCommandName(const String& command);
 
 /******************************************************************************
@@ -111,12 +112,6 @@ static const size_t DNSMASQ_MAX_ARGS     = 16U;
 /** Size of the storage for the dnsmasq arguments in bytes. */
 static const size_t DNSMASQ_STORAGE_SIZE = 512U;
 
-/** First host part of the DHCP range of dnsmasq. */
-static const uint32_t DHCP_RANGE_FIRST   = 10U;
-
-/** Last host part of the DHCP range of dnsmasq. */
-static const uint32_t DHCP_RANGE_LAST    = 100U;
-
 /** Wait period in ms, while a helper program runs. */
 static const uint32_t HELPER_POLL_MS     = 10U;
 
@@ -133,6 +128,7 @@ void NetWorker::requestStation(const String& ssid, const String& passphrase, con
     m_request.passphrase = passphrase;
     m_request.hostname   = hostname;
     m_request.apIp       = 0U;
+    m_request.apNetmask  = 0U;
 
     if (WIFI_MODE_STA != m_snapshot.mode)
     {
@@ -145,19 +141,12 @@ void NetWorker::requestStation(const String& ssid, const String& passphrase, con
     m_snapshot.ssid = ssid;
 }
 
-void NetWorker::requestAccessPoint(const String& ssid, const String& passphrase, uint32_t apIp)
+void NetWorker::requestAccessPoint(const String& ssid, const String& passphrase, uint32_t apIp, uint32_t netmask)
 {
-    uint32_t effectiveIp = apIp;
-
-    if (false == isValidApIp(apIp))
+    if (DEFAULT_AP_NETMASK != netmask)
     {
-        char ip[16U];
-
-        /* The DHCP range of dnsmasq is fixed to 192.168.4.0/24. */
-        effectiveIp = DEFAULT_AP_IP;
-
-        ipToString(apIp, ip, sizeof(ip));
-        LOG_WARNING("Access point address %s not supported, 192.168.4.1 is used.", ip);
+        /* The DHCP range of dnsmasq is always in the /24 network of the access point. */
+        LOG_WARNING("Access point netmask is not /24, the DHCP range stays in the /24 network.");
     }
 
     std::lock_guard<std::mutex> guard(m_mutex);
@@ -166,12 +155,13 @@ void NetWorker::requestAccessPoint(const String& ssid, const String& passphrase,
     m_request.ssid       = ssid;
     m_request.passphrase = passphrase;
     m_request.hostname.clear();
-    m_request.apIp    = effectiveIp;
+    m_request.apIp      = apIp;
+    m_request.apNetmask = netmask;
 
-    m_snapshot.mode   = WIFI_MODE_AP;
-    m_snapshot.status = WL_IDLE_STATUS;
-    m_snapshot.rssi   = 0;
-    m_snapshot.ip     = effectiveIp;
+    m_snapshot.mode     = WIFI_MODE_AP;
+    m_snapshot.status   = WL_IDLE_STATUS;
+    m_snapshot.rssi     = 0;
+    m_snapshot.ip       = apIp;
 }
 
 void NetWorker::requestOff()
@@ -182,12 +172,13 @@ void NetWorker::requestOff()
     m_request.ssid.clear();
     m_request.passphrase.clear();
     m_request.hostname.clear();
-    m_request.apIp    = 0U;
+    m_request.apIp      = 0U;
+    m_request.apNetmask = 0U;
 
-    m_snapshot.mode   = WIFI_MODE_NULL;
-    m_snapshot.status = WL_IDLE_STATUS;
-    m_snapshot.rssi   = 0;
-    m_snapshot.ip     = 0U;
+    m_snapshot.mode     = WIFI_MODE_NULL;
+    m_snapshot.status   = WL_IDLE_STATUS;
+    m_snapshot.rssi     = 0;
+    m_snapshot.ip       = 0U;
 }
 
 void NetWorker::setTime(const String& timeZone, const String& ntpServer)
@@ -216,7 +207,7 @@ NetWorker::Snapshot NetWorker::getSnapshot() const
 
 NetWorker::NetWorker() :
     m_mutex(),
-    m_request{ REQUEST_NONE, String(), String(), String(), 0U },
+    m_request{ REQUEST_NONE, String(), String(), String(), 0U, 0U },
     m_reqNtpServer(),
     m_reqTimeZone(),
     m_isTimeConfigNew(false),
@@ -248,6 +239,7 @@ NetWorker::NetWorker() :
     m_apSsid(),
     m_apPassphrase(),
     m_apIp(DEFAULT_AP_IP),
+    m_apNetmask(DEFAULT_AP_NETMASK),
     m_apStartMs(0U),
     m_ntpServer(),
     m_isSntpActive(false),
@@ -316,7 +308,7 @@ void NetWorker::waitForEvents()
 
 void NetWorker::handleRequest(uint32_t nowMs)
 {
-    Request request{ REQUEST_NONE, String(), String(), String(), 0U };
+    Request request{ REQUEST_NONE, String(), String(), String(), 0U, 0U };
 
     {
         std::lock_guard<std::mutex> guard(m_mutex);
@@ -427,6 +419,7 @@ void NetWorker::applyAccessPoint(const Request& request, uint32_t nowMs)
     m_apSsid       = request.ssid;
     m_apPassphrase = request.passphrase;
     m_apIp         = request.apIp;
+    m_apNetmask    = request.apNetmask;
     m_apStartMs    = nowMs;
 
     LOG_INFO("Start access point %s.", m_apSsid.c_str());
@@ -435,7 +428,7 @@ void NetWorker::applyAccessPoint(const Request& request, uint32_t nowMs)
     {
         LOG_ERROR("WiFi interface not available.");
     }
-    else if (false == NetIfConfig::setAddress(IFACE, m_apIp, AP_NETMASK))
+    else if (false == NetIfConfig::setAddress(IFACE, m_apIp, m_apNetmask))
     {
         LOG_ERROR("Failed to set the access point address.");
     }
@@ -517,6 +510,11 @@ void NetWorker::startSupplicant(uint32_t nowMs)
     }
     else
     {
+        /* The own instance is stopped here, a left over socket file would
+         * prevent the new instance from creating its control interface.
+         */
+        removeStaleCtrlSocket();
+
         /* Never daemonized (no -B), the process runner owns the process. */
         m_isWpaStarted = m_wpaSupplicant.start(argv);
     }
@@ -647,13 +645,10 @@ void NetWorker::startDnsmasq()
 {
     const char* argv[DNSMASQ_MAX_ARGS];
     char        storage[DNSMASQ_STORAGE_SIZE];
-    char        apIp[16U];
     size_t      count = 0U;
 
-    ipToString(m_apIp, apIp, sizeof(apIp));
-
     /* The arguments contain -k, so dnsmasq stays in the foreground. */
-    count = NetConfigText::dnsmasqArgs(IFACE, apIp, DNSMASQ_LEASE_PATH, argv, DNSMASQ_MAX_ARGS, storage, sizeof(storage));
+    count             = NetConfigText::dnsmasqArgs(IFACE, m_apIp, DNSMASQ_LEASE_PATH, argv, DNSMASQ_MAX_ARGS, storage, sizeof(storage));
 
     if (0U == count)
     {
@@ -1330,6 +1325,46 @@ static bool isCtrlSocketPresent()
 }
 
 /**
+ * Remove the control interface socket file of wpa_supplicant, if no process
+ * owns it anymore (connecting to it is refused).
+ */
+static void removeStaleCtrlSocket()
+{
+    struct sockaddr_un address;
+
+    (void)memset(&address, 0, sizeof(address));
+    address.sun_family = AF_UNIX;
+    (void)snprintf(address.sun_path, sizeof(address.sun_path), "%s/%s", CTRL_DIR, NetWorker::IFACE);
+
+    if (true == isCtrlSocketPresent())
+    {
+        const int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+
+        if (0 > fd)
+        {
+            LOG_WARNING("Failed to check %s: %s", address.sun_path, strerror(errno));
+        }
+        else
+        {
+            if (0 == connect(fd, reinterpret_cast<const struct sockaddr*>(&address), sizeof(address)))
+            {
+                LOG_WARNING("%s is used by another process.", address.sun_path);
+            }
+            else if (0 != unlink(address.sun_path))
+            {
+                LOG_WARNING("Failed to remove %s: %s", address.sun_path, strerror(errno));
+            }
+            else
+            {
+                LOG_INFO("Removed stale %s.", address.sun_path);
+            }
+
+            (void)close(fd);
+        }
+    }
+}
+
+/**
  * Convert an IPv4 address to dotted decimal notation.
  *
  * @param[in]  ip       IPv4 address (host byte order)
@@ -1345,26 +1380,6 @@ static void ipToString(uint32_t ip, char* buffer, size_t size)
         static_cast<unsigned int>((ip >> 16U) & 0xFFU),
         static_cast<unsigned int>((ip >> 8U) & 0xFFU),
         static_cast<unsigned int>(ip & 0xFFU));
-}
-
-/**
- * Is the access point address usable with the fixed DHCP range of dnsmasq?
- * It must be in 192.168.4.0/24, but neither the network, the broadcast nor
- * an address of the DHCP range.
- *
- * @param[in] ip    IPv4 address (host byte order)
- *
- * @return If usable, it returns true otherwise false.
- */
-static bool isValidApIp(uint32_t ip)
-{
-    const uint32_t network  = NetWorker::DEFAULT_AP_IP & 0xFFFFFF00U;
-    const uint32_t hostPart = ip & 0xFFU;
-    const bool     isInNet  = (network == (ip & 0xFFFFFF00U));
-    const bool     isHost   = ((0U != hostPart) && (0xFFU != hostPart));
-    const bool     isInPool = ((DHCP_RANGE_FIRST <= hostPart) && (DHCP_RANGE_LAST >= hostPart));
-
-    return ((true == isInNet) && (true == isHost) && (false == isInPool));
 }
 
 /**

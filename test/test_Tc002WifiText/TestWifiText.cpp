@@ -298,7 +298,7 @@ static void testDnsmasqArgs()
 {
     const char* argv[16];
     char        storage[512];
-    size_t      count      = NetConfigText::dnsmasqArgs("wlan0", "192.168.4.1", "/tmp/pixelix/dnsmasq.leases", argv, 16U, storage, sizeof(storage));
+    size_t      count      = NetConfigText::dnsmasqArgs("wlan0", 0xC0A80401U, "/tmp/pixelix/dnsmasq.leases", argv, 16U, storage, sizeof(storage));
     bool        hasAddress = false;
     bool        hasLease   = false;
 
@@ -324,6 +324,28 @@ static void testDnsmasqArgs()
 }
 
 /**
+ * The DHCP range and the DNS answer follow the access point address.
+ */
+static void testDnsmasqArgsFollowApAddress()
+{
+    const char* argv[16];
+    char        storage[512];
+    size_t      count      = NetConfigText::dnsmasqArgs("wlan0", 0xC0A90401U, "/l", argv, 16U, storage, sizeof(storage));
+    bool        hasAddress = false;
+
+    TEST_ASSERT_EQUAL_size_t(10U, count);
+    for (size_t idx = 0U; idx < count; ++idx)
+    {
+        if (0 == strcmp(argv[idx], "--address=/#/192.169.4.1"))
+        {
+            hasAddress = true;
+        }
+    }
+    TEST_ASSERT_TRUE(hasAddress);
+    TEST_ASSERT_EQUAL_STRING("--dhcp-range=192.169.4.10,192.169.4.100,255.255.255.0,1h", argv[7]);
+}
+
+/**
  * Too small buffers yield 0.
  */
 static void testDnsmasqArgsTooSmall()
@@ -331,8 +353,8 @@ static void testDnsmasqArgsTooSmall()
     const char* argv[16];
     char        storage[512];
 
-    TEST_ASSERT_EQUAL_size_t(0U, NetConfigText::dnsmasqArgs("wlan0", "192.168.4.1", "/l", argv, 10U, storage, sizeof(storage)));
-    TEST_ASSERT_EQUAL_size_t(0U, NetConfigText::dnsmasqArgs("wlan0", "192.168.4.1", "/l", argv, 16U, storage, 40U));
+    TEST_ASSERT_EQUAL_size_t(0U, NetConfigText::dnsmasqArgs("wlan0", 0xC0A80401U, "/l", argv, 10U, storage, sizeof(storage)));
+    TEST_ASSERT_EQUAL_size_t(0U, NetConfigText::dnsmasqArgs("wlan0", 0xC0A80401U, "/l", argv, 16U, storage, 40U));
 }
 
 /******************************************************************************
@@ -385,6 +407,7 @@ int main(int argc, char** argv)
     RUN_TEST(testHostapdConfOpen);
     RUN_TEST(testHostapdConfRejectsBadPassphrase);
     RUN_TEST(testDnsmasqArgs);
+    RUN_TEST(testDnsmasqArgsFollowApAddress);
     RUN_TEST(testDnsmasqArgsTooSmall);
 
     return UNITY_END();

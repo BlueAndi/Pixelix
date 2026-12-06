@@ -36,6 +36,7 @@
  *****************************************************************************/
 #include "NetConfigText.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "WpaCtrlProtocol.h"
@@ -61,6 +62,12 @@ static bool addArg(const char** argv, size_t& count, size_t maxArgs, char* stora
 /******************************************************************************
  * Local Variables
  *****************************************************************************/
+
+/** First host part of the DHCP range of the access point. */
+static const uint32_t DHCP_RANGE_FIRST_HOST = 10U;
+
+/** Last host part of the DHCP range of the access point. */
+static const uint32_t DHCP_RANGE_LAST_HOST  = 100U;
 
 /******************************************************************************
  * Public Methods
@@ -104,11 +111,35 @@ String NetConfigText::hostapdConf(const char* iface, const String& ssid, const S
     return conf;
 }
 
-size_t NetConfigText::dnsmasqArgs(const char* iface, const char* apIp, const char* leaseFile, const char** argv, size_t maxArgs, char* storage, size_t storageSize)
+size_t NetConfigText::dnsmasqArgs(const char* iface, uint32_t apIp, const char* leaseFile, const char** argv, size_t maxArgs, char* storage, size_t storageSize)
 {
-    size_t count = 0U;
-    size_t used  = 0U;
-    bool   isOk  = ((nullptr != argv) && (nullptr != storage));
+    size_t         count   = 0U;
+    size_t         used    = 0U;
+    bool           isOk    = ((nullptr != argv) && (nullptr != storage));
+    const uint32_t network = apIp & 0xFFFFFF00U;
+    char           apIpText[16U];
+    char           range[64U];
+
+    (void)snprintf(apIpText,
+        sizeof(apIpText),
+        "%u.%u.%u.%u",
+        static_cast<unsigned int>((apIp >> 24U) & 0xFFU),
+        static_cast<unsigned int>((apIp >> 16U) & 0xFFU),
+        static_cast<unsigned int>((apIp >> 8U) & 0xFFU),
+        static_cast<unsigned int>(apIp & 0xFFU));
+
+    /* Hosts .10 - .100 of the /24 network of the access point. */
+    (void)snprintf(range,
+        sizeof(range),
+        "%u.%u.%u.%u,%u.%u.%u.%u,255.255.255.0,1h",
+        static_cast<unsigned int>((network >> 24U) & 0xFFU),
+        static_cast<unsigned int>((network >> 16U) & 0xFFU),
+        static_cast<unsigned int>((network >> 8U) & 0xFFU),
+        static_cast<unsigned int>(DHCP_RANGE_FIRST_HOST),
+        static_cast<unsigned int>((network >> 24U) & 0xFFU),
+        static_cast<unsigned int>((network >> 16U) & 0xFFU),
+        static_cast<unsigned int>((network >> 8U) & 0xFFU),
+        static_cast<unsigned int>(DHCP_RANGE_LAST_HOST));
 
     if (true == isOk)
     {
@@ -140,11 +171,11 @@ size_t NetConfigText::dnsmasqArgs(const char* iface, const char* apIp, const cha
     }
     if (true == isOk)
     {
-        isOk = addArg(argv, count, maxArgs, storage, used, storageSize, "--dhcp-range=192.168.4.10,192.168.4.100,255.255.255.0,1h", nullptr);
+        isOk = addArg(argv, count, maxArgs, storage, used, storageSize, "--dhcp-range=", range);
     }
     if (true == isOk)
     {
-        isOk = addArg(argv, count, maxArgs, storage, used, storageSize, "--address=/#/", apIp);
+        isOk = addArg(argv, count, maxArgs, storage, used, storageSize, "--address=/#/", apIpText);
     }
     if (true == isOk)
     {

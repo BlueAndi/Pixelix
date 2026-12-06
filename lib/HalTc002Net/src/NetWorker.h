@@ -77,8 +77,8 @@
  *
  * The worker thread and every child process are stopped by the destructor,
  * which runs at the normal program exit (static destruction). A termination by
- * signal doesn't run it; the children of a foreground program get the
- * terminal signals of the process group too (best effort).
+ * signal doesn't run it; the children get SIGTERM by the kernel then
+ * (PR_SET_PDEATHSIG, see ProcessRunner).
  */
 class NetWorker
 {
@@ -98,13 +98,16 @@ public:
     };
 
     /** Network interface. */
-    static constexpr const char* IFACE      = "wlan0";
+    static constexpr const char* IFACE           = "wlan0";
 
-    /** Access point IPv4 address, which the DHCP range of dnsmasq is made for (192.168.4.1). */
-    static constexpr uint32_t DEFAULT_AP_IP = 0xC0A80401U;
+    /** Default access point IPv4 address (192.168.4.1), if none is configured. */
+    static constexpr uint32_t DEFAULT_AP_IP      = 0xC0A80401U;
+
+    /** Default access point netmask (255.255.255.0), if none is configured. */
+    static constexpr uint32_t DEFAULT_AP_NETMASK = 0xFFFFFF00U;
 
     /** Time in ms between two polls of the worker thread without events. */
-    static constexpr uint32_t TICK_MS       = 100U;
+    static constexpr uint32_t TICK_MS            = 100U;
 
     /**
      * Get the network worker. The worker thread is started with the first call.
@@ -130,15 +133,17 @@ public:
     void requestStation(const String& ssid, const String& passphrase, const String& hostname);
 
     /**
-     * Request the access point mode.
+     * Request the access point mode. The DHCP server provides the hosts
+     * .10 - .100 of the /24 network of the access point address.
      *
      * @param[in] ssid          SSID of the access point
      * @param[in] passphrase    Passphrase, empty for an open access point
-     * @param[in] apIp          IPv4 address of the access point (host byte order).
-     *                          It must be in 192.168.4.0/24 (DHCP range of dnsmasq),
-     *                          otherwise 192.168.4.1 is used.
+     * @param[in] apIp          IPv4 address of the access point (host byte order)
+     * @param[in] netmask       Netmask of the access point network (host byte order).
+     *                          Other than /24 is applied to the interface, but the
+     *                          DHCP range stays in the /24 network (warning).
      */
-    void requestAccessPoint(const String& ssid, const String& passphrase, uint32_t apIp);
+    void requestAccessPoint(const String& ssid, const String& passphrase, uint32_t apIp, uint32_t netmask);
 
     /**
      * Request to switch the WiFi off: station and access point are stopped.
@@ -199,6 +204,7 @@ private:
         String      passphrase; /**< Passphrase */
         String      hostname;   /**< Hostname (station) */
         uint32_t    apIp;       /**< Access point address (access point) */
+        uint32_t    apNetmask;  /**< Access point netmask (access point) */
     };
 
     /** Max. time in ms to wait for the network interface. */
@@ -221,9 +227,6 @@ private:
 
     /** Max. number of events, which are read in one cycle. */
     static constexpr uint32_t MAX_EVENTS_PER_CYCLE    = 16U;
-
-    /** Netmask of the access point network. */
-    static constexpr uint32_t AP_NETMASK              = 0xFFFFFF00U;
 
     /* ----- Shared state, protected by m_mutex. ----- */
 
@@ -263,6 +266,7 @@ private:
     String        m_apSsid;         /**< Access point SSID */
     String        m_apPassphrase;   /**< Access point passphrase */
     uint32_t      m_apIp;           /**< Access point address */
+    uint32_t      m_apNetmask;      /**< Access point netmask */
     uint32_t      m_apStartMs;      /**< Time of the last start of the access point programs */
     String        m_ntpServer;      /**< NTP server, which the worker uses */
     bool          m_isSntpActive;   /**< Is the SNTP client running? */

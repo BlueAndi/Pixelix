@@ -94,14 +94,15 @@ public:
     static String hostapdConf(const char* iface, const String& ssid, const String& passphrase, uint8_t channel);
 
     /**
-     * Generate the dnsmasq command line, which provides DHCP (192.168.4.10 - 192.168.4.100,
-     * 255.255.255.0, 1 h lease) and answers every DNS name with the access point IP address.
+     * Generate the dnsmasq command line, which provides DHCP in the /24 network of the access
+     * point (hosts .10 - .100, 255.255.255.0, 1 h lease) and answers every DNS name with the
+     * access point IP address. E.g. 192.169.4.1 results in 192.169.4.10 - 192.169.4.100.
      *
      * The formatted argument strings (e.g. "--interface=wlan0") are stored in the storage buffer,
      * argv points into it. The storage must outlive the use of argv.
      *
      * @param[in]   iface       Network interface name.
-     * @param[in]   apIp        IP address of the access point.
+     * @param[in]   apIp        IPv4 address of the access point (host byte order).
      * @param[in]   leaseFile   Path of the DHCP lease file.
      * @param[out]  argv        Null-terminated argument vector.
      * @param[in]   maxArgs     Number of entries in argv, including the terminating nullptr.
@@ -111,7 +112,7 @@ public:
      * @return Number of arguments (excluding the terminating nullptr) or 0, if maxArgs or
      *         storageSize is too small.
      */
-    static size_t dnsmasqArgs(const char* iface, const char* apIp, const char* leaseFile, const char** argv, size_t maxArgs, char* storage, size_t storageSize);
+    static size_t dnsmasqArgs(const char* iface, uint32_t apIp, const char* leaseFile, const char** argv, size_t maxArgs, char* storage, size_t storageSize);
 
 private:
 

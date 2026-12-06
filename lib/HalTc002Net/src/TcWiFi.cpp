@@ -33,7 +33,8 @@
  * there with CONFIG_HAL_NATIVE_NET_STUB = 0. Every method forwards to the
  * network worker resp. reads its snapshot and never blocks. The private
  * members of the class only cache host-side values (hostnames, access point
- * configuration).
+ * configuration). The access point address and netmask are used as given by
+ * softAPConfig(), default 192.168.4.1/24.
  */
 
 /******************************************************************************
@@ -79,6 +80,13 @@ WiFiClass WiFi;
 
 /** Default hostname, as long as none is set. */
 static const char* DEFAULT_HOSTNAME = "pixelix";
+
+/**
+ * Access point netmask, set by softAPConfig(). The WiFiClass in WiFi.h has no
+ * member for it and its layout stays unchanged, therefore it is cached here
+ * (there is only one WiFi object).
+ */
+static uint32_t gApNetmask          = NetWorker::DEFAULT_AP_NETMASK;
 
 /******************************************************************************
  * Public Methods
@@ -280,7 +288,7 @@ bool WiFiClass::softAP(const char* ssid, const char* passphrase)
         else
         {
             m_apSSID = apSsid;
-            NetWorker::getInstance().requestAccessPoint(apSsid, pass, toHostOrder(m_apIp));
+            NetWorker::getInstance().requestAccessPoint(apSsid, pass, toHostOrder(m_apIp), gApNetmask);
 
             isSuccessful = true;
         }
@@ -291,11 +299,11 @@ bool WiFiClass::softAP(const char* ssid, const char* passphrase)
 
 bool WiFiClass::softAPConfig(const IPAddress& localIp, const IPAddress& gateway, const IPAddress& subnet)
 {
-    /* The access point is the gateway, the subnet is fixed to /24. */
+    /* The access point is the gateway of its network. */
     (void)gateway;
-    (void)subnet;
 
-    m_apIp = localIp;
+    m_apIp     = localIp;
+    gApNetmask = toHostOrder(subnet);
 
     return true;
 }

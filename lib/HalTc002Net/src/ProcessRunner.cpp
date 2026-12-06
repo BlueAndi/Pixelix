@@ -39,6 +39,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -61,7 +62,7 @@
  *****************************************************************************/
 
 static void sleepMs(uint32_t ms);
-static void runChild(const char* const* argv, int maxFd);
+static void runChild(const char* const* argv, int maxFd, pid_t parentPid);
 
 /******************************************************************************
  * Local Variables
@@ -100,8 +101,9 @@ bool ProcessRunner::start(const char* const* argv)
     }
     else
     {
-        long  openMax = sysconf(_SC_OPEN_MAX);
-        pid_t pid     = -1;
+        long        openMax   = sysconf(_SC_OPEN_MAX);
+        pid_t       pid       = -1;
+        const pid_t parentPid = getpid();
 
         /* Never leave a running child behind. */
         stop();
@@ -121,7 +123,7 @@ bool ProcessRunner::start(const char* const* argv)
         else if (0 == pid)
         {
             /* Child, it never returns. */
-            runChild(argv, static_cast<int>(openMax));
+            runChild(argv, static_cast<int>(openMax), parentPid);
         }
         else
         {
@@ -267,8 +269,9 @@ static void sleepMs(uint32_t ms)
  *
  * @param[in] argv  Null-terminated argument vector
  * @param[in] maxFd Upper bound (exclusive) of the file descriptors to close
+ * @param[in] parentPid Process id of the parent, captured before fork()
  */
-static void runChild(const char* const* argv, int maxFd)
+static void runChild(const char* const* argv, int maxFd, pid_t parentPid)
 {
     const int devNull = open("/dev/null", O_RDONLY);
     sigset_t  allSignals;
@@ -303,6 +306,19 @@ static void runChild(const char* const* argv, int maxFd)
 
     (void)sigemptyset(&allSignals);
     (void)sigprocmask(SIG_SETMASK, &allSignals, nullptr);
+
+    /* The child shall not outlive the parent, even if the parent is killed.
+     * The setting survives execv(). If the parent died before prctl(), the
+     * signal is never sent, therefore the parent is checked afterwards.
+     * Note, Linux sends it when the forking thread terminates; the network
+     * worker thread, which starts the children, lives as long as Pixelix.
+     */
+    (void)prctl(PR_SET_PDEATHSIG, SIGTERM);
+
+    if (parentPid != getppid())
+    {
+        _exit(EXEC_FAILED_EXIT_CODE);
+    }
 
     /* execv() does not modify the arguments, the cast is required by its POSIX signature. */
     (void)execv(argv[0], const_cast<char* const*>(argv));
