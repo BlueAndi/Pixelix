@@ -1,0 +1,30 @@
+{
+    "name": "HalTc002Net",
+    "version": "0.1.0",
+    "description": "Linux network primitives of the Ulanzi TC002: UDP socket, process runner, interface configuration, driver loading, DNS configuration and the wpa_supplicant control interface.",
+    "authors": [
+        {
+            "name": "Andreas Merkle",
+            "email": "web@blue-andi.de",
+            "url": "https://github.com/BlueAndi",
+            "maintainer": true
+        }
+    ],
+    "license": "MIT",
+    "dependencies": [
+        {
+            "name": "ArduinoNative"
+        },
+        {
+            "name": "Logging"
+        },
+        {
+            "name": "Tc002Core"
+        }
+    ],
+    "frameworks": "*",
+    "platforms": "native",
+    "build": {
+        "includeDir": "src"
+    }
+}
