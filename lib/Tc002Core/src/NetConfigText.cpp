@@ -182,6 +182,12 @@ size_t NetConfigText::dnsmasqArgs(const char* iface, uint32_t apIp, const char* 
         isOk = addArg(argv, count, maxArgs, storage, used, storageSize, "--dhcp-leasefile=", leaseFile);
     }
 
+    /* dnsmasq drops to the user "nobody" by default, which Android-like systems often lack. */
+    if (true == isOk)
+    {
+        isOk = addArg(argv, count, maxArgs, storage, used, storageSize, "--user=root", nullptr);
+    }
+
     /* One entry is needed for the terminating nullptr. */
     if ((true == isOk) && (count < maxArgs))
     {

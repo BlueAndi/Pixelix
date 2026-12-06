@@ -180,7 +180,7 @@ Prerequisites: `adb` on the PC and the device connected via USB. adb over Wi-Fi 
 
    The script pushes `.pio/build/ulanzi-tc002-LED-52x16/program` to `/tmp/pixelix/program` and makes it executable. The work directory is `/data/pixelix`, so the `data/` folder ends up as `/data/pixelix/data` (like `.pio/build/native/fs/data` in the native build). The script then stops the stock app with `setprop ctl.stop zkswe` and starts `cd /data/pixelix && exec /tmp/pixelix/program --work-dir /data/pixelix` in the foreground. Its log is shown in the terminal.
 
-   The `data/` folder is pushed only if it changed. The script builds a manifest (relative path, size, SHA-1 per file) on the PC, reads `/data/pixelix/data.manifest` from the device with `adb shell cat` and compares both (the device has no `sha1sum`). If they differ, the old `/data/pixelix/data` is removed, the folder is pushed and the new manifest is written last, so an aborted push is repeated by the next run. This `rm -r` is the only delete of the script and stays inside `/data/pixelix`. Settings and other files Pixelix writes into `/data/pixelix` are not touched by a normal run.
+   The `data/` folder is pushed only if it changed. The script builds a manifest (relative path, size, SHA-1 per file) on the PC, reads `/data/pixelix/data.manifest` from the device with `adb shell cat` and compares both (the device has no `sha1sum`). If they differ, the old manifest is removed, the files of the old manifest which are no longer in `data/` are deleted one by one, the content of `data/` is pushed into `/data/pixelix/data` and overwrites the existing files there, and the new manifest is written last, so an aborted push is repeated by the next run. `/data/pixelix/data` is the filesystem root of Pixelix and also holds its runtime state (plugin slots in `configuration/slotConfig.json`, plugin configurations, uploaded icons, `extra/`). These files are never in a manifest, so they are kept when `data/` changes, e.g. after building another environment. The script never removes a folder; the only deletes are these single files, with paths from the manifest checked to be relative and without `..`, inside `/data/pixelix/data`.
 
    Before pushing the data folder the script reads the free space of `/data` with `adb shell df /data` and aborts with exit code 2 if it is less than the size of `data/` plus 1024 KiB. The `df` output format of the device is not verified yet; the parser accepts the Android toolbox format (`Filesystem Size Used Free Blksize`, sizes with K/M/G suffix or plain KiB) and the busybox format. If the output is not understood, the script prints a warning and continues instead of blocking you.
 
@@ -226,7 +226,7 @@ Run the script and record the results.
 
   Result:
 
-- RAM headroom: `cat /proc/meminfo` before and after the start; no out-of-memory kill and no hang at start with program and `data/` in `/tmp`.
+- RAM headroom: `cat /proc/meminfo` before and after the start; no out-of-memory kill and no hang at start with the program in `/tmp` (`data/` lives in `/data/pixelix/data` on flash).
 
   Result:
 
@@ -242,7 +242,7 @@ Run the script and record the results.
 
   Result:
 
-- After `setprop ctl.stop zkswe`, Wi-Fi stays connected and the web interface is reachable on port 80.
+- Superseded by milestone 2 (Pixelix runs its own Wi-Fi handling, see the milestone 2 checklist): ~~After `setprop ctl.stop zkswe`, Wi-Fi stays connected and the web interface is reachable on port 80.~~
 
   Result:
 
@@ -291,6 +291,14 @@ Run over USB adb with `python scripts/tc002_run.py` and record the results. Cold
   Result:
 
 - Pixelix killed with `kill -9` (`adb shell kill -9 <pid>`): its `wpa_supplicant`, `hostapd` and `dnsmasq` also end (`adb shell ps`).
+
+  Result:
+
+- Plugin slots and plugin configurations survive a change of `data/`: configure some slots and a plugin in the web interface, build another environment (so `data/` changes), build `ulanzi-tc002-LED-52x16` again and run the script; the data folder is pushed, the slots and the plugin configuration are kept.
+
+  Result:
+
+- AP start recovers: start Pixelix in AP mode with `wlan0` down (`adb shell ifconfig wlan0 down` before the start) or with `dnsmasq` failing (e.g. port 53 taken); after `wlan0` is up again or the cause is gone, the access point comes up without a restart.
 
   Result:
 
@@ -390,7 +398,7 @@ Does the system time stay set after `ctl.stop zkswe`:
 
 These checks of the milestone 2 design could not be run yet, because no device was available. The implementation uses the defaults of the plan until they are confirmed. Record the raw output of each command.
 
-Is `/etc/resolv.conf` there at all (bind-mount target for the DNS server)? Is it a symlink, what is its target, is it writable?
+Is `/etc/resolv.conf` there at all (bind-mount target for the DNS server)? Is it a symlink, what is its target, is it writable? Record the symlink target (the part after `->` in the `ls -l` output).
 
 ```sh
 adb shell ls -l /etc/resolv.conf
@@ -425,6 +433,23 @@ Options of the stock network daemons: are `-C`, `-B` (`wpa_supplicant`, `hostapd
 adb shell /bin/wpa_supplicant -h
 adb shell /bin/hostapd -h
 adb shell /bin/dnsmasq -h
+```
+
+Result:
+
+`dnsmasq` runs as root: Pixelix starts it with `--user=root`, because by default it drops to `nobody`, which Android-like systems often lack. Start Pixelix in AP mode; `ps` shows `dnsmasq` running as root and the log of Pixelix has no "unknown user" error of `dnsmasq`.
+
+```sh
+adb shell ps
+```
+
+Result:
+
+`wpa_supplicant` without `-D` picks the `nl80211` driver: Pixelix starts it without a driver option. Start Pixelix in station mode; the connection comes up and the log of `wpa_supplicant` shows no driver error. If it does not, record which driver (`-Dnl80211` or `-Dwext`) works.
+
+```sh
+adb shell ps
+adb shell ip addr show wlan0
 ```
 
 Result:

@@ -301,8 +301,9 @@ static void testDnsmasqArgs()
     size_t      count      = NetConfigText::dnsmasqArgs("wlan0", 0xC0A80401U, "/tmp/pixelix/dnsmasq.leases", argv, 16U, storage, sizeof(storage));
     bool        hasAddress = false;
     bool        hasLease   = false;
+    bool        hasUser    = false;
 
-    TEST_ASSERT_EQUAL_size_t(10U, count);
+    TEST_ASSERT_EQUAL_size_t(11U, count);
     TEST_ASSERT_EQUAL_STRING("/bin/dnsmasq", argv[0]);
     TEST_ASSERT_NULL(argv[count]);
     for (size_t idx = 0U; idx < count; ++idx)
@@ -316,9 +317,15 @@ static void testDnsmasqArgs()
         {
             hasLease = true;
         }
+        /* dnsmasq drops to "nobody" by default, which the device may lack. */
+        if (0 == strcmp(argv[idx], "--user=root"))
+        {
+            hasUser = true;
+        }
     }
     TEST_ASSERT_TRUE(hasAddress);
     TEST_ASSERT_TRUE(hasLease);
+    TEST_ASSERT_TRUE(hasUser);
     TEST_ASSERT_EQUAL_STRING("--interface=wlan0", argv[4]);
     TEST_ASSERT_EQUAL_STRING("--dhcp-range=192.168.4.10,192.168.4.100,255.255.255.0,1h", argv[7]);
 }
@@ -333,7 +340,7 @@ static void testDnsmasqArgsFollowApAddress()
     size_t      count      = NetConfigText::dnsmasqArgs("wlan0", 0xC0A90401U, "/l", argv, 16U, storage, sizeof(storage));
     bool        hasAddress = false;
 
-    TEST_ASSERT_EQUAL_size_t(10U, count);
+    TEST_ASSERT_EQUAL_size_t(11U, count);
     for (size_t idx = 0U; idx < count; ++idx)
     {
         if (0 == strcmp(argv[idx], "--address=/#/192.169.4.1"))
@@ -353,7 +360,7 @@ static void testDnsmasqArgsTooSmall()
     const char* argv[16];
     char        storage[512];
 
-    TEST_ASSERT_EQUAL_size_t(0U, NetConfigText::dnsmasqArgs("wlan0", 0xC0A80401U, "/l", argv, 10U, storage, sizeof(storage)));
+    TEST_ASSERT_EQUAL_size_t(0U, NetConfigText::dnsmasqArgs("wlan0", 0xC0A80401U, "/l", argv, 11U, storage, sizeof(storage)));
     TEST_ASSERT_EQUAL_size_t(0U, NetConfigText::dnsmasqArgs("wlan0", 0xC0A80401U, "/l", argv, 16U, storage, 40U));
 }
 

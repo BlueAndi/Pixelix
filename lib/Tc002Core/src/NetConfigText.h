@@ -97,6 +97,7 @@ public:
      * Generate the dnsmasq command line, which provides DHCP in the /24 network of the access
      * point (hosts .10 - .100, 255.255.255.0, 1 h lease) and answers every DNS name with the
      * access point IP address. E.g. 192.169.4.1 results in 192.169.4.10 - 192.169.4.100.
+     * dnsmasq keeps running as root, because the default user "nobody" may not exist.
      *
      * The formatted argument strings (e.g. "--interface=wlan0") are stored in the storage buffer,
      * argv points into it. The storage must outlive the use of argv.
