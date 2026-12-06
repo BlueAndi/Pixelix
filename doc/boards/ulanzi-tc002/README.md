@@ -202,7 +202,8 @@ Note: `/tmp` is a 16 MiB tmpfs. The binary is stripped at link time (about 12.1 
 
 ## Known limitations
 
-- The `ulanzi-tc002-LED-52x16` environment is not covered by `platformio check` or `scripts/check_clangtidy.py`. The latter reports a false PASS for it because the Zig sysroot headers are not found, so there is no clang-tidy evidence for the TC002 code.
+- Static analysis of the TC002 code (`lib/HalTc002`, `lib/HalTc002Net`, `lib/Tc002Core`) runs with `python scripts/check_clangtidy.py --environment ulanzi-tc002-LED-52x16 --fail-on-defect=medium --fail-on-defect=high`. The script passes the Zig target headers and libc++ defines to clang-tidy and fails if a file can not be parsed. `platformio check` is not supported for this environment, because PlatformIO does not know the Zig target headers, and the environment is not part of the CI check matrix.
+- The shared code (`src/`, other libraries) is checked with the ESP32 environments only, not with the TC002 configuration.
 - clang-format was checked locally with v22, not with the CI version 18.1.3.
 
 ## Acceptance checklist (not yet run on a device)
