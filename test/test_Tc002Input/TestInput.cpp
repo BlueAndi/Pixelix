@@ -60,6 +60,7 @@ static void testStopWithWrongStartIgnored();
 static void testTwoDetentsInARow();
 static void testUnknownValueResets();
 static void testInvert();
+static void testResetForgetsStart();
 static void testInitialStateReleased();
 static void testOkIsOrOfKnobPushAndMiddle();
 static void testLeftRightButtons();
@@ -113,6 +114,7 @@ extern int main(int argc, char** argv)
     RUN_TEST(testTwoDetentsInARow);
     RUN_TEST(testUnknownValueResets);
     RUN_TEST(testInvert);
+    RUN_TEST(testResetForgetsStart);
     RUN_TEST(testInitialStateReleased);
     RUN_TEST(testOkIsOrOfKnobPushAndMiddle);
     RUN_TEST(testLeftRightButtons);
@@ -178,6 +180,18 @@ static void testLoneStopIgnored()
     TEST_ASSERT_EQUAL_INT8(0, knob.update(KnobDecoder::CW_START));
     TEST_ASSERT_EQUAL_INT8(1, knob.update(KnobDecoder::CW_STOP));
     TEST_ASSERT_EQUAL_INT8(0, knob.update(KnobDecoder::CCW_STOP));
+}
+
+/**
+ * After a reset, a stop value doesn't complete a detent started before.
+ */
+static void testResetForgetsStart()
+{
+    KnobDecoder knob;
+
+    TEST_ASSERT_EQUAL_INT8(0, knob.update(KnobDecoder::CW_START));
+    knob.reset();
+    TEST_ASSERT_EQUAL_INT8(0, knob.update(KnobDecoder::CW_STOP));
 }
 
 /**

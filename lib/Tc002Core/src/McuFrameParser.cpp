@@ -35,6 +35,8 @@
  *****************************************************************************/
 #include "McuFrameParser.h"
 
+#include <string.h>
+
 /******************************************************************************
  * Compiler Switches
  *****************************************************************************/
@@ -66,20 +68,88 @@ McuFrameParser::McuFrameParser() :
     m_payloadLen(0U),
     m_received(0U),
     m_sum(0U),
-    m_sumHi(0U)
+    m_sumHi(0U),
+    m_frame(),
+    m_frameLen(0U),
+    m_pending(),
+    m_pendingLen(0U)
 {
 }
 
 bool McuFrameParser::push(uint8_t byte)
 {
-    bool complete = false;
+    bool   complete  = false;
+    size_t parsedCnt = 0U;
+
+    /* The pending bytes never exceed one frame, see MAX_PENDING. */
+    if (MAX_PENDING > m_pendingLen)
+    {
+        m_pending[m_pendingLen] = byte;
+        ++m_pendingLen;
+    }
+
+    /* Parse until a frame completes. Bytes left behind are parsed by the next push. */
+    while ((false == complete) && (m_pendingLen > parsedCnt))
+    {
+        const StepResult result = step(m_pending[parsedCnt]);
+
+        ++parsedCnt;
+
+        if (STEP_RESULT_COMPLETE == result)
+        {
+            complete = true;
+        }
+        else if (STEP_RESULT_DROPPED == result)
+        {
+            replayDroppedFrame(parsedCnt);
+            parsedCnt = 0U;
+        }
+        else
+        {
+            /* Byte consumed, continue. */
+        }
+    }
+
+    m_pendingLen -= parsedCnt;
+    (void)memmove(m_pending, &m_pending[parsedCnt], m_pendingLen);
+
+    return complete;
+}
+
+void McuFrameParser::reset()
+{
+    m_state      = STATE_HEADER_1;
+    m_frameLen   = 0U;
+    m_pendingLen = 0U;
+}
+
+/******************************************************************************
+ * Protected Methods
+ *****************************************************************************/
+
+/******************************************************************************
+ * Private Methods
+ *****************************************************************************/
+
+McuFrameParser::StepResult McuFrameParser::step(uint8_t byte)
+{
+    StepResult result = STEP_RESULT_CONTINUE;
+
+    /* Every byte after the first header byte belongs to the current frame. */
+    if ((STATE_HEADER_1 != m_state) && (MAX_FRAME_SIZE > m_frameLen))
+    {
+        m_frame[m_frameLen] = byte;
+        ++m_frameLen;
+    }
 
     switch (m_state)
     {
     case STATE_HEADER_1:
         if (0xFFU == byte)
         {
-            m_state = STATE_HEADER_2;
+            m_frame[0U] = byte;
+            m_frameLen  = 1U;
+            m_state     = STATE_HEADER_2;
         }
         break;
 
@@ -91,11 +161,13 @@ bool McuFrameParser::push(uint8_t byte)
         }
         else if (0xFFU != byte)
         {
-            m_state = STATE_HEADER_1;
+            m_frameLen = 0U;
+            m_state    = STATE_HEADER_1;
         }
         else
         {
             /* Another 0xFF could be the start of the header. */
+            m_frameLen = 1U;
         }
         break;
 
@@ -109,6 +181,7 @@ bool McuFrameParser::push(uint8_t byte)
         if (McuProtocol::MAX_PAYLOAD < byte)
         {
             m_state = STATE_HEADER_1;
+            result  = STEP_RESULT_DROPPED;
         }
         else
         {
@@ -136,31 +209,52 @@ bool McuFrameParser::push(uint8_t byte)
         break;
 
     case STATE_SUM_LO:
-        complete = (m_sum == static_cast<uint16_t>((static_cast<uint16_t>(m_sumHi) << 8U) | byte));
-        m_state  = STATE_HEADER_1;
+        if (m_sum == static_cast<uint16_t>((static_cast<uint16_t>(m_sumHi) << 8U) | byte))
+        {
+            m_frameLen = 0U;
+            result     = STEP_RESULT_COMPLETE;
+        }
+        else
+        {
+            result = STEP_RESULT_DROPPED;
+        }
+        m_state = STATE_HEADER_1;
         break;
 
     default:
-        m_state = STATE_HEADER_1;
+        m_frameLen = 0U;
+        m_state    = STATE_HEADER_1;
         break;
     }
 
-    return complete;
+    return result;
 }
 
-void McuFrameParser::reset()
+void McuFrameParser::replayDroppedFrame(size_t parsedCnt)
 {
-    m_state = STATE_HEADER_1;
+    const size_t unparsedCnt = m_pendingLen - parsedCnt;
+    size_t       replayCnt   = 0U;
+
+    if (HEADER_SIZE < m_frameLen)
+    {
+        replayCnt = m_frameLen - HEADER_SIZE;
+    }
+
+    /* Can't happen, because a dropped frame and the unparsed bytes never
+     * exceed the pending buffer. If it would, the oldest bytes are lost.
+     */
+    if (MAX_PENDING < (replayCnt + unparsedCnt))
+    {
+        replayCnt = MAX_PENDING - unparsedCnt;
+    }
+
+    /* The bytes after the header of the dropped frame are parsed first, then the unparsed ones. */
+    (void)memmove(&m_pending[replayCnt], &m_pending[parsedCnt], unparsedCnt);
+    (void)memcpy(m_pending, &m_frame[m_frameLen - replayCnt], replayCnt);
+
+    m_pendingLen = replayCnt + unparsedCnt;
+    m_frameLen   = 0U;
 }
-
-/******************************************************************************
- * Protected Methods
- *****************************************************************************/
-
-/******************************************************************************
- * Private Methods
- *****************************************************************************/
-
 
 /******************************************************************************
  * External Functions

@@ -92,7 +92,7 @@ static const uint8_t MAX_EVENTS_PER_CYCLE = 64U;
  * Public Methods
  *****************************************************************************/
 
-InputPoller::InputPoller(ButtonDrv& buttonDrv, bool isKnobInverted) :
+InputPoller::InputPoller(ThreadSafeButtonDrv& buttonDrv, bool isKnobInverted) :
     m_buttonDrv(buttonDrv),
     m_buttonInput(),
     m_knobInput(),
@@ -183,6 +183,17 @@ void InputPoller::processButtonEvents()
         {
             updateRawButton(code, value);
         }
+        else if ((EV_SYN == type) && (SYN_DROPPED == code))
+        {
+            /* Events were lost, a release may be among them. Not logged,
+             * because the logging is not thread-safe.
+             */
+            releaseRawButtons();
+        }
+        else
+        {
+            /* Other events are not used. */
+        }
 
         ++count;
     }
@@ -201,6 +212,15 @@ int8_t InputPoller::processKnobEvents()
         if ((EV_ABS == type) && (ABS_X == code))
         {
             steps += m_knobDecoder.update(value);
+        }
+        else if ((EV_SYN == type) && (SYN_DROPPED == code))
+        {
+            /* State codes were lost, the last one is no valid detent start anymore. */
+            m_knobDecoder.reset();
+        }
+        else
+        {
+            /* Other events are not used. */
         }
 
         ++count;
@@ -240,6 +260,14 @@ void InputPoller::updateRawButton(uint16_t code, int32_t value)
             break;
         }
     }
+}
+
+void InputPoller::releaseRawButtons()
+{
+    m_rawButtons.left     = false;
+    m_rawButtons.middle   = false;
+    m_rawButtons.right    = false;
+    m_rawButtons.knobPush = false;
 }
 
 void InputPoller::forwardStates()

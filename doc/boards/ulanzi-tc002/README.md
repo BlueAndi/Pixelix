@@ -245,6 +245,54 @@ Run the script and record the results.
 
   Result:
 
+## Milestone 2 acceptance checklist (not yet run on a device)
+
+Run over USB adb with `python scripts/tc002_run.py` and record the results. Cold boot without the Wi-Fi bring-up of the stock app (driver loading) is accepted in milestone 3.
+
+- AP mode setup from a phone, no credentials stored: wipe the station SSID/passphrase (or `adb shell rm -r /data/pixelix`), start Pixelix, connect the phone to the access point `pixelix-<DEVICE-ID>` and open the captive portal. Note: the access point address is the configured one, by default `192.169.4.1` as documented in the top level [README.md](../../../README.md) (the design document says `192.168.4.1`). The phone gets an address via DHCP and every DNS name resolves to the access point.
+
+  Result:
+
+- AP mode setup from a phone with credentials stored and a button held at start: the access point is spawned instead of the station connection; enter new credentials in the captive portal.
+
+  Result:
+
+- Station mode with DHCP: Pixelix connects to the configured network and gets address, netmask, gateway and DNS server via DHCP; the web interface shows IP, RSSI, MAC, SSID and hostname. Check with `adb shell ip addr show wlan0` and `adb shell cat /proc/net/route`.
+
+  Result:
+
+- DNS lookup: a plugin which needs a name lookup works, e.g. OpenWeather, and the MQTT service connects to a broker given by its host name.
+
+  Result:
+
+- NTP time after start: the clock is set shortly after the station connection (`adb shell date`), and the local time shown by Pixelix is correct for the configured timezone.
+
+  Result:
+
+- Settings survive a reboot: change a setting in the web interface, reboot the device (`adb reboot`), start Pixelix again; the setting is kept (`/data/pixelix`).
+
+  Result:
+
+- Unplug and replug the router (or switch its Wi-Fi off and on): Pixelix reconnects and gets an address again without a restart.
+
+  Result:
+
+- Wrong passphrase: Pixelix keeps retrying the connection without a crash and without a growing number of processes (`adb shell ps`).
+
+  Result:
+
+- Knob pulse tuning: two quick knob detents give two slot changes, one detent exactly one. If not, tune `InputMapper::KNOB_PULSE_SPACING_MS` (it is 600 ms now) and record the chosen value.
+
+  Result:
+
+- No leaked processes: switch AP <-> station 5 times (button held at start versus normal start); afterwards `adb shell ps` shows no leaked `wpa_supplicant`, `hostapd` or `dnsmasq`: at most one instance of each started by Pixelix, and none of the mode not in use.
+
+  Result:
+
+- Pixelix killed with `kill -9` (`adb shell kill -9 <pid>`): its `wpa_supplicant`, `hostapd` and `dnsmasq` also end (`adb shell ps`).
+
+  Result:
+
 ## Consequences for later tasks
 
 - Display driver (SPI plus GPIO 35 latch): use the numbers in section 2; the first frame test on the device decides about the 1 ms waits.
@@ -336,3 +384,82 @@ Does the stock app come back with `setprop ctl.start zkswe`:
 Does Wi-Fi stay up after `ctl.stop zkswe`, and is the DHCP lease renewed:
 
 Does the system time stay set after `ctl.stop zkswe`:
+
+## Milestone 2 device checks (to run)
+
+These checks of the milestone 2 design could not be run yet, because no device was available. The implementation uses the defaults of the plan until they are confirmed. Record the raw output of each command.
+
+Is `/etc/resolv.conf` there at all (bind-mount target for the DNS server)? Is it a symlink, what is its target, is it writable?
+
+```sh
+adb shell ls -l /etc/resolv.conf
+adb shell cat /etc/resolv.conf
+adb shell touch /etc/resolv.conf
+```
+
+Result:
+
+Free space on `/data` and its usage.
+
+```sh
+adb shell df /data
+adb shell 'du -s /data/*'
+```
+
+Result:
+
+Versions of the stock network daemons.
+
+```sh
+adb shell /bin/wpa_supplicant -v
+adb shell /bin/hostapd -v
+adb shell /bin/dnsmasq --version
+```
+
+Result:
+
+Options of the stock network daemons: are `-C`, `-B` (`wpa_supplicant`, `hostapd`) and `-k`, `--address`, `--dhcp-range`, `--dhcp-leasefile`, `--bind-interfaces` (`dnsmasq`) supported?
+
+```sh
+adb shell /bin/wpa_supplicant -h
+adb shell /bin/hostapd -h
+adb shell /bin/dnsmasq -h
+```
+
+Result:
+
+Wi-Fi driver module file names and loaded modules.
+
+```sh
+adb shell ls /lib/modules/4.9.84/
+adb shell cat /proc/modules
+```
+
+Result:
+
+After stopping the stock app: are the stock `hostapd`, `dnsmasq` and `wpa_supplicant` still running? State of the stock `wpa_supplicant` service and the routing table.
+
+```sh
+adb shell setprop ctl.stop zkswe
+adb shell ps
+adb shell getprop init.svc.wpa_supplicant
+adb shell cat /proc/net/route
+```
+
+Result:
+
+Control socket and configuration location of the stock `wpa_supplicant`.
+
+```sh
+adb shell 'ls /var/run/wpa_supplicant /data/misc/wifi 2>/dev/null'
+```
+
+Result:
+
+RAM headroom after Pixelix started in station mode.
+
+```sh
+adb shell cat /proc/meminfo
+```
+
+Result:

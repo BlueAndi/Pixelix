@@ -44,6 +44,7 @@
 /******************************************************************************
  * Includes
  *****************************************************************************/
+#include <stddef.h>
 #include <stdint.h>
 #include "McuProtocol.h"
 
@@ -57,7 +58,9 @@
 
 /**
  * Parses frames of the pixel MCU protocol byte by byte. It resynchronises on
- * the FF 55 header and drops frames with invalid length or checksum.
+ * the FF 55 header and drops frames with invalid length or checksum. The bytes
+ * after the header of a dropped frame are scanned again, because they may
+ * contain the header of the next frame, e.g. if a frame was truncated.
  */
 class McuFrameParser
 {
@@ -133,16 +136,58 @@ private:
         STATE_SUM_LO        /**< Wait for the checksum low byte. */
     };
 
-    State    m_state;                             /**< Current state. */
-    uint8_t  m_cmd;                               /**< Command. */
-    uint8_t  m_payload[McuProtocol::MAX_PAYLOAD]; /**< Payload. */
-    uint8_t  m_payloadLen;                        /**< Payload length in bytes. */
-    uint8_t  m_received;                          /**< Number of received payload bytes. */
-    uint16_t m_sum;                               /**< Running checksum. */
-    uint8_t  m_sumHi;                             /**< Received checksum high byte. */
+    /** Result of a single parser step. */
+    enum StepResult
+    {
+        STEP_RESULT_CONTINUE = 0, /**< Byte consumed, no frame finished. */
+        STEP_RESULT_COMPLETE,     /**< Frame with valid checksum completed. */
+        STEP_RESULT_DROPPED       /**< Frame dropped, its bytes after the header must be scanned again. */
+    };
+
+    /** Max. frame size in bytes: header, cmd, length, payload and checksum. */
+    static constexpr size_t MAX_FRAME_SIZE = McuProtocol::FRAME_OVERHEAD + McuProtocol::MAX_PAYLOAD;
+
+    /** Header size in bytes. */
+    static constexpr size_t HEADER_SIZE    = 2U;
+
+    /**
+     * Max. number of bytes, which wait to be parsed. These are the bytes of a
+     * dropped frame after its header plus the bytes, which are left after a
+     * frame completed while scanning them again, plus the next pushed byte.
+     */
+    static constexpr size_t MAX_PENDING    = MAX_FRAME_SIZE + 1U;
+
+    State                   m_state;                             /**< Current state. */
+    uint8_t                 m_cmd;                               /**< Command. */
+    uint8_t                 m_payload[McuProtocol::MAX_PAYLOAD]; /**< Payload. */
+    uint8_t                 m_payloadLen;                        /**< Payload length in bytes. */
+    uint8_t                 m_received;                          /**< Number of received payload bytes. */
+    uint16_t                m_sum;                               /**< Running checksum. */
+    uint8_t                 m_sumHi;                             /**< Received checksum high byte. */
+    uint8_t                 m_frame[MAX_FRAME_SIZE];             /**< Bytes of the current frame, starting with its header. */
+    size_t                  m_frameLen;                          /**< Number of bytes of the current frame. */
+    uint8_t                 m_pending[MAX_PENDING];              /**< Bytes, which wait to be parsed. */
+    size_t                  m_pendingLen;                        /**< Number of bytes, which wait to be parsed. */
 
     McuFrameParser(const McuFrameParser& parser);
     McuFrameParser& operator=(const McuFrameParser& parser);
+
+    /**
+     * Parse a single byte.
+     *
+     * @param[in] byte  Byte
+     *
+     * @return Step result
+     */
+    StepResult step(uint8_t byte);
+
+    /**
+     * Put the bytes of the dropped frame after its header in front of the
+     * pending bytes, which are not parsed yet.
+     *
+     * @param[in] parsedCnt Number of pending bytes, which are already parsed.
+     */
+    void replayDroppedFrame(size_t parsedCnt);
 };
 
 /******************************************************************************

@@ -47,7 +47,7 @@
 #include <stdint.h>
 #include <atomic>
 #include <thread>
-#include <ButtonDrv.h>
+#include <ThreadSafeButtonDrv.h>
 #include <InputMapper.h>
 #include <KnobDecoder.h>
 #include "EvdevInput.h"
@@ -78,7 +78,7 @@ public:
      * @param[in] buttonDrv Button driver, which receives the button states.
      * @param[in] isKnobInverted Swap the knob rotation direction.
      */
-    InputPoller(ButtonDrv& buttonDrv, bool isKnobInverted);
+    InputPoller(ThreadSafeButtonDrv& buttonDrv, bool isKnobInverted);
 
     /**
      * Destroys the input poller. The thread is stopped.
@@ -98,16 +98,16 @@ public:
 
 private:
 
-    ButtonDrv&        m_buttonDrv;             /**< Button driver. */
-    EvdevInput        m_buttonInput;           /**< Input device of the buttons. */
-    EvdevInput        m_knobInput;             /**< Input device of the knob. */
-    KnobDecoder       m_knobDecoder;           /**< Knob decoder. */
-    InputMapper       m_inputMapper;           /**< Maps the raw input to the button ids. */
-    RawButtons        m_rawButtons;            /**< Current raw button states. */
-    ButtonState       m_states[BUTTON_ID_CNT]; /**< Button states, forwarded to the button driver. */
-    SystemDelay       m_delay;                 /**< Time source. */
-    std::atomic<bool> m_isRunning;             /**< Shall the poll thread run? */
-    std::thread       m_thread;                /**< Poll thread. */
+    ThreadSafeButtonDrv& m_buttonDrv;             /**< Button driver. */
+    EvdevInput           m_buttonInput;           /**< Input device of the buttons. */
+    EvdevInput           m_knobInput;             /**< Input device of the knob. */
+    KnobDecoder          m_knobDecoder;           /**< Knob decoder. */
+    InputMapper          m_inputMapper;           /**< Maps the raw input to the button ids. */
+    RawButtons           m_rawButtons;            /**< Current raw button states. */
+    ButtonState          m_states[BUTTON_ID_CNT]; /**< Button states, forwarded to the button driver. */
+    SystemDelay          m_delay;                 /**< Time source. */
+    std::atomic<bool>    m_isRunning;             /**< Shall the poll thread run? */
+    std::thread          m_thread;                /**< Poll thread. */
 
     InputPoller();
     InputPoller(const InputPoller& poller);
@@ -120,11 +120,13 @@ private:
 
     /**
      * Read all pending button events and update the raw button states.
+     * If the kernel dropped events (SYN_DROPPED), all buttons are released.
      */
     void processButtonEvents();
 
     /**
-     * Read all pending knob events.
+     * Read all pending knob events. If the kernel dropped events
+     * (SYN_DROPPED), the knob decoder is reset.
      *
      * @return Sum of the knob steps (positive: clockwise).
      */
@@ -137,6 +139,11 @@ private:
      * @param[in] value Key event value (1: press, 0: release, 2: autorepeat)
      */
     void updateRawButton(uint16_t code, int32_t value);
+
+    /**
+     * Release all raw buttons.
+     */
+    void releaseRawButtons();
 
     /**
      * Forward the button states, which changed, to the button driver.

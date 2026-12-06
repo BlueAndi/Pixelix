@@ -46,7 +46,7 @@
  *****************************************************************************/
 #include <stdint.h>
 #include <IBoard.h>
-#include <ButtonDrv.h>
+#include <ThreadSafeButtonDrv.h>
 #include <BuzzerDrv.h>
 #include <LedDrv.h>
 #include <SystemDrv.h>
@@ -142,12 +142,12 @@ public:
 
 private:
 
-    ButtonDrv   m_buttonDrv;   /**< Button driver */
-    BuzzerDrv   m_buzzerDrv;   /**< Buzzer driver */
-    LedDrv      m_ledDrv;      /**< Onboard LED driver */
-    SystemDrv   m_systemDrv;   /**< System driver */
-    DisplayDrv  m_displayDrv;  /**< Display driver */
-    InputPoller m_inputPoller; /**< Input poller, which feeds the button driver. Destroyed before it. */
+    ThreadSafeButtonDrv m_buttonDrv;   /**< Button driver, fed by the input poll thread */
+    BuzzerDrv           m_buzzerDrv;   /**< Buzzer driver */
+    LedDrv              m_ledDrv;      /**< Onboard LED driver */
+    SystemDrv           m_systemDrv;   /**< System driver */
+    DisplayDrv          m_displayDrv;  /**< Display driver */
+    InputPoller         m_inputPoller; /**< Input poller, which feeds the button driver. Destroyed before it. */
 
     /**
      * Constructs the board interface.

@@ -96,6 +96,14 @@ public:
      */
     int8_t update(int32_t absValue);
 
+    /**
+     * Forget the previous state code, e.g. after input events were lost.
+     */
+    void reset()
+    {
+        m_lastValue = 0;
+    }
+
 private:
 
     bool    m_invert;    /**< Swap the rotation direction. */

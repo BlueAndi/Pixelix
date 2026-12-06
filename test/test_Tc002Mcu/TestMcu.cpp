@@ -261,6 +261,65 @@ static void testParseRejectsTooLongLength()
     TEST_ASSERT_EQUAL_UINT32(1U, pushAll(parser, VERSION_REPLY, sizeof(VERSION_REPLY)));
 }
 
+/** A frame header inside a dropped frame is found again. */
+static void testParserFindsFrameInsideDroppedBytes()
+{
+    /* The first header is followed by FF 55 as cmd and length, the length is too long. */
+    const uint8_t  data[] = { 0xFFU, 0x55U, 0xFFU, 0x55U, 0x11U, 0x00U, 0x01U, 0x65U };
+    McuFrameParser parser;
+
+    TEST_ASSERT_EQUAL_UINT32(1U, pushAll(parser, data, sizeof(data)));
+    TEST_ASSERT_EQUAL_UINT8(McuProtocol::CMD_VERSION, parser.getCmd());
+    TEST_ASSERT_EQUAL_UINT8(0U, parser.getPayloadLen());
+}
+
+/** A truncated frame swallows the start of the next frame, which is still parsed. */
+static void testParserTruncatedThenValid()
+{
+    const uint8_t  truncated[] = { 0xFFU, 0x55U, 0x11U, 0x07U, 0x56U, 0x31U };
+    McuFrameParser parser;
+
+    TEST_ASSERT_EQUAL_UINT32(0U, pushAll(parser, truncated, sizeof(truncated)));
+    TEST_ASSERT_EQUAL_UINT32(1U, pushAll(parser, VERSION_REPLY, sizeof(VERSION_REPLY)));
+    TEST_ASSERT_EQUAL_UINT8(McuProtocol::CMD_VERSION, parser.getCmd());
+    TEST_ASSERT_EQUAL_UINT8(7U, parser.getPayloadLen());
+    TEST_ASSERT_EQUAL_UINT8_ARRAY("V1.0.17", parser.getPayload(), 7U);
+}
+
+/** A valid frame inside a frame with bad checksum is parsed, the bytes after it too. */
+static void testParserFrameInsideBadFrameAndFollowingFrame()
+{
+    /* Header with length 12: the ACK and the start of the version reply are its payload. */
+    const uint8_t  start[] = { 0xFFU, 0x55U, 0x11U, 0x0CU };
+    McuFrameParser parser;
+    size_t         frames  = 0U;
+
+    frames                += pushAll(parser, start, sizeof(start));
+    frames                += pushAll(parser, ACK, sizeof(ACK));
+    TEST_ASSERT_EQUAL_UINT32(0U, frames);
+
+    /* The 6 remaining payload bytes and the checksum of the outer frame are taken from the version reply. */
+    frames += pushAll(parser, VERSION_REPLY, 8U);
+    TEST_ASSERT_EQUAL_UINT32(1U, frames);
+    TEST_ASSERT_EQUAL_UINT8(0xFEU, parser.getCmd());
+
+    frames += pushAll(parser, &VERSION_REPLY[8U], sizeof(VERSION_REPLY) - 8U);
+    TEST_ASSERT_EQUAL_UINT32(2U, frames);
+    TEST_ASSERT_EQUAL_UINT8(McuProtocol::CMD_VERSION, parser.getCmd());
+    TEST_ASSERT_EQUAL_UINT8_ARRAY("V1.0.17", parser.getPayload(), 7U);
+}
+
+/** Reset drops the partially received frame. */
+static void testParserResetDropsPartialFrame()
+{
+    McuFrameParser parser;
+
+    TEST_ASSERT_EQUAL_UINT32(0U, pushAll(parser, VERSION_REPLY, sizeof(VERSION_REPLY) - 1U));
+    parser.reset();
+    TEST_ASSERT_FALSE(parser.push(VERSION_REPLY[sizeof(VERSION_REPLY) - 1U]));
+    TEST_ASSERT_EQUAL_UINT32(1U, pushAll(parser, VERSION_REPLY, sizeof(VERSION_REPLY)));
+}
+
 /** Unsolicited frames are skipped and the version is stored. */
 static void testSessionBeginSuccess()
 {
@@ -332,6 +391,10 @@ int main(int argc, char** argv)
     RUN_TEST(testParseResyncsAfterGarbage);
     RUN_TEST(testParseRejectsBadChecksum);
     RUN_TEST(testParseRejectsTooLongLength);
+    RUN_TEST(testParserFindsFrameInsideDroppedBytes);
+    RUN_TEST(testParserTruncatedThenValid);
+    RUN_TEST(testParserFrameInsideBadFrameAndFollowingFrame);
+    RUN_TEST(testParserResetDropsPartialFrame);
     RUN_TEST(testSessionBeginSuccess);
     RUN_TEST(testSessionTimeoutGivesFalse);
     RUN_TEST(testSessionIgnoresAckOnly);
