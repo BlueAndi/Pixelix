@@ -202,7 +202,7 @@ Note: `/tmp` is a 16 MiB tmpfs. The binary is stripped at link time (about 12.1 
 
 ## Known limitations
 
-- Static analysis of the TC002 code (`lib/HalTc002`, `lib/HalTc002Net`, `lib/Tc002Core`) runs with `python scripts/check_clangtidy.py --environment ulanzi-tc002-LED-52x16 --fail-on-defect=medium --fail-on-defect=high`. The script passes the Zig target headers and libc++ defines to clang-tidy and fails if a file can not be parsed. `platformio check` is not supported for this environment, because PlatformIO does not know the Zig target headers, and the environment is not part of the CI check matrix.
+- Static analysis of the TC002 code (`lib/HalTc002`, `lib/HalTc002Net`, `lib/Tc002Core`) runs with `python scripts/check_clangtidy.py --environment ulanzi-tc002-LED-52x16 --fail-on-defect=medium --fail-on-defect=high`. The script passes the Zig target headers and libc++ defines to clang-tidy and, for this environment only, fails by default if a file can not be parsed (override with `--allow-parse-errors` / `--fail-on-parse-errors`; other environments only report the count of such files). `platformio check` is not supported for this environment, because PlatformIO does not know the Zig target headers, and the environment is not part of the CI check matrix.
 - The shared code (`src/`, other libraries) is checked with the ESP32 environments only, not with the TC002 configuration.
 - clang-format was checked locally with v22, not with the CI version 18.1.3.
 

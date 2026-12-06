@@ -18,9 +18,10 @@ For an environment built with the Zig toolchain (scripts/toolchain_zig.py),
 the system include directories and the libc++ defines of the Zig target are
 queried from Zig and passed to clang-tidy together with the target triple.
 
-A file, which can't be parsed (compilation error), fails the run, because its
-analysis is incomplete. Use --allow-parse-errors to ignore them like
-``pio check`` does.
+A file, which can't be parsed (compilation error), is analyzed incompletely.
+The number of such files is always reported. For the TC002 environments they
+fail the run, for all other environments they are ignored like ``pio check``
+does. --fail-on-parse-errors and --allow-parse-errors override the default.
 
 Example:
     python scripts/check_clangtidy.py --environment esp32doit-devkit-v1-LED-32x8 --fail-on-defect=medium
@@ -92,6 +93,10 @@ COMPILE_ERROR_CHECK = "clang-diagnostic-error"
 
 # clang-tidy reports a file it could not parse with this line.
 PARSE_FAILURE_PREFIX = "Error while processing"
+
+# Environments, whose run fails by default if a file can't be parsed. Their check
+# source filters contain only code, which is built for them.
+FAIL_ON_PARSE_ERRORS_ENV_PREFIXES = ("ulanzi-tc002-",)
 
 # A Zig compiler is started via the Python package: "<python>" -m ziglang cc
 ZIG_COMPILER_PATTERN = re.compile(r'^\s*"?(?P<python>[^"]+?)"?\s+-m\s+ziglang\s+(cc|c\+\+)\s*$')
@@ -904,6 +909,21 @@ def find_parse_errors(lines: list[str]) -> list[str]:
     return errors
 
 
+def fails_on_parse_errors(environment: str, override: Optional[bool]) -> bool:
+    """Decide whether files, which can't be parsed, fail the run.
+
+    Args:
+        environment: Environment name.
+        override: True or False from the command line, None for the default of the environment.
+
+    Returns:
+        True if parse errors fail the run.
+    """
+    if override is not None:
+        return override
+    return environment.startswith(FAIL_ON_PARSE_ERRORS_ENV_PREFIXES)
+
+
 def format_defect(defect: Defect, project_dir: Path) -> str:
     """Format a defect PlatformIO like.
 
@@ -1028,8 +1048,11 @@ def parse_arguments(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument("-j", "--jobs", type=int, default=max(1, os.cpu_count() or 1), help="Parallel clang-tidy processes.")
     parser.add_argument("-v", "--verbose", action="store_true", help="Show commands and the raw tool output.")
     parser.add_argument("--dry-run", action="store_true", help="Write the compile database, but don't run clang-tidy.")
-    parser.add_argument("--allow-parse-errors", action="store_true",
-                        help="Don't fail if a file can't be parsed (compilation error), like 'pio check' does.")
+    parse_errors = parser.add_mutually_exclusive_group()
+    parse_errors.add_argument("--fail-on-parse-errors", dest="fail_on_parse_errors", action="store_const", const=True,
+                              default=None, help="Fail if a file can't be parsed (default for the TC002 environments).")
+    parse_errors.add_argument("--allow-parse-errors", dest="fail_on_parse_errors", action="store_const", const=False,
+                              help="Don't fail if a file can't be parsed, like 'pio check' (default for other environments).")
     return parser.parse_args(argv)
 
 
@@ -1152,7 +1175,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     if tool_failed:
         print("[FAILED] clang-tidy could not be executed for all files.")
         return EXIT_ERROR
-    if unparsed_files and (not args.allow_parse_errors):
+    if unparsed_files and fails_on_parse_errors(environment, args.fail_on_parse_errors):
         print("[FAILED] Files could not be parsed, their analysis is incomplete (see --allow-parse-errors).")
         return EXIT_ERROR
     if has_failing_defects(defects, args.fail_on_defect):

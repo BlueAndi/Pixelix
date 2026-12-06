@@ -519,3 +519,24 @@ def test_find_parse_errors() -> None:
     ]
     assert [lines[0], lines[4]] == cct.find_parse_errors(lines)
     assert not cct.find_parse_errors(["/a.cpp:2:1: warning: w [c2]", "1 warning generated."])
+
+
+@pytest.mark.parametrize("argv,environment,fails", [
+    ([], "ulanzi-tc001-LED-32x8", False),
+    ([], "native", False),
+    ([], "ulanzi-tc002-LED-52x16", True),
+    (["--fail-on-parse-errors"], "ulanzi-tc001-LED-32x8", True),
+    (["--allow-parse-errors"], "ulanzi-tc002-LED-52x16", False),
+    (["--allow-parse-errors"], "ulanzi-tc001-LED-32x8", False),
+    (["--fail-on-parse-errors"], "ulanzi-tc002-LED-52x16", True),
+])
+def test_fails_on_parse_errors(argv: list[str], environment: str, fails: bool) -> None:
+    """Parse errors fail the TC002 environment by default only, both options override the default."""
+    args = cct.parse_arguments(argv)
+    assert fails is cct.fails_on_parse_errors(environment, args.fail_on_parse_errors)
+
+
+def test_parse_error_options_are_exclusive() -> None:
+    """Failing on and allowing parse errors at the same time is rejected."""
+    with pytest.raises(SystemExit):
+        cct.parse_arguments(["--fail-on-parse-errors", "--allow-parse-errors"])
