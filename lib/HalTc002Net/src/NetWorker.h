@@ -52,6 +52,7 @@
 #include <WiFi.h>
 #include <DhcpClient.h>
 #include <SntpClient.h>
+#include <Logging.h>
 
 #include "ProcessRunner.h"
 #include "UdpSocket.h"
@@ -268,6 +269,8 @@ private:
     uint32_t      m_apIp;           /**< Access point address */
     uint32_t      m_apNetmask;      /**< Access point netmask */
     uint32_t      m_apStartMs;      /**< Time of the last start of the access point programs */
+    bool          m_isApPending;    /**< Is the access point requested, but its start failed? */
+    bool          m_isApRetrying;   /**< Is a failed access point start retried (failures reported already)? */
     String        m_ntpServer;      /**< NTP server, which the worker uses */
     bool          m_isSntpActive;   /**< Is the SNTP client running? */
     uint32_t      m_resolveRefMs;   /**< Reference time of the wait before the next name resolution */
@@ -321,12 +324,23 @@ private:
     void applyAccessPoint(const Request& request, uint32_t nowMs);
 
     /**
+     * Start the access point with the stored configuration: interface, address,
+     * hostapd and dnsmasq. If it fails, the start stays pending and is retried
+     * by processAccessPoint().
+     *
+     * @param[in] nowMs     Current time in ms
+     */
+    void startAccessPoint(uint32_t nowMs);
+
+    /**
      * Bring up the network interface and read the MAC address.
      * The stock wpa_supplicant service is stopped.
      *
+     * @param[in] errorLevel    Log level of the failure messages
+     *
      * @return If successful, it will return true otherwise false.
      */
-    bool prepareInterface();
+    bool prepareInterface(Logging::LogLevel errorLevel);
 
     /**
      * Read the MAC address of the interface into the worker state and the snapshot.
@@ -365,19 +379,28 @@ private:
 
     /**
      * Stop the access point: dnsmasq, hostapd and the address.
+     * A pending access point start is given up.
      */
     void stopAccessPoint();
 
     /**
      * Write the hostapd configuration and start hostapd.
+     *
+     * @param[in] errorLevel    Log level of the failure messages
+     *
+     * @return If started, it will return true otherwise false.
      */
-    void startHostapd();
+    bool startHostapd(Logging::LogLevel errorLevel);
 
     /**
      * Start dnsmasq (DHCP server and DNS, which answers every name with the
      * access point address).
+     *
+     * @param[in] errorLevel    Log level of the failure messages
+     *
+     * @return If started, it will return true otherwise false.
      */
-    void startDnsmasq();
+    bool startDnsmasq(Logging::LogLevel errorLevel);
 
     /**
      * Station processing: control interface, events, DHCP and signal strength.
@@ -447,7 +470,7 @@ private:
     void processSignal(uint32_t nowMs);
 
     /**
-     * Access point processing: restart terminated programs.
+     * Access point processing: retry a failed start and restart terminated programs.
      *
      * @param[in] nowMs Current time in ms
      */

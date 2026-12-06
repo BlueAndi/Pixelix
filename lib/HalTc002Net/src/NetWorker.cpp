@@ -241,6 +241,8 @@ NetWorker::NetWorker() :
     m_apIp(DEFAULT_AP_IP),
     m_apNetmask(DEFAULT_AP_NETMASK),
     m_apStartMs(0U),
+    m_isApPending(false),
+    m_isApRetrying(false),
     m_ntpServer(),
     m_isSntpActive(false),
     m_resolveRefMs(0U),
@@ -364,7 +366,7 @@ void NetWorker::applyStation(const Request& request, uint32_t nowMs)
 
         LOG_INFO("Start station for %s.", m_staSsid.c_str());
 
-        if (false == prepareInterface())
+        if (false == prepareInterface(Logging::LOG_LEVEL_ERROR))
         {
             LOG_ERROR("WiFi interface not available.");
         }
@@ -382,17 +384,43 @@ void NetWorker::applyStation(const Request& request, uint32_t nowMs)
     else if (true == isSameNetwork)
     {
         /* With the automatic reconnect disabled by the application, it asks
-         * again with begin(). wpa_supplicant keeps running, only a missing
-         * association is triggered again.
+         * again with begin(). wpa_supplicant keeps running, a failed network
+         * configuration is done again and a missing association is triggered
+         * again.
          */
-        if (false == m_isAssociated)
+        if (0 > m_networkId)
         {
-            LOG_INFO("Reassociate with %s.", m_staSsid.c_str());
+            LOG_INFO("Configure the network %s again.", m_staSsid.c_str());
 
-            if (false == sendCtrlCommand("REASSOCIATE"))
+            if (false == configureNetwork())
             {
-                LOG_WARNING("Reassociation request failed.");
+                LOG_ERROR("Failed to configure the network.");
             }
+        }
+        else if (false == m_isAssociated)
+        {
+            String selectCommand("SELECT_NETWORK ");
+
+            selectCommand += m_networkId;
+
+            LOG_INFO("Reconnect to %s.", m_staSsid.c_str());
+
+            /* Unlike REASSOCIATE, it clears the wait after authentication failures. */
+            if (false == sendCtrlCommand(selectCommand))
+            {
+                LOG_WARNING("Reconnect request failed.");
+            }
+        }
+        else
+        {
+            /* Associated, nothing to trigger. */
+            ;
+        }
+
+        /* A new attempt may apply an address, which failed before. */
+        if (false == m_isLeaseApplied)
+        {
+            m_failedLeaseIp = 0U;
         }
     }
     else
@@ -420,39 +448,81 @@ void NetWorker::applyAccessPoint(const Request& request, uint32_t nowMs)
     m_apPassphrase = request.passphrase;
     m_apIp         = request.apIp;
     m_apNetmask    = request.apNetmask;
-    m_apStartMs    = nowMs;
+    m_isApRetrying = false;
 
     LOG_INFO("Start access point %s.", m_apSsid.c_str());
 
-    if (false == prepareInterface())
+    startAccessPoint(nowMs);
+}
+
+void NetWorker::startAccessPoint(uint32_t nowMs)
+{
+    /* Only the first failure of a series of attempts is reported as error. */
+    const Logging::LogLevel errorLevel = (true == m_isApRetrying) ? Logging::LOG_LEVEL_DEBUG : Logging::LOG_LEVEL_ERROR;
+    bool                    isStarted  = false;
+
+    m_apStartMs                        = nowMs;
+
+    if (false == prepareInterface(errorLevel))
     {
-        LOG_ERROR("WiFi interface not available.");
+        Logging::getInstance().processLogMessage(__FILE__, __LINE__, errorLevel, "WiFi interface not available.");
     }
     else if (false == NetIfConfig::setAddress(IFACE, m_apIp, m_apNetmask))
     {
-        LOG_ERROR("Failed to set the access point address.");
+        Logging::getInstance().processLogMessage(__FILE__, __LINE__, errorLevel, "Failed to set the access point address.");
     }
     else
     {
         m_activeMode = ACTIVE_AP;
 
-        startHostapd();
-        startDnsmasq();
+        /* Evaluated in order, dnsmasq is not started if hostapd fails. */
+        if ((false == startHostapd(errorLevel)) || (false == startDnsmasq(errorLevel)))
+        {
+            Logging::getInstance().processLogMessage(__FILE__, __LINE__, errorLevel, "Failed to start the access point programs.");
+
+            stopAccessPoint();
+        }
+        else
+        {
+            isStarted = true;
+        }
+    }
+
+    if (true == isStarted)
+    {
+        if (true == m_isApRetrying)
+        {
+            LOG_INFO("Access point started after a retry.");
+        }
+
+        m_isApPending  = false;
+        m_isApRetrying = false;
+    }
+    else
+    {
+        if (false == m_isApRetrying)
+        {
+            LOG_WARNING("Access point start is retried every %u ms.", static_cast<unsigned int>(AP_RESTART_DELAY_MS));
+        }
+
+        /* Set after stopAccessPoint(), which clears it. */
+        m_isApPending  = true;
+        m_isApRetrying = true;
     }
 }
 
-bool NetWorker::prepareInterface()
+bool NetWorker::prepareInterface(Logging::LogLevel errorLevel)
 {
     bool                     isSuccessful   = false;
     static const char* const STOP_SERVICE[] = { "/bin/setprop", "ctl.stop", "wpa_supplicant", nullptr };
 
     if (false == NetBringUp::ensureInterface(IFACE, IFACE_TIMEOUT_MS))
     {
-        LOG_ERROR("Interface %s missing.", IFACE);
+        Logging::getInstance().processLogMessage(__FILE__, __LINE__, errorLevel, "Interface %s missing.", IFACE);
     }
     else if (false == NetIfConfig::setUp(IFACE, true))
     {
-        LOG_ERROR("Failed to set %s up.", IFACE);
+        Logging::getInstance().processLogMessage(__FILE__, __LINE__, errorLevel, "Failed to set %s up.", IFACE);
     }
     else
     {
@@ -466,7 +536,7 @@ bool NetWorker::prepareInterface()
 
         if ((0 != mkdir(RUNTIME_DIR, 0755)) && (EEXIST != errno))
         {
-            LOG_ERROR("Failed to create %s: %s", RUNTIME_DIR, strerror(errno));
+            Logging::getInstance().processLogMessage(__FILE__, __LINE__, errorLevel, "Failed to create %s: %s", RUNTIME_DIR, strerror(errno));
         }
         else
         {
@@ -607,6 +677,9 @@ void NetWorker::stopStation()
 
 void NetWorker::stopAccessPoint()
 {
+    /* A pending access point start is given up. */
+    m_isApPending = false;
+
     if (ACTIVE_AP == m_activeMode)
     {
         m_dnsmasq.stop();
@@ -621,28 +694,32 @@ void NetWorker::stopAccessPoint()
     }
 }
 
-void NetWorker::startHostapd()
+bool NetWorker::startHostapd(Logging::LogLevel errorLevel)
 {
-    const String      conf   = NetConfigText::hostapdConf(IFACE, m_apSsid, m_apPassphrase, NetConfigText::DEFAULT_CHANNEL);
-    const char* const argv[] = { "/bin/hostapd", HOSTAPD_CONF_PATH, nullptr };
+    bool              isSuccessful = false;
+    const String      conf         = NetConfigText::hostapdConf(IFACE, m_apSsid, m_apPassphrase, NetConfigText::DEFAULT_CHANNEL);
+    const char* const argv[]       = { "/bin/hostapd", HOSTAPD_CONF_PATH, nullptr };
 
     if (true == conf.isEmpty())
     {
-        LOG_ERROR("Invalid access point SSID or passphrase.");
+        Logging::getInstance().processLogMessage(__FILE__, __LINE__, errorLevel, "Invalid access point SSID or passphrase.");
     }
     else if (false == writeTextFile(HOSTAPD_CONF_PATH, conf))
     {
-        LOG_ERROR("Failed to write %s.", HOSTAPD_CONF_PATH);
+        Logging::getInstance().processLogMessage(__FILE__, __LINE__, errorLevel, "Failed to write %s.", HOSTAPD_CONF_PATH);
     }
     else
     {
         /* Never daemonized (no -B), the process runner owns the process. */
-        (void)m_hostapd.start(argv);
+        isSuccessful = m_hostapd.start(argv);
     }
+
+    return isSuccessful;
 }
 
-void NetWorker::startDnsmasq()
+bool NetWorker::startDnsmasq(Logging::LogLevel errorLevel)
 {
+    bool        isSuccessful = false;
     const char* argv[DNSMASQ_MAX_ARGS];
     char        storage[DNSMASQ_STORAGE_SIZE];
     size_t      count = 0U;
@@ -652,12 +729,14 @@ void NetWorker::startDnsmasq()
 
     if (0U == count)
     {
-        LOG_ERROR("Failed to create the dnsmasq arguments.");
+        Logging::getInstance().processLogMessage(__FILE__, __LINE__, errorLevel, "Failed to create the dnsmasq arguments.");
     }
     else
     {
-        (void)m_dnsmasq.start(argv);
+        isSuccessful = m_dnsmasq.start(argv);
     }
+
+    return isSuccessful;
 }
 
 void NetWorker::processStation(uint32_t nowMs)
@@ -959,14 +1038,23 @@ void NetWorker::processSignal(uint32_t nowMs)
 
 void NetWorker::processAccessPoint(uint32_t nowMs)
 {
-    if ((ACTIVE_AP == m_activeMode) && ((nowMs - m_apStartMs) >= AP_RESTART_DELAY_MS))
+    if ((nowMs - m_apStartMs) < AP_RESTART_DELAY_MS)
+    {
+        /* Wait before the next attempt. */
+    }
+    else if (true == m_isApPending)
+    {
+        /* The last start failed, try the full start again. */
+        startAccessPoint(nowMs);
+    }
+    else if (ACTIVE_AP == m_activeMode)
     {
         if (false == m_hostapd.isRunning())
         {
             LOG_WARNING("hostapd terminated, restart it.");
 
             m_apStartMs = nowMs;
-            startHostapd();
+            (void)startHostapd(Logging::LOG_LEVEL_ERROR);
         }
 
         if (false == m_dnsmasq.isRunning())
@@ -974,8 +1062,13 @@ void NetWorker::processAccessPoint(uint32_t nowMs)
             LOG_WARNING("dnsmasq terminated, restart it.");
 
             m_apStartMs = nowMs;
-            startDnsmasq();
+            (void)startDnsmasq(Logging::LOG_LEVEL_ERROR);
         }
+    }
+    else
+    {
+        /* Access point not requested. */
+        ;
     }
 }
 
