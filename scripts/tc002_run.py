@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
 """Run Pixelix on an Ulanzi TC002 without installing it.
 
-The program and the filesystem content are pushed with adb into /tmp of the
-device (a RAM disk), the stock app is stopped and Pixelix runs in the
+The program is pushed with adb into /tmp of the device (a RAM disk). The
+settings and the filesystem content live in /data/pixelix (flash) and
+therefore survive a reboot. The stock app is stopped and Pixelix runs in the
 foreground, so its log is streamed to the terminal. Ctrl+C stops it.
-Nothing is written outside /tmp, a reboot or "setprop ctl.start zkswe" brings
-back the stock app.
+"setprop ctl.start zkswe" or a reboot brings back the stock app. Only USB adb
+is supported. Nothing is deleted outside /data/pixelix.
 
 Layout on the device, same as deploy_native_fs.py uses for the native build:
 
     /tmp/pixelix/
         program             The firmware (static ARM executable).
+    /data/pixelix/          Work directory, persistent.
         data/               Copy of ./data, the filesystem content.
+        data.manifest       JSON: relative path -> [size, sha1] of the pushed data.
+        ...                 Settings and other files written by Pixelix.
+
+The data folder is pushed only if its manifest differs from the one on the
+device. The comparison runs on the host, the device has no sha1sum.
 """
 
 # MIT License
@@ -40,8 +47,13 @@ Layout on the device, same as deploy_native_fs.py uses for the native build:
 # Imports
 ################################################################################
 import argparse
+import hashlib
+import json
+import math
+import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -58,17 +70,44 @@ _PROGRAM = _ROOT_DIR / ".pio" / "build" / "ulanzi-tc002-LED-52x16" / "program"
 # Filesystem content.
 _DATA_DIR = _ROOT_DIR / "data"
 
-# Working directory on the device.
+# Directory of the program on the device (RAM disk).
 _DEVICE_DIR = "/tmp/pixelix"
 
+# Persistent work directory on the device (flash), holds settings and data.
+_WORK_DIR = "/data/pixelix"
+
+# Mount point whose free space is checked before the data folder is pushed.
+_WORK_MOUNT = "/data"
+
+# Manifest of the pushed data folder on the device.
+_MANIFEST_NAME = "data.manifest"
+
+# Free space in KiB which must remain after the data folder was pushed.
+_FREE_RESERVE_KIB = 1024
+
 # Command lines of Pixelix in the process list of the device.
-_PROCESS_MARKERS = (f"{_DEVICE_DIR}/program", f"./program --work-dir {_DEVICE_DIR}")
+_PROCESS_MARKERS = (f"{_DEVICE_DIR}/program", f"./program --work-dir {_DEVICE_DIR}", f"--work-dir {_WORK_DIR}")
 
 # Exit code after an abort with Ctrl+C.
 _EXIT_INTERRUPTED = 130
 
-# Port of adbd over TCP.
-_ADB_TCP_PORT = 5555
+# Exit code for a usage error or an unmet precondition.
+_EXIT_USAGE = 2
+
+# Message for the removed --host option.
+_HOST_REMOVED = "adb over Wi-Fi is not supported from milestone 2 on, connect the TC002 via USB"
+
+# Size factors of the suffixes in the output of df, in KiB.
+_DF_FACTORS_KIB = {"": 1.0, "K": 1.0, "M": 1024.0, "G": 1024.0 * 1024.0}
+
+# A size as printed by df: plain KiB number or number with K/M/G suffix.
+_DF_SIZE_PATTERN = re.compile(r"^(\d+(?:\.\d+)?)([KMG]?)B?$", re.IGNORECASE)
+
+# Newer toolbox format: "/data: 4G total, 2G used, 1G available (block size 4096)".
+_DF_SENTENCE_PATTERN = re.compile(r"^(\S+):.*?(\d+(?:\.\d+)?)([KMG]?)B?\s+available", re.IGNORECASE)
+
+# Column of the free space in the toolbox and in the busybox format.
+_DF_FREE_COLUMN = 3
 
 ################################################################################
 # Classes
@@ -97,41 +136,155 @@ def _adb(serial: str | None, *args: str) -> list[str]:
     return cmd + list(args)
 
 
-def resolve_serial(serial: str | None, host: str | None) -> str | None:
-    """Determine the adb serial.
-
-    Args:
-        serial: Explicit adb serial or None.
-        host: IP address of the device or None.
-
-    Returns:
-        str | None: The serial, the adb TCP endpoint of the host or None.
-    """
-    result = serial
-
-    if (result is None) and (host is not None):
-        result = f"{host}:{_ADB_TCP_PORT}"
-
-    return result
-
-
-def build_push_commands(serial: str | None, program: Path, data_dir: Path) -> list[list[str]]:
-    """Create the commands which copy the program and the data folder to the device.
+def build_push_commands(serial: str | None, program: Path) -> list[list[str]]:
+    """Create the commands which copy the program to the device.
 
     Args:
         serial: adb serial or None for the only device.
         program: Local firmware executable.
-        data_dir: Local filesystem content folder.
 
     Returns:
         list[list[str]]: Command lines, to be run in order.
     """
     return [
-        _adb(serial, "shell", f"mkdir -p {_DEVICE_DIR}"),
+        _adb(serial, "shell", f"mkdir -p {_DEVICE_DIR} {_WORK_DIR}"),
         _adb(serial, "push", str(program), f"{_DEVICE_DIR}/program"),
-        _adb(serial, "push", str(data_dir), f"{_DEVICE_DIR}/"),
         _adb(serial, "shell", f"chmod 755 {_DEVICE_DIR}/program"),
     ]
+
+
+def build_data_push_commands(serial: str | None, data_dir: Path, manifest: Path) -> list[list[str]]:
+    """Create the commands which replace the data folder on the device.
+
+    The old data folder and manifest are removed first, so no stale files are
+    left and an aborted push is detected by the next run. This is the only
+    delete of the script and it stays inside the work directory. The data
+    folder is pushed to the work directory, so it ends up as <work dir>/data.
+
+    Args:
+        serial: adb serial or None for the only device.
+        data_dir: Local filesystem content folder.
+        manifest: Local file with the manifest of the data folder.
+
+    Returns:
+        list[list[str]]: Command lines, to be run in order.
+    """
+    return [
+        _adb(serial, "shell", f"rm -r {_WORK_DIR}/data {_WORK_DIR}/{_MANIFEST_NAME}"),
+        _adb(serial, "push", str(data_dir), f"{_WORK_DIR}/"),
+        _adb(serial, "push", str(manifest), f"{_WORK_DIR}/{_MANIFEST_NAME}"),
+    ]
+
+
+def build_manifest(data_dir: Path) -> dict[str, tuple[int, str]]:
+    """Describe the content of the data folder.
+
+    Args:
+        data_dir: Local filesystem content folder.
+
+    Returns:
+        dict[str, tuple[int, str]]: Relative path (with slashes) -> (size, sha1).
+    """
+    manifest: dict[str, tuple[int, str]] = {}
+
+    for path in sorted(data_dir.rglob("*")):
+        if path.is_file():
+            content = path.read_bytes()
+            manifest[path.relative_to(data_dir).as_posix()] = (len(content), hashlib.sha1(content, usedforsecurity=False).hexdigest())
+
+    return manifest
+
+
+def serialize_manifest(manifest: dict[str, tuple[int, str]]) -> str:
+    """Convert a manifest to the JSON text stored on the device.
+
+    Args:
+        manifest: Manifest of the data folder.
+
+    Returns:
+        str: JSON text.
+    """
+    return json.dumps({path: list(entry) for path, entry in manifest.items()}, sort_keys=True, indent=0)
+
+
+def parse_manifest(text: str) -> dict[str, tuple[int, str]] | None:
+    """Convert the JSON text of a manifest.
+
+    Args:
+        text: Content of the manifest file on the device.
+
+    Returns:
+        dict[str, tuple[int, str]] | None: The manifest or None if the text is no valid manifest.
+    """
+    result: dict[str, tuple[int, str]] | None = None
+
+    try:
+        raw = json.loads(text)
+        result = {str(path): (int(entry[0]), str(entry[1])) for path, entry in raw.items()}
+    except (ValueError, TypeError, IndexError, AttributeError):
+        result = None
+
+    return result
+
+
+def parse_df_free_kib(df_output: str, mount: str) -> int | None:
+    """Find the free space of a mount point in the output of df.
+
+    The format of the device df is not verified yet. The Android toolbox format
+    is assumed (columns Filesystem, Size, Used, Free, Blksize, the mount point
+    is the first column):
+
+        Filesystem               Size     Used     Free   Blksize
+        /data                    8.0M     3.1M     4.9M   4096
+
+    Sizes may carry a K, M or G suffix, a plain number is KiB. The busybox
+    format (Filesystem 1K-blocks Used Available Use% Mounted on, the mount
+    point is the last column) and the sentence format of newer toolbox versions
+    are accepted too. If the mount point is not found or the line is not
+    understood, None is returned and the caller continues with a warning
+    instead of blocking the user because of an unknown format.
+
+    Args:
+        df_output: Output of df.
+        mount: Mount point, e.g. /data.
+
+    Returns:
+        int | None: Free space in KiB or None.
+    """
+    free_kib: int | None = None
+
+    for line in df_output.splitlines():
+        tokens = line.split()
+        size_text: str | None = None
+        sentence = _DF_SENTENCE_PATTERN.match(line.strip())
+
+        if sentence is not None:
+            if sentence.group(1) == mount:
+                size_text = sentence.group(2) + sentence.group(3)
+        elif (len(tokens) > _DF_FREE_COLUMN) and (mount in (tokens[0], tokens[-1])):
+            size_text = tokens[_DF_FREE_COLUMN]
+
+        if size_text is not None:
+            match = _DF_SIZE_PATTERN.match(size_text)
+
+            if match is not None:
+                free_kib = int(float(match.group(1)) * _DF_FACTORS_KIB[match.group(2).upper()])
+                break
+
+    return free_kib
+
+
+def has_enough_space(free_kib: int, data_bytes: int) -> bool:
+    """Decide if the data folder fits on the device.
+
+    Args:
+        free_kib: Free space on the device in KiB.
+        data_bytes: Size of the data folder in bytes.
+
+    Returns:
+        bool: True if the free space covers the data folder plus the reserve.
+    """
+    return free_kib >= (math.ceil(data_bytes / 1024) + _FREE_RESERVE_KIB)
 
 
 def build_stop_command(serial: str | None) -> list[str]:
@@ -155,7 +308,7 @@ def build_start_command(serial: str | None) -> list[str]:
     Returns:
         list[str]: Command line.
     """
-    return _adb(serial, "shell", f"cd {_DEVICE_DIR} && exec ./program --work-dir {_DEVICE_DIR}")
+    return _adb(serial, "shell", f"cd {_WORK_DIR} && exec {_DEVICE_DIR}/program --work-dir {_WORK_DIR}")
 
 
 def build_ps_command(serial: str | None) -> list[str]:
@@ -241,11 +394,70 @@ def build_parser() -> argparse.ArgumentParser:
     """
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--serial", help="adb serial of the device")
-    parser.add_argument("--host", help="IP address of the device, connects with adb over TCP")
+    parser.add_argument("--host", help=argparse.SUPPRESS)
     return parser
 
 
-def _run(serial: str | None, host: str | None) -> int:
+def _device_output(serial: str | None, *args: str) -> str:
+    """Run an adb command and return its output.
+
+    Args:
+        serial: adb serial or None for the only device.
+        args: Arguments of adb.
+
+    Returns:
+        str: Standard output, empty if the command failed.
+    """
+    return subprocess.run(_adb(serial, *args), check=False, capture_output=True, text=True).stdout
+
+
+def _sync_data(serial: str | None, data_dir: Path) -> int:
+    """Push the data folder if it differs from the one on the device.
+
+    Args:
+        serial: adb serial or None for the only device.
+        data_dir: Local filesystem content folder.
+
+    Returns:
+        int: 0 on success, otherwise the exit code.
+    """
+    ret = 0
+    manifest = build_manifest(data_dir)
+    device_manifest = parse_manifest(_device_output(serial, "shell", f"cat {_WORK_DIR}/{_MANIFEST_NAME}"))
+
+    if manifest == device_manifest:
+        print("Data folder is up to date on the device.")
+    else:
+        data_bytes = sum(size for size, _ in manifest.values())
+        free_kib = parse_df_free_kib(_device_output(serial, "shell", f"df {_WORK_MOUNT}"), _WORK_MOUNT)
+
+        if free_kib is None:
+            print(f"Warning: could not determine the free space of {_WORK_MOUNT}, continuing.", file=sys.stderr)
+        elif not has_enough_space(free_kib, data_bytes):
+            print(
+                f"Not enough free space on {_WORK_MOUNT}: {free_kib} KiB free, "
+                f"{math.ceil(data_bytes / 1024)} KiB data plus {_FREE_RESERVE_KIB} KiB reserve needed. "
+                f"Wipe with: adb shell rm -r {_WORK_DIR}",
+                file=sys.stderr,
+            )
+            ret = _EXIT_USAGE
+
+        if ret == 0:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                manifest_file = Path(temp_dir) / _MANIFEST_NAME
+                manifest_file.write_text(serialize_manifest(manifest), encoding="utf-8")
+                cmds = build_data_push_commands(serial, data_dir, manifest_file)
+
+                # The old data does not exist on the first run, rm then fails and that is fine.
+                subprocess.run(cmds[0], check=False)
+
+                for cmd in cmds[1:]:
+                    subprocess.run(cmd, check=True)
+
+    return ret
+
+
+def _run(serial: str | None) -> int:
     """Push, stop the stock app and run Pixelix.
 
     Older adbd does not forward Ctrl+C to the program, therefore the program
@@ -253,7 +465,6 @@ def _run(serial: str | None, host: str | None) -> int:
 
     Args:
         serial: adb serial or None for the only device.
-        host: IP address of the device or None.
 
     Returns:
         int: Exit code.
@@ -262,18 +473,18 @@ def _run(serial: str | None, host: str | None) -> int:
     stock_stopped = False
 
     try:
-        if host is not None:
-            subprocess.run(["adb", "connect", f"{host}:{_ADB_TCP_PORT}"], check=True)
-
         kill_previous_instances(serial)
 
-        for cmd in build_push_commands(serial, _PROGRAM, _DATA_DIR):
+        for cmd in build_push_commands(serial, _PROGRAM):
             subprocess.run(cmd, check=True)
 
-        stock_stopped = True
-        subprocess.run(build_stop_command(serial), check=True)
-        print("Pixelix is running, press Ctrl+C to stop it.")
-        ret = subprocess.run(build_start_command(serial), check=False).returncode
+        ret = _sync_data(serial, _DATA_DIR)
+
+        if ret == 0:
+            stock_stopped = True
+            subprocess.run(build_stop_command(serial), check=True)
+            print("Pixelix is running, press Ctrl+C to stop it.")
+            ret = subprocess.run(build_start_command(serial), check=False).returncode
     except KeyboardInterrupt:
         # Ctrl+C is the regular way to stop Pixelix, but an abort while pushing is not a success.
         ret = 0 if stock_stopped else _EXIT_INTERRUPTED
@@ -292,23 +503,29 @@ def _run(serial: str | None, host: str | None) -> int:
     return ret
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     """Check the build output and run Pixelix.
+
+    Args:
+        argv: Command line arguments or None for sys.argv.
 
     Returns:
         int: Exit code.
     """
-    args = build_parser().parse_args()
+    args = build_parser().parse_args(argv)
     ret = 0
 
-    if not _PROGRAM.is_file():
+    if args.host is not None:
+        print(_HOST_REMOVED, file=sys.stderr)
+        ret = _EXIT_USAGE
+    elif not _PROGRAM.is_file():
         print(f"{_PROGRAM} not found, build with: platformio run --environment ulanzi-tc002-LED-52x16", file=sys.stderr)
         ret = 1
     elif not _DATA_DIR.is_dir():
         print(f"{_DATA_DIR} not found, the build creates it.", file=sys.stderr)
         ret = 1
     else:
-        ret = _run(resolve_serial(args.serial, args.host), args.host)
+        ret = _run(args.serial)
 
     return ret
 
