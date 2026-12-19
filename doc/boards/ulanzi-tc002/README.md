@@ -222,7 +222,7 @@ Run the script and record the results.
 
 - The panel shows the Pixelix boot screen and then the plugins; no flicker; colors correct (red/green/blue test via the IconText plugin).
 
-  Result: open. The display loop runs stable at 125 FPS (log); the visual check is still to be recorded.
+  Result: works (owner, 2026-12-20): no flicker, colors correct. The display loop runs stable at 125 FPS (log).
 
 - Left/right buttons switch slots; middle button and knob push act as OK; one knob detent switches exactly one slot; turning two detents quickly switches two slots (~0.5 s apart).
 
@@ -278,7 +278,7 @@ Run over USB adb with `python scripts/tc002_run.py` and record the results. Cold
 
 - NTP time after start: the clock is set shortly after the station connection (`adb shell date`), and the local time shown by Pixelix is correct for the configured timezone.
 
-  Result: time synchronized about 0.8 s after the connection; `adb shell date` matched the PC to the second (UTC). Local time on the panel still to be recorded.
+  Result: time synchronized about 0.8 s after the connection; `adb shell date` matched the PC to the second (UTC). The local time on the panel is correct for the configured timezone (owner, 2026-12-20).
 
 - Settings survive a reboot: change a setting in the web interface, reboot the device (`adb reboot`), start Pixelix again; the setting is kept (`/data/pixelix`).
 
