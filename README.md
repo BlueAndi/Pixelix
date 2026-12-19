@@ -200,6 +200,8 @@ Once the WiFi station SSID and passphrase are configured, PIXELIX connects to yo
 
 Depending on your device, you may see a notification prompting you to open the captive portal. Otherwise, enter `http://192.169.4.1` in your browser's address bar.
 
+**Switch off the mobile data of your phone during the setup.** The access point has no internet access, so Android keeps using the mobile network. The address `192.169.4.1` is not from a private address range on purpose (it makes Samsung devices show the captive portal notification), therefore Android sends requests to it over the mobile network and the page can not be reached. If Android asks whether to stay connected to a network without internet access, answer yes.
+
 Use the following default credentials to get access to the PIXELIX web interface:
 
 - User: **luke**
