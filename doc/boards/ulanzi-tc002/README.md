@@ -282,7 +282,7 @@ Run over USB adb with `python scripts/tc002_run.py` and record the results. Cold
 
 - Settings survive a reboot: change a setting in the web interface, reboot the device (`adb reboot`), start Pixelix again; the setting is kept (`/data/pixelix`).
 
-  Result: partly. The Wi-Fi credentials stored in the captive portal survived several restarts of Pixelix (`/data/pixelix/preferences.txt`); a device reboot was not tested yet.
+  Result: works (2026-12-20). The Wi-Fi credentials stored in the captive portal and the plugin slots survived restarts of Pixelix and a device reboot (`adb reboot`); after the reboot the script reported "Data folder is up to date on the device", Pixelix connected after 12 s and synchronized the time.
 
 - Unplug and replug the router (or switch its Wi-Fi off and on): Pixelix reconnects and gets an address again without a restart.
 
@@ -302,7 +302,7 @@ Run over USB adb with `python scripts/tc002_run.py` and record the results. Cold
 
 - Pixelix killed with `kill -9` (`adb shell kill -9 <pid>`): its `wpa_supplicant`, `hostapd` and `dnsmasq` also end (`adb shell ps`).
 
-  Result:
+  Result: works (2026-12-20). In station mode `kill -9` of Pixelix also ended its `wpa_supplicant` (parent death signal); the next start connected normally. In AP mode `hostapd` and `dnsmasq` ended with a restart of Pixelix.
 
 - Plugin slots and plugin configurations survive a change of `data/`: configure some slots and a plugin in the web interface, build another environment (so `data/` changes), build `ulanzi-tc002-LED-52x16` again and run the script; the data folder is pushed, the slots and the plugin configuration are kept.
 
