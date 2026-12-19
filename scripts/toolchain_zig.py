@@ -95,6 +95,21 @@ def target_flags() -> list[str]:
     return ["-target", ZIG_TARGET, f"-mcpu={ZIG_CPU}"]
 
 
+def optimization_flags() -> list[str]:
+    """Get the optimization flags for compiling and linking.
+
+    Without an optimization flag Zig builds in its debug mode with the
+    undefined behaviour sanitizer, which results in a binary of about 12 MB
+    instead of about 1.6 MB. The device /tmp is a tmpfs, which counts against
+    the RAM of 36 MB. Zig builds its bundled libc++ with the optimization of
+    the link step, therefore the flag is passed to the linker too.
+
+    Returns:
+        list[str]: Optimization flags.
+    """
+    return ["-Os"]
+
+
 def link_flags() -> list[str]:
     """Get the linker flags.
 
@@ -104,7 +119,7 @@ def link_flags() -> list[str]:
     Returns:
         list[str]: Linker flags.
     """
-    return target_flags() + ["-static", "-s"]
+    return target_flags() + optimization_flags() + ["-static", "-s"]
 
 
 def ensure_zig(python_exe: str) -> None:
@@ -176,7 +191,7 @@ def setup_toolchain(build_env: Any, python_exe: str) -> None:
     build_env.AddMethod(tool_with_zig, "Tool")
     _apply_compilers(build_env, python_exe)
 
-    build_env.Append(CCFLAGS=target_flags(), LINKFLAGS=link_flags())
+    build_env.Append(CCFLAGS=target_flags() + optimization_flags(), LINKFLAGS=link_flags())
 
     # On a Windows host SCons appends ".exe" to the program, which a Linux
     # executable does not have.

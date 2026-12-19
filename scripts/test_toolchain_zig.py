@@ -28,7 +28,7 @@
 import subprocess
 from unittest import mock
 
-from toolchain_zig import ZIG_VERSION, ensure_zig, link_flags, target_flags, zig_command
+from toolchain_zig import ZIG_VERSION, ensure_zig, link_flags, optimization_flags, target_flags, zig_command
 
 ###############################################################################
 # Variables
@@ -72,6 +72,16 @@ def test_link_flags_are_static_and_stripped() -> None:
     assert "-static" in flags
     assert "-s" in flags
     assert flags[:3] == target_flags()
+
+
+def test_build_is_size_optimized() -> None:
+    """Check the build is size optimized, also at the link step for libc++.
+
+    Returns:
+        None.
+    """
+    assert optimization_flags() == ["-Os"]
+    assert "-Os" in link_flags()
 
 
 def test_zig_version_is_pinned() -> None:
