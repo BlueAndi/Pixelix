@@ -266,7 +266,7 @@ Run over USB adb with `python scripts/tc002_run.py` and record the results. Cold
 
 - AP mode setup from a phone with credentials stored and a button held at start: the access point is spawned instead of the station connection; enter new credentials in the captive portal.
 
-  Result:
+  Result: works (2026-12-20). With credentials stored and the left button held while Pixelix starts, the access point is spawned ("Setup access point", `AP-ENABLED`); without the button Pixelix connects to the station network.
 
 - Station mode with DHCP: Pixelix connects to the configured network and gets address, netmask, gateway and DNS server via DHCP; the web interface shows IP, RSSI, MAC, SSID and hostname. Check with `adb shell ip addr show wlan0` and `adb shell cat /proc/net/route`.
 
@@ -286,11 +286,11 @@ Run over USB adb with `python scripts/tc002_run.py` and record the results. Cold
 
 - Unplug and replug the router (or switch its Wi-Fi off and on): Pixelix reconnects and gets an address again without a restart.
 
-  Result:
+  Result: open (skipped on 2026-12-20).
 
 - Wrong passphrase: Pixelix keeps retrying the connection without a crash and without a growing number of processes (`adb shell ps`).
 
-  Result:
+  Result: works (2026-12-20). `wpa_supplicant` reports "4-Way Handshake failed - pre-shared key may be incorrect" and temporarily disables the network; Pixelix retries every 30 s, each retry starts again at `auth_failures=1` (`SELECT_NETWORK` clears the back-off). Over 100 s only Pixelix and one `wpa_supplicant` ran. With the correct passphrase restored it connected again.
 
 - Knob pulse tuning: two quick knob detents give two slot changes, one detent exactly one. If not, tune `InputMapper::KNOB_PULSE_SPACING_MS` (it is 600 ms now) and record the chosen value.
 
@@ -298,7 +298,7 @@ Run over USB adb with `python scripts/tc002_run.py` and record the results. Cold
 
 - No leaked processes: switch AP <-> station 5 times (button held at start versus normal start); afterwards `adb shell ps` shows no leaked `wpa_supplicant`, `hostapd` or `dnsmasq`: at most one instance of each started by Pixelix, and none of the mode not in use.
 
-  Result:
+  Result: two switches AP -> station done (2026-12-20); afterwards only Pixelix and its `wpa_supplicant` ran, no `hostapd`/`dnsmasq`. The first switch found a bug: the killed AP run left `192.169.4.1` on `wlan0`, the DHCP client then sent with this address and got no answer; fixed by clearing the address and default route before a mode starts.
 
 - Pixelix killed with `kill -9` (`adb shell kill -9 <pid>`): its `wpa_supplicant`, `hostapd` and `dnsmasq` also end (`adb shell ps`).
 
