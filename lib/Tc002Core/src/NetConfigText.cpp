@@ -188,6 +188,12 @@ size_t NetConfigText::dnsmasqArgs(const char* iface, uint32_t apIp, const char* 
         isOk = addArg(argv, count, maxArgs, storage, used, storageSize, "--user=root", nullptr);
     }
 
+    /* The default pid file directory /var/run does not exist on the device, dnsmasq would exit. */
+    if (true == isOk)
+    {
+        isOk = addArg(argv, count, maxArgs, storage, used, storageSize, "--pid-file=/tmp/pixelix/dnsmasq.pid", nullptr);
+    }
+
     /* One entry is needed for the terminating nullptr. */
     if ((true == isOk) && (count < maxArgs))
     {

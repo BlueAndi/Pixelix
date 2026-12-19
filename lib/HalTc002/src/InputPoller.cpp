@@ -60,8 +60,11 @@ static bool isKeyBitSet(const uint8_t* bits, size_t size, uint16_t code);
  * Local Variables
  *****************************************************************************/
 
-/** Name of the button input device. */
-static const char* BUTTON_DEVICE_NAME     = "gpio-keys-polled";
+/**
+ * Name of the button input device, as measured on the device in /proc/bus/input/devices.
+ * The driver is gpio-keys-polled, which is only the physical path of the device.
+ */
+static const char* BUTTON_DEVICE_NAME     = "soc:gpio_keys_1";
 
 /** Button input device node, used if the name is not found. */
 static const char* BUTTON_DEVICE_FALLBACK = "/dev/input/event67";
