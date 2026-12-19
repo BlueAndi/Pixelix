@@ -531,6 +531,21 @@ bool NetWorker::prepareInterface(Logging::LogLevel errorLevel)
             LOG_WARNING("Failed to read the MAC address.");
         }
 
+        /* Start from a clean interface. A previous run which was killed (e.g. by
+         * the run script) can not clean up and leaves its address on wlan0, e.g.
+         * the access point address. The DHCP client would then send with this
+         * foreign source address and get no answer (measured on a TC002).
+         */
+        if (false == NetIfConfig::clearDefaultRoute(IFACE))
+        {
+            LOG_WARNING("Failed to remove the default route of %s.", IFACE);
+        }
+
+        if (false == NetIfConfig::clearAddress(IFACE))
+        {
+            LOG_WARNING("Failed to remove the address of %s.", IFACE);
+        }
+
         /* Only the own wpa_supplicant shall control the interface. */
         runHelper(STOP_SERVICE, HELPER_TIMEOUT_MS);
 
