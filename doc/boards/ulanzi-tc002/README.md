@@ -306,7 +306,7 @@ Run over USB adb with `python scripts/tc002_run.py` and record the results. Cold
 
 - Plugin slots and plugin configurations survive a change of `data/`: configure some slots and a plugin in the web interface, build another environment (so `data/` changes), build `ulanzi-tc002-LED-52x16` again and run the script; the data folder is pushed, the slots and the plugin configuration are kept.
 
-  Result:
+  Result: works (2026-12-20). With three slots (SysMsg, IconText, DateTime) and their plugin configurations, a file was added to `data/` and the script run: the data folder was pushed, `slotConfig.json`, `19905.json` and `9798.json` were unchanged and all three plugins were installed again. After removing the file from `data/` the next run deleted exactly this file on the device and kept the slots.
 
 - AP start recovers: start Pixelix in AP mode with `wlan0` down (`adb shell ifconfig wlan0 down` before the start) or with `dnsmasq` failing (e.g. port 53 taken); after `wlan0` is up again or the cause is gone, the access point comes up without a restart.
 
