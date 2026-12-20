@@ -77,13 +77,27 @@ public:
     static void sleepMs(uint32_t ms);
 
     /**
-     * Reconnect the USB gadget (soft disconnect, about 100 ms pause, connect),
-     * so adb is reachable again after the boot time soft disconnect. It blocks
-     * for about 100 ms.
+     * Has the USB host lost the gadget? The device controller reports the
+     * speed "UNKNOWN" then (its state stays "configured").
      *
-     * @return If successful, it returns true otherwise false.
+     * @return If the current speed reads UNKNOWN, it returns true otherwise false.
      */
-    static bool reconnectUsb();
+    static bool isUsbHostLost();
+
+    /**
+     * Start the USB gadget reconnect (soft disconnect, about 100 ms pause,
+     * connect) in a detached child process (own session, no inherited file
+     * descriptors). The sysfs writes may block, therefore the caller never
+     * waits for them: it polls the child with waitpid(WNOHANG) and kills it
+     * with SIGKILL, if it takes too long. The child exits with 0 on success,
+     * otherwise with 1.
+     *
+     * Only use it if the host lost the gadget: a reconnect while the host is
+     * connected lost USB for good on the device.
+     *
+     * @return Process id of the child, or a negative value on failure.
+     */
+    static int startUsbReconnect();
 
     /**
      * Set a system property with /bin/setprop. It blocks until setprop exits,

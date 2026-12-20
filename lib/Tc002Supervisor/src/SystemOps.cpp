@@ -41,6 +41,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>
+#include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -67,25 +68,34 @@ static bool writeSysfs(const char* path, const char* value);
  *****************************************************************************/
 
 /** Soft connect control of the USB device controller. */
-static const char* USB_SOFT_CONNECT_PATH = "/sys/class/udc/soc:Sstar-udc/soft_connect";
+static const char* USB_SOFT_CONNECT_PATH  = "/sys/class/udc/soc:Sstar-udc/soft_connect";
+
+/** Current speed of the USB device controller ("UNKNOWN" if the host lost the gadget). */
+static const char* USB_CURRENT_SPEED_PATH = "/sys/class/udc/soc:Sstar-udc/current_speed";
+
+/** Speed value of the USB device controller, if no host is connected. */
+static const char* USB_SPEED_UNKNOWN      = "UNKNOWN";
+
+/** Upper bound (exclusive) of the file descriptors, which the USB reconnect child closes. */
+static const int USB_CHILD_MAX_FD         = 1024;
 
 /** Pause between the USB disconnect and connect in ms. */
-static const uint32_t USB_PAUSE_MS       = 100U;
+static const uint32_t USB_PAUSE_MS        = 100U;
 
 /** Program, which sets a system property. */
-static const char* SETPROP_PATH          = "/bin/setprop";
+static const char* SETPROP_PATH           = "/bin/setprop";
 
 /** Maximum run time of setprop in ms. */
-static const uint32_t SETPROP_TIMEOUT_MS = 2000U;
+static const uint32_t SETPROP_TIMEOUT_MS  = 2000U;
 
 /** Configuration of the stock Ulanzi application, saved by the installation. */
-static const char* ULANZI_CFG_PATH       = "/res/etc/EasyUI-ulanzi.cfg";
+static const char* ULANZI_CFG_PATH        = "/res/etc/EasyUI-ulanzi.cfg";
 
 /** Configuration, which zkgui loads. */
-static const char* EASYUI_CFG_PATH       = "/tmp/EasyUI.cfg";
+static const char* EASYUI_CFG_PATH        = "/tmp/EasyUI.cfg";
 
 /** GUI host program of the stock application. */
-static const char* ZKGUI_PATH            = "/bin/zkgui";
+static const char* ZKGUI_PATH             = "/bin/zkgui";
 
 /******************************************************************************
  * Public Methods
@@ -119,30 +129,59 @@ void SystemOps::sleepMs(uint32_t ms)
     }
 }
 
-bool SystemOps::reconnectUsb()
+bool SystemOps::isUsbHostLost()
 {
-    bool isSuccessful = false;
+    bool      isLost = false;
+    char      speed[16U];
+    const int fd = open(USB_CURRENT_SPEED_PATH, O_RDONLY | O_CLOEXEC);
 
-    if (false == writeSysfs(USB_SOFT_CONNECT_PATH, "disconnect"))
+    if (0 <= fd)
     {
-        SupervisorLog::write("USB disconnect failed: %s", strerror(errno));
-    }
-    else
-    {
-        sleepMs(USB_PAUSE_MS);
+        const size_t  expectedLen = strlen(USB_SPEED_UNKNOWN);
+        const ssize_t count       = read(fd, speed, sizeof(speed));
 
-        if (false == writeSysfs(USB_SOFT_CONNECT_PATH, "connect"))
+        if ((static_cast<ssize_t>(expectedLen) <= count) && (0 == strncmp(speed, USB_SPEED_UNKNOWN, expectedLen)))
         {
-            SupervisorLog::write("USB connect failed: %s", strerror(errno));
+            isLost = true;
         }
-        else
-        {
-            SupervisorLog::write("USB reconnected.");
-            isSuccessful = true;
-        }
+
+        (void)close(fd);
     }
 
-    return isSuccessful;
+    return isLost;
+}
+
+int SystemOps::startUsbReconnect()
+{
+    const pid_t pid = fork();
+
+    if (0 == pid)
+    {
+        int fd;
+        int exitCode = 1;
+
+        /* Detached: own session and no file descriptor of the supervisor (e.g. of an adb session). */
+        (void)setsid();
+
+        for (fd = 0; fd < USB_CHILD_MAX_FD; ++fd)
+        {
+            (void)close(fd);
+        }
+
+        if (true == writeSysfs(USB_SOFT_CONNECT_PATH, "disconnect"))
+        {
+            sleepMs(USB_PAUSE_MS);
+
+            if (true == writeSysfs(USB_SOFT_CONNECT_PATH, "connect"))
+            {
+                exitCode = 0;
+            }
+        }
+
+        _exit(exitCode);
+    }
+
+    return static_cast<int>(pid);
 }
 
 bool SystemOps::setProperty(const char* name, const char* value)
