@@ -113,6 +113,9 @@ static void testManifestRejectsArray();
 static void testManifestEmptyAndWhitespace();
 static void testManifestRejectsBadShape();
 
+/** Tests of the data merger (TestDataMerger.cpp). */
+extern void runDataMergerTests();
+
 /******************************************************************************
  * Local Variables
  *****************************************************************************/
@@ -164,6 +167,7 @@ int main(int argc, char** argv)
     RUN_TEST(testManifestRejectsArray);
     RUN_TEST(testManifestEmptyAndWhitespace);
     RUN_TEST(testManifestRejectsBadShape);
+    runDataMergerTests();
 
     return UNITY_END();
 }
