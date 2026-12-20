@@ -663,6 +663,9 @@ jobs:
       - name: Run tests on native environment
         run: platformio test --environment test -vvv
 
+      - name: Run tests on native environment for the 52x16 display
+        run: platformio test --environment test-52x16 -vvv
+
   # Stage 2: compile the native application and export it with its shared libraries.
   build_native:
     needs: [changes, check_gate]

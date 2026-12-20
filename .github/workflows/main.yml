@@ -588,6 +588,9 @@ jobs:
       - name: Run tests on native environment
         run: platformio test --environment test
 
+      - name: Run tests on native environment for the 52x16 display
+        run: platformio test --environment test-52x16
+
   native_api_test:
     needs: [changes, build_gate]
     if: github.event_name != 'push' && (needs.changes.outputs.native == 'true' || github.event_name == 'workflow_dispatch' || github.event_name == 'release')

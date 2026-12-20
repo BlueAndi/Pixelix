@@ -80,6 +80,8 @@ Example:
 
 Note, the file paths are relative from ```/lib/<plugin-name>```.
 
+The valid layout names are ```LAYOUT_GENERIC```, ```LAYOUT_32X8```, ```LAYOUT_32X16```, ```LAYOUT_52X16``` and ```LAYOUT_64X64```. If there is no entry for the layout of the display, ```LAYOUT_GENERIC``` is used.
+
 ## Home Assistant MQTT discovery
 
 A plugin topic can provide the information which Home Assistant needs for its [MQTT discovery](https://www.home-assistant.io/integrations/mqtt). Add the ```extra``` key with the ```ha``` sub-key to the topic in the ```getTopics()``` method and let it point to a discovery file in the filesystem:

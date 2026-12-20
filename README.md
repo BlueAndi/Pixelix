@@ -94,6 +94,17 @@ serves the web interface locally at `http://localhost:8080`.
 Set up PlatformIO using the [toolchain guide](./doc/config/TOOLCHAIN-INSTALLATION.md),
 then build the native environment with `platformio run --environment native`.
 
+There is one simulator environment per layout resolution:
+
+| Environment | Resolution |
+| --- | --- |
+| `native` | 32x8 |
+| `native-LED-32x16` | 32x16 |
+| `native-LED-52x16` | 52x16 |
+| `native-LED-64x64` | 64x64 |
+
+Only `native` runs in CI.
+
 ## Get Started
 
 1. Check the [supported boards and displays](./doc/boards/README.md).

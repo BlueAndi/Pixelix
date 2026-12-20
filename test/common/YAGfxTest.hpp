@@ -444,8 +444,8 @@ public:
         return addr;
     }
 
-    static const uint16_t   WIDTH   = 32U;  /**< Drawing area width in pixel */
-    static const uint16_t   HEIGHT  = 8U;   /**< Drawing area height in pixel */
+    static const uint16_t   WIDTH   = CONFIG_LED_MATRIX_WIDTH;  /**< Drawing area width in pixel */
+    static const uint16_t   HEIGHT  = CONFIG_LED_MATRIX_HEIGHT; /**< Drawing area height in pixel */
 
 private:
 
