@@ -116,6 +116,9 @@ static void testManifestRejectsBadShape();
 /** Tests of the data merger (TestDataMerger.cpp). */
 extern void runDataMergerTests();
 
+/** Tests of the upload stager (TestUploadStager.cpp). */
+extern void runUploadStagerTests();
+
 /******************************************************************************
  * Local Variables
  *****************************************************************************/
@@ -168,6 +171,7 @@ int main(int argc, char** argv)
     RUN_TEST(testManifestEmptyAndWhitespace);
     RUN_TEST(testManifestRejectsBadShape);
     runDataMergerTests();
+    runUploadStagerTests();
 
     return UNITY_END();
 }

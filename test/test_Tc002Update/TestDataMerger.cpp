@@ -42,6 +42,7 @@
 #include <vector>
 #include <DataMerger.h>
 #include <TarReader.h>
+#include "UpdateTestHelper.h"
 
 /******************************************************************************
  * Compiler Switches
@@ -54,90 +55,6 @@
 /******************************************************************************
  * Types and classes
  *****************************************************************************/
-
-/** In-memory file operations which record the operations. */
-class FakeFileOps : public IFileOps
-{
-public:
-
-    FakeFileOps() :
-        IFileOps(),
-        files(),
-        dirs(),
-        renames(),
-        removes(),
-        writing(),
-        isWriting(false)
-    {
-    }
-
-    bool makeDirs(const std::string& path) final
-    {
-        dirs.push_back(path);
-        return true;
-    }
-
-    bool openWrite(const std::string& path) final
-    {
-        writing   = path;
-        isWriting = true;
-        files[path].clear();
-        return true;
-    }
-
-    bool write(const uint8_t* data, size_t size) final
-    {
-        files[writing].append(reinterpret_cast<const char*>(data), size);
-        return isWriting;
-    }
-
-    bool closeWrite() final
-    {
-        isWriting = false;
-        return true;
-    }
-
-    bool rename(const std::string& from, const std::string& to) final
-    {
-        bool isOk = (files.end() != files.find(from));
-
-        if (true == isOk)
-        {
-            files[to] = files[from];
-            files.erase(from);
-            renames.push_back(to);
-        }
-
-        return isOk;
-    }
-
-    bool remove(const std::string& path) final
-    {
-        removes.push_back(path);
-        files.erase(path);
-        return true;
-    }
-
-    bool readText(const std::string& path, std::string& text) final
-    {
-        std::map<std::string, std::string>::const_iterator it   = files.find(path);
-        bool                                               isOk = (files.end() != it);
-
-        if (true == isOk)
-        {
-            text = it->second;
-        }
-
-        return isOk;
-    }
-
-    std::map<std::string, std::string> files;     /**< Path to content */
-    std::vector<std::string>           dirs;      /**< Created directories */
-    std::vector<std::string>           renames;   /**< Rename targets in order */
-    std::vector<std::string>           removes;   /**< Removed paths */
-    std::string                        writing;   /**< File being written */
-    bool                               isWriting; /**< Is a file open? */
-};
 
 /** Archive file: path and content. */
 typedef std::pair<std::string, std::string> ArchiveFile;
@@ -210,45 +127,6 @@ static std::string makeManifest(const std::vector<std::string>& keys)
 }
 
 /**
- * Build a file entry (header, padded content).
- *
- * @param[in] name      Name
- * @param[in] content   Content
- *
- * @return Entry bytes
- */
-static std::string makeEntry(const std::string& name, const std::string& content)
-{
-    std::string h(512U, '\0');
-    char        buf[16];
-
-    memcpy(&h[0], name.c_str(), name.size());
-    memcpy(&h[100], "0000644", 7U);
-    snprintf(buf, sizeof(buf), "%011o", static_cast<unsigned int>(content.size()));
-    memcpy(&h[124], buf, 11U);
-    memcpy(&h[136], "00000000000", 11U);
-    memset(&h[148], ' ', 8U);
-    h[156] = '0';
-    memcpy(&h[257], "ustar", 5U);
-    memcpy(&h[263], "00", 2U);
-
-    unsigned int sum = 0U;
-    for (size_t i = 0U; i < h.size(); ++i)
-    {
-        sum += static_cast<uint8_t>(h[i]);
-    }
-    snprintf(buf, sizeof(buf), "%06o", sum);
-    memcpy(&h[148], buf, 6U);
-    h[154]  = '\0';
-    h[155]  = ' ';
-
-    h      += content;
-    h.append((512U - (content.size() % 512U)) % 512U, '\0');
-
-    return h;
-}
-
-/**
  * Feed bytes to the reader.
  *
  * @param[in] reader    Reader
@@ -276,10 +154,10 @@ static std::string makeArchive(const std::vector<std::string>& manifestKeys, con
 
     for (size_t i = 0U; i < files.size(); ++i)
     {
-        archive += makeEntry(files[i].first, files[i].second);
+        archive += makeTarEntry(files[i].first, files[i].second);
     }
 
-    archive += makeEntry("data.manifest", makeManifest(manifestKeys));
+    archive += makeTarEntry("data.manifest", makeManifest(manifestKeys));
     archive += std::string(1024U, '\0');
 
     return archive;
