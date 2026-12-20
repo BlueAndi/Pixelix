@@ -81,9 +81,9 @@ bool ElfCheck::isArmExecutable(const uint8_t* header, size_t size)
         const uint16_t machine = static_cast<uint16_t>(static_cast<uint16_t>(header[18U]) | (static_cast<uint16_t>(header[19U]) << 8U));
 
         isArm                  = ((0x7FU == header[0U]) && ('E' == header[1U]) && ('L' == header[2U]) && ('F' == header[3U]) && (1U == header[4U]) && /* 32 bit */
-                                  (1U == header[5U]) &&                                                                                               /* little endian */
-                                  ((2U == type) || (3U == type)) &&                                                                                   /* executable or PIE */
-                                  (40U == machine));                                                                                                  /* ARM */
+                 (1U == header[5U]) &&                                                                                               /* little endian */
+                 ((2U == type) || (3U == type)) &&                                                                                   /* executable or PIE */
+                 (40U == machine));                                                                                                  /* ARM */
     }
 
     return isArm;

@@ -932,10 +932,10 @@ void NetWorker::processLease()
     {
         const DhcpLease& lease     = m_dhcp.getLease();
         const bool       isChanged = ((false == m_isLeaseApplied) ||
-                                      (lease.ip != m_appliedLease.ip) ||
-                                      (lease.netmask != m_appliedLease.netmask) ||
-                                      (lease.router != m_appliedLease.router) ||
-                                      (lease.dns != m_appliedLease.dns));
+                                (lease.ip != m_appliedLease.ip) ||
+                                (lease.netmask != m_appliedLease.netmask) ||
+                                (lease.router != m_appliedLease.router) ||
+                                (lease.dns != m_appliedLease.dns));
 
         if ((true == isChanged) && (lease.ip != m_failedLeaseIp))
         {
