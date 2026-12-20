@@ -104,7 +104,9 @@ void sendJsonRsp(AsyncWebServerRequest* request, const JsonDocument& jsonDoc, ui
  * The web server calls the upload callback of a route while it parses the
  * request body, which is before the authentication middleware runs. Therefore
  * every upload callback must check the credentials itself, before it writes
- * any data.
+ * any data. Use the same credentials, which were given to the authentication
+ * of the route, otherwise both disagree after a change of the settings until
+ * the next restart.
  *
  * @param[in] request   Client request
  * @param[in] user      Web login user
@@ -113,16 +115,6 @@ void sendJsonRsp(AsyncWebServerRequest* request, const JsonDocument& jsonDoc, ui
  * @return If authorized, it returns true otherwise false.
  */
 bool isAuthorized(const AsyncWebServerRequest* request, const String& user, const String& password);
-
-/**
- * Check the credentials of a request against the web login of the settings.
- * See isAuthorized(const AsyncWebServerRequest*, const String&, const String&).
- *
- * @param[in] request   Client request
- *
- * @return If authorized, it returns true otherwise false.
- */
-bool isAuthorized(const AsyncWebServerRequest* request);
 
 } // namespace RestUtil
 

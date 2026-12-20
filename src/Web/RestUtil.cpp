@@ -39,7 +39,6 @@
 
 #include <Logging.h>
 #include <HttpStatus.h>
-#include <SettingsService.h>
 
 /******************************************************************************
  * Compiler Switches
@@ -178,7 +177,8 @@ bool RestUtil::isAuthorized(const AsyncWebServerRequest* request, const String& 
     }
     else if ((0U < user.length()) && (0U < password.length()))
     {
-        isOk = request->authenticate(user.c_str(), password.c_str());
+        /* The realm must be the same as the authentication middleware uses. */
+        isOk = request->authenticate(user.c_str(), password.c_str(), asyncsrv::T_LOGIN_REQ, false);
     }
     else
     {
@@ -187,13 +187,6 @@ bool RestUtil::isAuthorized(const AsyncWebServerRequest* request, const String& 
     }
 
     return isOk;
-}
-
-bool RestUtil::isAuthorized(const AsyncWebServerRequest* request)
-{
-    SettingsService& settings = SettingsService::getInstance();
-
-    return isAuthorized(request, settings.getWebLoginUser().getValueFromRam(), settings.getWebLoginPassword().getValueFromRam());
 }
 
 /******************************************************************************

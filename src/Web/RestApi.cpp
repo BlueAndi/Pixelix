@@ -137,10 +137,23 @@ static void                         handleHomeAssistantAutomaticDiscoveryStatus(
 static void                         handleCoredump(AsyncWebServerRequest* request);
 static void                         handleCoredumpDownload(AsyncWebServerRequest* request);
 static bool                         isPathSafe(const String& path);
+static void                         markUploadAborted(AsyncWebServerRequest* request);
 
 /******************************************************************************
  * Local Variables
  *****************************************************************************/
+
+/**
+ * Web login user, which the authentication of the routes uses. The upload
+ * handler checks the credentials with the same values.
+ */
+static String gWebLoginUser;
+
+/**
+ * Web login password, which the authentication of the routes uses. The upload
+ * handler checks the credentials with the same values.
+ */
+static String gWebLoginPassword;
 
 /** Table of content types and the file extensions they will be derived from. */
 static const ContentTypeElem contentTypeTable[] = {
@@ -208,6 +221,10 @@ void RestApi::init(AsyncWebServer& srv)
 
     webLoginUser              = settings.getWebLoginUser().getValueFromRam();
     webLoginPassword          = settings.getWebLoginPassword().getValueFromRam();
+
+    /* The upload handler checks the credentials with the same values as the route authentication. */
+    gWebLoginUser             = webLoginUser;
+    gWebLoginPassword         = webLoginPassword;
 
 #if (0 != CONFIG_TC002_UPDATE)
     Tc002Update::init(webLoginUser, webLoginPassword);
@@ -1643,7 +1660,7 @@ static void uploadHandler(AsyncWebServerRequest* request, const String& filename
     if (0U == index)
     {
         /* Must be the first check: the authentication middleware runs only after the upload. */
-        if (false == RestUtil::isAuthorized(request))
+        if (false == RestUtil::isAuthorized(request, gWebLoginUser, gWebLoginPassword))
         {
             LOG_WARNING("Upload of %s rejected, not authorized.", filename.c_str());
         }
@@ -1675,25 +1692,55 @@ static void uploadHandler(AsyncWebServerRequest* request, const String& filename
         if (true == isError)
         {
             LOG_INFO("File %s upload aborted.", filename.c_str());
-
-            /* Mark the aborted upload for the request handler, which responds after the authentication. */
-            if (nullptr == request->_tempObject)
-            {
-                request->_tempObject = malloc(1U);
-            }
+            markUploadAborted(request);
         }
     }
 
     /* Only a file, which was opened for an authorized request, is written. */
     if (true == request->_tempFile)
     {
-        (void)request->_tempFile.write(data, len);
+        if (len != request->_tempFile.write(data, len))
+        {
+            LOG_ERROR("File %s upload aborted, less data written.", filename.c_str());
 
-        if (true == final)
+            /* Do not keep a partial file. */
+            request->_tempFile.close();
+            (void)FILESYSTEM.remove(filename);
+
+            markUploadAborted(request);
+        }
+        else if (true == final)
         {
             LOG_INFO("File %s successful written.", filename.c_str());
 
             request->_tempFile.close();
+        }
+        else
+        {
+            /* More data follows. */
+            ;
+        }
+    }
+}
+
+/**
+ * Mark an aborted upload in the temporary object of the request. The request
+ * handler evaluates it and responds with an error. If the mark can not be
+ * allocated, the request is aborted, otherwise it would be answered as success.
+ *
+ * @param[in] request   HTTP request
+ */
+static void markUploadAborted(AsyncWebServerRequest* request)
+{
+    if (nullptr == request->_tempObject)
+    {
+        /* Allocated, because the web server releases the temporary object of the request with free(). */
+        request->_tempObject = malloc(1U);
+
+        if (nullptr == request->_tempObject)
+        {
+            LOG_ERROR("Out of memory for the upload abort mark, request aborted.");
+            request->abort();
         }
     }
 }

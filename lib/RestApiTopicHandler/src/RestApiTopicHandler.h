@@ -166,15 +166,17 @@ private:
      */
     struct TopicMetaData
     {
-        String                   entityId;      /**< The entity id. */
-        String                   topic;         /**< The plugin topic. */
-        GetTopicFunc             getTopicFunc;  /**< Function used to get topic content. */
-        SetTopicFunc             setTopicFunc;  /**< Function used to set topic content. */
-        UploadReqFunc            uploadReqFunc; /**< Function used to check whether a file upload is allowed. */
-        AsyncCallbackWebHandler* webHandler;    /**< Webhandler callback, necessary to remove it later again. */
-        String                   uri;           /**< URI where the handler is registered. */
-        bool                     isUploadError; /**< If upload error happened, it will be true otherwise false. */
-        String                   fullPath;      /**< Full path of uploaded file. If empty, there is no file available. */
+        String                   entityId;         /**< The entity id. */
+        String                   topic;            /**< The plugin topic. */
+        GetTopicFunc             getTopicFunc;     /**< Function used to get topic content. */
+        SetTopicFunc             setTopicFunc;     /**< Function used to set topic content. */
+        UploadReqFunc            uploadReqFunc;    /**< Function used to check whether a file upload is allowed. */
+        AsyncCallbackWebHandler* webHandler;       /**< Webhandler callback, necessary to remove it later again. */
+        String                   uri;              /**< URI where the handler is registered. */
+        bool                     isUploadError;    /**< If upload error happened, it will be true otherwise false. */
+        String                   fullPath;         /**< Full path of uploaded file. If empty, there is no file available. */
+        String                   webLoginUser;     /**< Web login user, which the authentication of the handler uses. */
+        String                   webLoginPassword; /**< Web login password, which the authentication of the handler uses. */
 
         /**
          * Initialize topic meta data.
@@ -188,7 +190,9 @@ private:
             webHandler(nullptr),
             uri(),
             isUploadError(false),
-            fullPath()
+            fullPath(),
+            webLoginUser(),
+            webLoginPassword()
         {
         }
     };

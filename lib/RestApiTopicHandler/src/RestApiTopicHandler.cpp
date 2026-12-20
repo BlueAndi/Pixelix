@@ -97,19 +97,23 @@ void RestApiTopicHandler::registerTopic(const String& deviceId, const String& en
                     this->bodyHandler(request, data, len, index, total, topicMetaData);
                 };
 
-            topicMetaData->entityId      = entityId;
-            topicMetaData->topic         = topic;
-            topicMetaData->getTopicFunc  = getTopicFunc;
-            topicMetaData->setTopicFunc  = setTopicFunc;
-            topicMetaData->uploadReqFunc = uploadReqFunc;
-            topicMetaData->uri           = getUri(entityId, topic);
-            topicMetaData->webHandler    = &MyWebServer::getInstance().on(topicMetaData->uri.c_str(), HTTP_ANY, onRequest, onUpload, onBody);
+            topicMetaData->entityId         = entityId;
+            topicMetaData->topic            = topic;
+            topicMetaData->getTopicFunc     = getTopicFunc;
+            topicMetaData->setTopicFunc     = setTopicFunc;
+            topicMetaData->uploadReqFunc    = uploadReqFunc;
+            topicMetaData->uri              = getUri(entityId, topic);
+            topicMetaData->webHandler       = &MyWebServer::getInstance().on(topicMetaData->uri.c_str(), HTTP_ANY, onRequest, onUpload, onBody);
 
-            /* Enable basic authentication. */
-            SettingsService& settings    = SettingsService::getInstance();
+            /* Enable basic authentication. The credentials are kept, because the
+             * upload handler must check them with the same values.
+             */
+            SettingsService& settings       = SettingsService::getInstance();
+            topicMetaData->webLoginUser     = settings.getWebLoginUser().getValueFromRam();
+            topicMetaData->webLoginPassword = settings.getWebLoginPassword().getValueFromRam();
             topicMetaData->webHandler->setAuthentication(
-                settings.getWebLoginUser().getValueFromRam(),
-                settings.getWebLoginPassword().getValueFromRam());
+                topicMetaData->webLoginUser.c_str(),
+                topicMetaData->webLoginPassword.c_str());
 
             LOG_INFO("Register: %s", topicMetaData->uri.c_str());
 
@@ -361,10 +365,18 @@ void RestApiTopicHandler::webReqHandler(AsyncWebServerRequest* request, TopicMet
     }
 
     /* The body buffer is released on every path, otherwise it would leak for
-     * a request which is rejected before the body is parsed.
+     * a request which is rejected before the body is parsed. It is allocated
+     * with malloc(), because the web server releases it with free() if this
+     * handler is not called.
      */
-    delete[] static_cast<uint8_t*>(request->_tempObject);
-    request->_tempObject = nullptr;
+    free(request->_tempObject);
+    request->_tempObject         = nullptr;
+
+    /* The upload result belongs to this request only, a later request to the
+     * same topic must not see the file of this one.
+     */
+    topicMetaData->isUploadError = false;
+    topicMetaData->fullPath.clear();
 
     RestUtil::sendJsonRsp(request, jsonDoc, httpStatusCode);
 }
@@ -389,7 +401,7 @@ void RestApiTopicHandler::uploadHandler(AsyncWebServerRequest* request, const St
          * because no file is open for this request. The authentication
          * middleware responds after the body.
          */
-        if (false == RestUtil::isAuthorized(request))
+        if (false == RestUtil::isAuthorized(request, topicMetaData->webLoginUser, topicMetaData->webLoginPassword))
         {
             LOG_WARNING("Upload of %s rejected, not authorized.", filename.c_str());
         }
@@ -495,7 +507,10 @@ void RestApiTopicHandler::bodyHandler(AsyncWebServerRequest* request, uint8_t* d
         }
         else
         {
-            request->_tempObject = new (std::nothrow) uint8_t[total + 1U]; /* null-terminated string */
+            /* Allocated with malloc(), because the web server releases the temporary
+             * object with free(), if the request handler is not called.
+             */
+            request->_tempObject = malloc(total + 1U); /* null-terminated string */
 
             if (request->_tempObject == NULL)
             {
