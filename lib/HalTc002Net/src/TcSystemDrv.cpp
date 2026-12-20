@@ -46,6 +46,7 @@
 #include <mutex>
 #include <stdio.h>
 #include <unistd.h>
+#include <Logging.h>
 
 /******************************************************************************
  * Compiler Switches
@@ -152,8 +153,8 @@ void SystemDrv::getChipId(String& chipId) const
  *
  * On a cold boot without the stock app, the Wi-Fi driver is not loaded yet, when
  * Pixelix starts. Therefore the interface is brought up first (ruling R24). The
- * address is read once and cached, if it was read successfully. Otherwise the
- * next call tries again. The mutex protects the cache against concurrent calls
+ * first attempt is cached in every case, the address or the failure, so later
+ * calls never block again. The mutex protects the cache against concurrent calls
  * of different threads.
  *
  * @param[out] mac  MAC address
@@ -165,14 +166,25 @@ static bool getMacAddress(uint8_t mac[6])
     static std::mutex s_mutex;
     static uint8_t    s_mac[MAC_SIZE];
     static bool       s_isValid = false;
+    static bool       s_isDone  = false;
     bool              isValid   = false;
 
     {
         const std::lock_guard<std::mutex> guard(s_mutex);
 
-        if ((false == s_isValid) && (true == NetBringUp::ensureInterface(IFACE, IFACE_TIMEOUT_MS)))
+        if (false == s_isDone)
         {
-            s_isValid = readMacAddress(s_mac);
+            if (true == NetBringUp::ensureInterface(IFACE, IFACE_TIMEOUT_MS))
+            {
+                s_isValid = readMacAddress(s_mac);
+            }
+
+            if (false == s_isValid)
+            {
+                LOG_WARNING("MAC address of %s not available, use the virtual one.", IFACE);
+            }
+
+            s_isDone = true;
         }
 
         isValid = s_isValid;
