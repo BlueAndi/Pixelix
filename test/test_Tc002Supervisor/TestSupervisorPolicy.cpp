@@ -59,7 +59,10 @@ static void testHealthyResetsBackoff();
 static void testRollbackAfterThreeEarlyFailures();
 static void testNoRollbackWithoutPrevious();
 static void testNoRollbackAfterHealthy();
-static void testExitZeroIsNeverAFailedStart();
+static void testLateExitZeroIsNotAFailedStart();
+static void test_quickExitZeroDuringPendingCountsAsFailed();
+static void test_exitZeroAfterTenSecondsDuringPendingDoesNotCount();
+static void test_exitZeroWithinOneSecondIsDelayed();
 static void testCheckHealthyBeforeStartIsFalse();
 static void testCheckHealthyAfterExitIsFalse();
 static void testCheckHealthyWrapAround();
@@ -107,7 +110,10 @@ int main(int argc, char** argv)
     RUN_TEST(testRollbackAfterThreeEarlyFailures);
     RUN_TEST(testNoRollbackWithoutPrevious);
     RUN_TEST(testNoRollbackAfterHealthy);
-    RUN_TEST(testExitZeroIsNeverAFailedStart);
+    RUN_TEST(testLateExitZeroIsNotAFailedStart);
+    RUN_TEST(test_quickExitZeroDuringPendingCountsAsFailed);
+    RUN_TEST(test_exitZeroAfterTenSecondsDuringPendingDoesNotCount);
+    RUN_TEST(test_exitZeroWithinOneSecondIsDelayed);
     RUN_TEST(testCheckHealthyBeforeStartIsFalse);
     RUN_TEST(testCheckHealthyAfterExitIsFalse);
     RUN_TEST(testCheckHealthyWrapAround);
@@ -253,9 +259,10 @@ static void testNoRollbackAfterHealthy()
 }
 
 /**
- * A regular exit is not a failed start, but it does not reset the failed count either.
+ * A regular exit later than 10 s after the start is not a failed start, but it
+ * does not reset the failed count either.
  */
-static void testExitZeroIsNeverAFailedStart()
+static void testLateExitZeroIsNotAFailedStart()
 {
     SupervisorPolicy policy;
     uint32_t         backoffMs = 0U;
@@ -265,11 +272,102 @@ static void testExitZeroIsNeverAFailedStart()
     policy.onStarted(0U);
     TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_AFTER_BACKOFF, policy.onExit(false, 2000U, backoffMs));
     policy.onStarted(3000U);
-    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_NOW, policy.onExit(true, 8000U, backoffMs));
-    policy.onStarted(8000U);
-    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_AFTER_BACKOFF, policy.onExit(false, 10000U, backoffMs));
-    policy.onStarted(11000U);
-    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_ROLLBACK, policy.onExit(false, 13000U, backoffMs));
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_NOW, policy.onExit(true, 13000U, backoffMs));
+    policy.onStarted(13000U);
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_AFTER_BACKOFF, policy.onExit(false, 15000U, backoffMs));
+    policy.onStarted(16000U);
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_ROLLBACK, policy.onExit(false, 18000U, backoffMs));
+}
+
+/**
+ * While an update is pending, an exit with code 0 within 10 s counts as failed
+ * start, three of them lead to the rollback if a previous version exists.
+ */
+static void test_quickExitZeroDuringPendingCountsAsFailed()
+{
+    SupervisorPolicy policy;
+    uint32_t         backoffMs = 0U;
+    uint32_t         nowMs     = 0U;
+    uint32_t         idx       = 0U;
+
+    policy.begin(true, true);
+
+    policy.onStarted(0U);
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_AFTER_BACKOFF, policy.onExit(true, 500U, backoffMs));
+    TEST_ASSERT_EQUAL_UINT32(SupervisorPolicy::QUICK_EXIT_BACKOFF_MS, backoffMs);
+    policy.onStarted(1500U);
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_NOW, policy.onExit(true, 6500U, backoffMs));
+    policy.onStarted(6500U);
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_ROLLBACK, policy.onExit(true, 16499U, backoffMs));
+
+    /* Without a previous version there is no rollback. */
+    policy.begin(true, false);
+
+    for (idx = 0U; idx < 10U; ++idx)
+    {
+        policy.onStarted(nowMs);
+        nowMs += 2000U;
+        TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_NOW, policy.onExit(true, nowMs, backoffMs));
+    }
+
+    TEST_ASSERT_TRUE(policy.isUpdatePending());
+}
+
+/**
+ * While an update is pending, an exit with code 0 from 10 s on is a regular
+ * restart and never leads to the rollback.
+ */
+static void test_exitZeroAfterTenSecondsDuringPendingDoesNotCount()
+{
+    SupervisorPolicy policy;
+    uint32_t         nowMs = 0U;
+    uint32_t         idx   = 0U;
+
+    policy.begin(true, true);
+
+    for (idx = 0U; idx < 10U; ++idx)
+    {
+        uint32_t backoffMs = 0U;
+
+        policy.onStarted(nowMs);
+        nowMs += SupervisorPolicy::PENDING_QUICK_EXIT_MS;
+        TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_NOW, policy.onExit(true, nowMs, backoffMs));
+    }
+
+    TEST_ASSERT_TRUE(policy.isUpdatePending());
+}
+
+/**
+ * An exit with code 0 within 1 s is restarted after 1 s, without changing the
+ * crash back-off sequence.
+ */
+static void test_exitZeroWithinOneSecondIsDelayed()
+{
+    SupervisorPolicy policy;
+    uint32_t         backoffMs = 0U;
+
+    policy.begin(false, false);
+
+    policy.onStarted(0U);
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_AFTER_BACKOFF, policy.onExit(true, 999U, backoffMs));
+    TEST_ASSERT_EQUAL_UINT32(1000U, backoffMs);
+
+    backoffMs = 0U;
+    policy.onStarted(1999U);
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_NOW, policy.onExit(true, 2999U, backoffMs));
+    TEST_ASSERT_EQUAL_UINT32(0U, backoffMs);
+
+    policy.onStarted(3000U);
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_AFTER_BACKOFF, policy.onExit(false, 4000U, backoffMs));
+    TEST_ASSERT_EQUAL_UINT32(1000U, backoffMs);
+
+    policy.onStarted(5000U);
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_AFTER_BACKOFF, policy.onExit(true, 5100U, backoffMs));
+    TEST_ASSERT_EQUAL_UINT32(1000U, backoffMs);
+
+    policy.onStarted(6100U);
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_AFTER_BACKOFF, policy.onExit(false, 7000U, backoffMs));
+    TEST_ASSERT_EQUAL_UINT32(2000U, backoffMs);
 }
 
 /**

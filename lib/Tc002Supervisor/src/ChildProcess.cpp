@@ -224,7 +224,8 @@ void ChildProcess::stop(uint32_t graceMs)
         uint32_t waitedMs = 0U;
         bool     isReaped = false;
 
-        (void)kill(m_pid, SIGTERM);
+        /* The child leads its own process group, its children are stopped too. */
+        (void)kill(-m_pid, SIGTERM);
 
         while ((false == isReaped) && (graceMs > waitedMs))
         {
@@ -240,7 +241,7 @@ void ChildProcess::stop(uint32_t graceMs)
                 SupervisorLog::write("Process %d did not terminate, kill it.", static_cast<int>(m_pid));
             }
 
-            (void)kill(m_pid, SIGKILL);
+            (void)kill(-m_pid, SIGKILL);
             reapBlocking(m_pid, nullptr);
             SupervisorLog::write("Process %d killed.", static_cast<int>(m_pid));
         }

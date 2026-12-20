@@ -60,19 +60,34 @@
  *
  * A pending update which never gets healthy within HEALTHY_MS and fails
  * MAX_FAILED_STARTS times is rolled back, if a previous version exists.
+ * A failed start is a crash (exit code not 0 or a signal) or, while the update
+ * is pending, an exit with code 0 within PENDING_QUICK_EXIT_MS after the start.
+ * Independent of a pending update, an exit with code 0 within QUICK_EXIT_MS
+ * after the start is restarted after QUICK_EXIT_BACKOFF_MS instead of at once,
+ * so a program which exits at once does not loop without a pause. Neither
+ * changes the crash back-off sequence.
  */
 class SupervisorPolicy
 {
 public:
 
     /** Uptime after which a start is considered healthy in milliseconds. */
-    static constexpr uint32_t HEALTHY_MS        = 60000U;
+    static constexpr uint32_t HEALTHY_MS            = 60000U;
 
     /** Number of failed starts of a pending update until the rollback. */
-    static constexpr uint32_t MAX_FAILED_STARTS = 3U;
+    static constexpr uint32_t MAX_FAILED_STARTS     = 3U;
 
     /** Maximum restart back-off in milliseconds. */
-    static constexpr uint32_t BACKOFF_MAX_MS    = 30000U;
+    static constexpr uint32_t BACKOFF_MAX_MS        = 30000U;
+
+    /** Uptime in milliseconds, below which an exit with code 0 of a pending update counts as failed start. */
+    static constexpr uint32_t PENDING_QUICK_EXIT_MS = 10000U;
+
+    /** Uptime in milliseconds, below which an exit with code 0 is restarted after a back-off. */
+    static constexpr uint32_t QUICK_EXIT_MS         = 1000U;
+
+    /** Back-off in milliseconds after an exit with code 0 within QUICK_EXIT_MS. */
+    static constexpr uint32_t QUICK_EXIT_BACKOFF_MS = 1000U;
 
     /** Decision after the process ended. */
     enum Decision
@@ -123,7 +138,11 @@ public:
     bool checkHealthy(uint32_t nowMs);
 
     /**
-     * The process ended.
+     * The process ended. A crash is restarted after the crash back-off (or rolled
+     * back, see the class description). An exit with code 0 is restarted at once,
+     * unless it happened within QUICK_EXIT_MS after the start (back-off of
+     * QUICK_EXIT_BACKOFF_MS); while an update is pending, an exit with code 0
+     * within PENDING_QUICK_EXIT_MS counts as failed start and may lead to the rollback.
      *
      * @param[in]  isExitCodeZero   Did the process exit with code 0 (regular restart)?
      * @param[in]  nowMs            Current time in milliseconds
@@ -160,6 +179,13 @@ private:
     uint32_t                  m_failedStarts;    /**< Number of failed starts of the pending update */
     uint32_t                  m_backoffMs;       /**< Back-off of the next crash */
     uint32_t                  m_startMs;         /**< Time of the last start */
+
+    /**
+     * Count a failed start of a pending update and check for the rollback.
+     *
+     * @return If the rollback is due, it returns true otherwise false.
+     */
+    bool countFailedStart();
 
     SupervisorPolicy(const SupervisorPolicy& policy);
     SupervisorPolicy& operator=(const SupervisorPolicy& policy);

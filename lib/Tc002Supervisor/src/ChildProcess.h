@@ -118,7 +118,8 @@ public:
     bool waitExit(uint32_t timeoutMs);
 
     /**
-     * Stop the child: SIGTERM, then SIGKILL after the grace time. It blocks
+     * Stop the child: SIGTERM, then SIGKILL after the grace time, each sent to
+     * the process group of the child, so its own children end too. It blocks
      * until the child is reaped.
      *
      * @param[in] graceMs   Time in ms which the child gets to terminate

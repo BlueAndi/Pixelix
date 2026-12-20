@@ -163,6 +163,18 @@ private:
     bool applyStagedFirmware();
 
     /**
+     * Rotate a copied firmware in: keep the current program as previous one
+     * (unless the current one is a pending update), mark the update as pending
+     * and put the new program in place. If the marker cannot be written, the
+     * rotation is undone and the update is rejected.
+     *
+     * @param[in] newPath   Path of the copied new program (bin/program.new)
+     *
+     * @return If the new program is in place, it returns true otherwise false.
+     */
+    bool rotateFirmware(const std::string& newPath);
+
+    /**
      * Is a staged firmware acceptable (ARM executable, room on /data)?
      *
      * @param[in] stagedPath    Path of the staged firmware

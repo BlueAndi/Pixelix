@@ -106,20 +106,15 @@ bool SupervisorPolicy::checkHealthy(uint32_t nowMs)
 
 SupervisorPolicy::Decision SupervisorPolicy::onExit(bool isExitCodeZero, uint32_t nowMs, uint32_t& backoffMs)
 {
-    Decision decision = DECISION_RESTART_NOW;
+    Decision       decision  = DECISION_RESTART_NOW;
+    const uint32_t uptimeMs  = (true == m_isRunning) ? static_cast<uint32_t>(nowMs - m_startMs) : HEALTHY_MS;
+    const bool     isPending = m_isUpdatePending;
 
-    (void)nowMs;
-
-    m_isRunning = false;
+    m_isRunning              = false;
 
     if (false == isExitCodeZero)
     {
-        if (true == m_isUpdatePending)
-        {
-            ++m_failedStarts;
-        }
-
-        if ((true == m_isUpdatePending) && (true == m_hasPrevious) && (MAX_FAILED_STARTS <= m_failedStarts))
+        if ((true == isPending) && (true == countFailedStart()))
         {
             decision = DECISION_ROLLBACK;
         }
@@ -136,6 +131,25 @@ SupervisorPolicy::Decision SupervisorPolicy::onExit(bool isExitCodeZero, uint32_
             {
                 m_backoffMs *= 2U;
             }
+        }
+    }
+    else
+    {
+        /* A pending update, which exits with code 0 at once, is not healthy either. */
+        const bool isFailedStart = (true == isPending) && (PENDING_QUICK_EXIT_MS > uptimeMs);
+
+        if ((true == isFailedStart) && (true == countFailedStart()))
+        {
+            decision = DECISION_ROLLBACK;
+        }
+        else if (QUICK_EXIT_MS > uptimeMs)
+        {
+            decision  = DECISION_RESTART_AFTER_BACKOFF;
+            backoffMs = QUICK_EXIT_BACKOFF_MS;
+        }
+        else
+        {
+            /* Regular restart request. */
         }
     }
 
@@ -157,6 +171,13 @@ void SupervisorPolicy::onRolledBack()
 /******************************************************************************
  * Private Methods
  *****************************************************************************/
+
+bool SupervisorPolicy::countFailedStart()
+{
+    ++m_failedStarts;
+
+    return (true == m_hasPrevious) && (MAX_FAILED_STARTS <= m_failedStarts);
+}
 
 /******************************************************************************
  * External Functions

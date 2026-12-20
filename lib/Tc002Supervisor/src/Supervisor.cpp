@@ -397,44 +397,7 @@ bool Supervisor::applyStagedFirmware()
 
         if ((true == isStagedFirmwareValid(STAGED_PROGRAM_PATH)) && (true == LinuxFileOps::copyFile(STAGED_PROGRAM_PATH, newPath, 0755)))
         {
-            const std::string programPath = binPath(PROGRAM_NAME);
-
-            (void)LinuxFileOps::removeFile(binPath(FAILED_NAME));
-
-            /* A program, which was never healthy, does not replace the last good one. */
-            if (true == LinuxFileOps::exists(statePath(UPDATE_PENDING_NAME)))
-            {
-                SupervisorLog::write("The current update was never healthy, keep %s.", PREVIOUS_NAME);
-            }
-            else if (true == LinuxFileOps::exists(programPath))
-            {
-                (void)LinuxFileOps::renameFile(programPath, binPath(PREVIOUS_NAME));
-            }
-            else
-            {
-                /* No current program. */
-            }
-
-            /* The marker is created before the new program is in place, so an
-             * interruption leads to a rollback and not to an unchecked program.
-             */
-            if (false == LinuxFileOps::writeFileSafe(statePath(UPDATE_PENDING_NAME), nullptr, 0U))
-            {
-                SupervisorLog::write("Failed to mark the update as pending.");
-            }
-
-            if (true == LinuxFileOps::renameFile(newPath, programPath))
-            {
-                SupervisorLog::write("Firmware update installed.");
-                isUpdated = true;
-            }
-            else
-            {
-                (void)LinuxFileOps::removeFile(newPath);
-            }
-
-            LinuxFileOps::syncDirectory(m_binDir);
-            LinuxFileOps::syncDirectory(m_stateDir);
+            isUpdated = rotateFirmware(newPath);
         }
         else
         {
@@ -445,6 +408,62 @@ bool Supervisor::applyStagedFirmware()
     }
 
     return isUpdated;
+}
+
+bool Supervisor::rotateFirmware(const std::string& newPath)
+{
+    bool              isRotated   = false;
+    bool              isMoved     = false;
+    const std::string programPath = binPath(PROGRAM_NAME);
+
+    (void)LinuxFileOps::removeFile(binPath(FAILED_NAME));
+
+    /* A program, which was never healthy, does not replace the last good one. */
+    if (true == LinuxFileOps::exists(statePath(UPDATE_PENDING_NAME)))
+    {
+        SupervisorLog::write("The current update was never healthy, keep %s.", PREVIOUS_NAME);
+    }
+    else if (true == LinuxFileOps::exists(programPath))
+    {
+        isMoved = LinuxFileOps::renameFile(programPath, binPath(PREVIOUS_NAME));
+    }
+    else
+    {
+        /* No current program. */
+    }
+
+    /* The marker is created before the new program is in place, so an
+     * interruption leads to a rollback and not to an unchecked program.
+     */
+    if (false == LinuxFileOps::writeFileSafe(statePath(UPDATE_PENDING_NAME), nullptr, 0U))
+    {
+        SupervisorLog::write("Failed to mark the update as pending, the update is rejected.");
+
+        if (true == isMoved)
+        {
+            (void)LinuxFileOps::renameFile(binPath(PREVIOUS_NAME), programPath);
+        }
+
+        (void)LinuxFileOps::removeFile(newPath);
+    }
+    else
+    {
+        LinuxFileOps::syncDirectory(m_stateDir);
+
+        if (true == LinuxFileOps::renameFile(newPath, programPath))
+        {
+            SupervisorLog::write("Firmware update installed.");
+            isRotated = true;
+        }
+        else
+        {
+            (void)LinuxFileOps::removeFile(newPath);
+        }
+    }
+
+    LinuxFileOps::syncDirectory(m_binDir);
+
+    return isRotated;
 }
 
 bool Supervisor::isStagedFirmwareValid(const std::string& stagedPath) const
@@ -527,6 +546,12 @@ void Supervisor::startProgram()
     {
         waitForRestart(SystemOps::getUptimeMs(), FORK_RETRY_MS);
     }
+    else if (0 != gIsStopRequested)
+    {
+        /* The supervisor stops, the stock application must not replace it. */
+        SupervisorLog::write("No program can be executed.");
+        m_state = STATE_WAITING;
+    }
     else
     {
         SupervisorLog::write("No program can be executed.");
@@ -552,17 +577,23 @@ void Supervisor::handleExit(bool isExitCodeZero, uint32_t nowMs)
     uint32_t                         backoffMs = 0U;
     const SupervisorPolicy::Decision decision  = m_policy.onExit(isExitCodeZero, nowMs, backoffMs);
 
-    switch (decision)
+    /* Exit code 0 is a restart request: apply the staged updates, also if the
+     * restart is delayed. A new firmware is a pending update with the old one
+     * as previous program, so the policy starts again.
+     */
+    if ((true == isExitCodeZero) && (SupervisorPolicy::DECISION_ROLLBACK != decision))
     {
-    case SupervisorPolicy::DECISION_RESTART_NOW:
         SupervisorLog::write("Restart requested.");
 
-        /* A new firmware is a pending update with the old one as previous program. */
         if (true == applyStagedUpdates())
         {
             beginPolicy();
         }
+    }
 
+    switch (decision)
+    {
+    case SupervisorPolicy::DECISION_RESTART_NOW:
         startProgram();
         break;
 
@@ -603,13 +634,21 @@ void Supervisor::onHealthy()
 
 void Supervisor::rollback()
 {
-    const std::string programPath = binPath(PROGRAM_NAME);
+    const std::string programPath  = binPath(PROGRAM_NAME);
+    const std::string previousPath = binPath(PREVIOUS_NAME);
 
-    SupervisorLog::write("Roll back to %s.", PREVIOUS_NAME);
+    if (false == LinuxFileOps::exists(previousPath))
+    {
+        SupervisorLog::write("No %s to roll back to, keep %s.", PREVIOUS_NAME, PROGRAM_NAME);
+    }
+    else
+    {
+        SupervisorLog::write("Roll back to %s.", PREVIOUS_NAME);
 
-    (void)LinuxFileOps::renameFile(programPath, binPath(FAILED_NAME));
-    (void)LinuxFileOps::renameFile(binPath(PREVIOUS_NAME), programPath);
-    LinuxFileOps::syncDirectory(m_binDir);
+        (void)LinuxFileOps::renameFile(programPath, binPath(FAILED_NAME));
+        (void)LinuxFileOps::renameFile(previousPath, programPath);
+        LinuxFileOps::syncDirectory(m_binDir);
+    }
 
     (void)LinuxFileOps::removeFile(statePath(UPDATE_PENDING_NAME));
     LinuxFileOps::syncDirectory(m_stateDir);
