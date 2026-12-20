@@ -36,9 +36,12 @@
 #include "WpaCtrlSocket.h"
 
 #include <atomic>
+#include <dirent.h>
 #include <errno.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -64,6 +67,7 @@
 
 static uint64_t getMonotonicMs();
 static bool     waitReadable(int fd, uint32_t timeoutMs);
+static void     removeStaleClientSockets();
 
 /******************************************************************************
  * Local Variables
@@ -71,6 +75,9 @@ static bool     waitReadable(int fd, uint32_t timeoutMs);
 
 /** Number of the next client socket, which makes its path unique within the process. */
 static std::atomic<uint32_t> gClientSocketNumber(0U);
+
+/** Are the client socket files of ended processes removed? */
+static std::atomic<bool> gIsCleanedUp(false);
 
 /******************************************************************************
  * Public Methods
@@ -115,6 +122,14 @@ bool WpaCtrlSocket::open(const char* ctrlDir, const char* iface)
         }
         else
         {
+            /* Once per process is enough, a process of this program which
+             * ended without close() (quick_exit, kill) left its files behind.
+             */
+            if (false == gIsCleanedUp.exchange(true))
+            {
+                removeStaleClientSockets();
+            }
+
             m_reqFd = openSocket(m_serverPath, "req", m_reqPath);
 
             if (0 <= m_reqFd)
@@ -478,4 +493,47 @@ static bool waitReadable(int fd, uint32_t timeoutMs)
     }
 
     return isReadable;
+}
+
+/**
+ * Remove the client socket files of processes which do not exist anymore.
+ * They are left behind, if a process ended without closing its sockets,
+ * e.g. by quick_exit() on a restart or by a kill.
+ * The files of the own process are kept.
+ */
+static void removeStaleClientSockets()
+{
+    static const char PREFIX[] = "wpa_ctrl_";
+    DIR*              dir      = opendir(WpaCtrlSocket::CLIENT_DIR);
+
+    if (nullptr != dir)
+    {
+        const struct dirent* entry = readdir(dir);
+
+        while (nullptr != entry)
+        {
+            if (0 == strncmp(entry->d_name, PREFIX, sizeof(PREFIX) - 1U))
+            {
+                char*      end = nullptr;
+                const long pid = strtol(&entry->d_name[sizeof(PREFIX) - 1U], &end, 10);
+
+                /* Only names like wpa_ctrl_<pid>_..., of a process that no longer exists. */
+                if ((0L < pid) && ('_' == *end) && (static_cast<long>(getpid()) != pid) &&
+                    (0 != kill(static_cast<pid_t>(pid), 0)) && (ESRCH == errno))
+                {
+                    char      path[sizeof(sockaddr_un::sun_path)];
+                    const int length = snprintf(path, sizeof(path), "%s/%s", WpaCtrlSocket::CLIENT_DIR, entry->d_name);
+
+                    if ((0 < length) && (sizeof(path) > static_cast<size_t>(length)))
+                    {
+                        (void)unlink(path);
+                    }
+                }
+            }
+
+            entry = readdir(dir);
+        }
+
+        (void)closedir(dir);
+    }
 }
