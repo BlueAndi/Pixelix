@@ -1596,6 +1596,12 @@ static void handleFilePost(AsyncWebServerRequest* request)
         RestUtil::prepareRspErrorHttpMethodNotSupported(jsonDoc);
         httpStatusCode = HttpStatus::STATUS_CODE_NOT_FOUND;
     }
+    /* The upload handler marks an aborted upload in the temporary object. */
+    else if (nullptr != request->_tempObject)
+    {
+        RestUtil::prepareRspError(jsonDoc, "Upload aborted.");
+        httpStatusCode = HttpStatus::STATUS_CODE_BAD_REQUEST;
+    }
     else
     {
         (void)RestUtil::prepareRspSuccess(jsonDoc);
@@ -1606,6 +1612,16 @@ static void handleFilePost(AsyncWebServerRequest* request)
 
 /**
  * File upload handler.
+ *
+ * The web server calls it while it parses the request body, which is before the
+ * authentication middleware of the route runs. Therefore the credentials are
+ * checked here at the begin of the upload, otherwise an unauthenticated client
+ * could write files. An unauthorized upload is ignored without a response, the
+ * authentication middleware responds after the body.
+ *
+ * An aborted upload is marked in the temporary object of the request, which the
+ * request handler evaluates for the response. The web server releases it with
+ * free() together with the request.
  *
  * @param[in] request   HTTP request.
  * @param[in] filename  Name of the uploaded file.
@@ -1618,11 +1634,27 @@ static void uploadHandler(AsyncWebServerRequest* request, const String& filename
 {
     bool isError = false;
 
-    /* Begin of upload? */
-    if (0 == index)
+    if (nullptr == request)
     {
+        return;
+    }
+
+    /* Begin of upload? */
+    if (0U == index)
+    {
+        /* Must be the first check: the authentication middleware runs only after the upload. */
+        if (false == RestUtil::isAuthorized(request))
+        {
+            LOG_WARNING("Upload of %s rejected, not authorized.", filename.c_str());
+        }
+        /* The client chooses the filename, it must stay within the filesystem. */
+        else if ((true == filename.isEmpty()) || (false == isPathSafe(filename)))
+        {
+            LOG_WARNING("Upload of %s rejected, invalid path.", filename.c_str());
+            isError = true;
+        }
         /* Create directories if not exist. */
-        if (false == FileUtil::createDirectories(filename))
+        else if (false == FileUtil::createDirectories(filename))
         {
             isError = true;
         }
@@ -1639,31 +1671,30 @@ static void uploadHandler(AsyncWebServerRequest* request, const String& filename
                 LOG_INFO("Receiving file %s.", filename.c_str());
             }
         }
+
+        if (true == isError)
+        {
+            LOG_INFO("File %s upload aborted.", filename.c_str());
+
+            /* Mark the aborted upload for the request handler, which responds after the authentication. */
+            if (nullptr == request->_tempObject)
+            {
+                request->_tempObject = malloc(1U);
+            }
+        }
     }
 
+    /* Only a file, which was opened for an authorized request, is written. */
     if (true == request->_tempFile)
     {
         (void)request->_tempFile.write(data, len);
-    }
 
-    if ((true == final) &&
-        (false == isError))
-    {
-        LOG_INFO("File %s successful written.", filename.c_str());
+        if (true == final)
+        {
+            LOG_INFO("File %s successful written.", filename.c_str());
 
-        request->_tempFile.close();
-    }
-    else if (true == isError)
-    {
-        LOG_INFO("File %s upload aborted.", filename.c_str());
-
-        request->_tempFile.close();
-    }
-
-    if (true == isError)
-    {
-        /* Inform client about abort.*/
-        request->send(HttpStatus::STATUS_CODE_BAD_REQUEST, "text/plain", "Upload aborted.");
+            request->_tempFile.close();
+        }
     }
 }
 

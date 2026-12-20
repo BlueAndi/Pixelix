@@ -371,79 +371,108 @@ void RestApiTopicHandler::webReqHandler(AsyncWebServerRequest* request, TopicMet
 
 void RestApiTopicHandler::uploadHandler(AsyncWebServerRequest* request, const String& filename, size_t index, uint8_t* data, size_t len, bool final, TopicMetaData* topicMetaData)
 {
-    /* Begin of upload? */
-    if (0 == index)
+    if ((nullptr == request) ||
+        (nullptr == topicMetaData))
     {
-        const AsyncWebHeader* headerXFileSize = request->getHeader("X-File-Size");
-        size_t                fileSize        = request->contentLength();
-        size_t                fileSystemSpace = FILESYSTEM.totalBytes() - FILESYSTEM.usedBytes();
+        return;
+    }
 
-        /* File size available? */
-        if (nullptr != headerXFileSize)
+    /* Begin of upload? */
+    if (0U == index)
+    {
+        /* The web server calls the upload handler while it parses the request
+         * body, which is before the authentication middleware of the route runs.
+         * Therefore the credentials must be checked here, otherwise an
+         * unauthenticated client could write files. An unauthorized upload
+         * neither touches the topic meta data, which may belong to an upload
+         * of another request, nor opens a file. Its further chunks are ignored,
+         * because no file is open for this request. The authentication
+         * middleware responds after the body.
+         */
+        if (false == RestUtil::isAuthorized(request))
         {
-            uint32_t u32FileSize = 0U;
-
-            if (true == Util::strToUInt32(headerXFileSize->value(), u32FileSize))
-            {
-                fileSize = u32FileSize;
-            }
+            LOG_WARNING("Upload of %s rejected, not authorized.", filename.c_str());
         }
-
-        if (fileSystemSpace <= fileSize)
+        else
         {
-            LOG_WARNING("Upload of %s aborted. Not enough space.", filename.c_str());
+            startUpload(request, filename, topicMetaData);
+        }
+    }
+
+    /* Only a file, which was opened for an authorized request, is written. */
+    if ((false == topicMetaData->isUploadError) &&
+        (true == request->_tempFile))
+    {
+        if (len != request->_tempFile.write(data, len))
+        {
+            LOG_ERROR("Less data written, upload aborted.");
+            topicMetaData->isUploadError = true;
+            topicMetaData->fullPath.clear();
+            request->_tempFile.close();
+        }
+        /* Upload finished? */
+        else if (true == final)
+        {
+            LOG_INFO("Upload of %s finished.", filename.c_str());
+
+            request->_tempFile.close();
+        }
+        else
+        {
+            /* More data follows. */
+            ;
+        }
+    }
+}
+
+void RestApiTopicHandler::startUpload(AsyncWebServerRequest* request, const String& filename, TopicMetaData* topicMetaData)
+{
+    const AsyncWebHeader* headerXFileSize = request->getHeader("X-File-Size");
+    size_t                fileSize        = request->contentLength();
+    size_t                fileSystemSpace = FILESYSTEM.totalBytes() - FILESYSTEM.usedBytes();
+
+    /* File size available? */
+    if (nullptr != headerXFileSize)
+    {
+        uint32_t u32FileSize = 0U;
+
+        if (true == Util::strToUInt32(headerXFileSize->value(), u32FileSize))
+        {
+            fileSize = u32FileSize;
+        }
+    }
+
+    if (fileSystemSpace <= fileSize)
+    {
+        LOG_WARNING("Upload of %s aborted. Not enough space.", filename.c_str());
+        topicMetaData->isUploadError = true;
+        topicMetaData->fullPath.clear();
+    }
+    else
+    {
+        LOG_INFO("Upload of %s (%d bytes) starts.", filename.c_str(), fileSize);
+        topicMetaData->isUploadError = false;
+        topicMetaData->fullPath.clear();
+
+        /* Ask plugin, whether the upload is allowed or not. */
+        if ((nullptr == topicMetaData->uploadReqFunc) ||
+            (false == topicMetaData->uploadReqFunc(topicMetaData->topic, filename, topicMetaData->fullPath)))
+        {
+            LOG_WARNING("Upload not supported by %s.", topicMetaData->entityId.c_str());
             topicMetaData->isUploadError = true;
             topicMetaData->fullPath.clear();
         }
         else
         {
-            LOG_INFO("Upload of %s (%d bytes) starts.", filename.c_str(), fileSize);
-            topicMetaData->isUploadError = false;
-            topicMetaData->fullPath.clear();
+            /* Create a new file and overwrite a existing one. */
+            request->_tempFile = FILESYSTEM.open(topicMetaData->fullPath, "w");
 
-            /* Ask plugin, whether the upload is allowed or not. */
-            if ((nullptr == topicMetaData->uploadReqFunc) ||
-                (false == topicMetaData->uploadReqFunc(topicMetaData->topic, filename, topicMetaData->fullPath)))
+            if (false == request->_tempFile)
             {
-                LOG_WARNING("Upload not supported by %s.", topicMetaData->entityId.c_str());
+                LOG_ERROR("Couldn't create file: %s", topicMetaData->fullPath.c_str());
                 topicMetaData->isUploadError = true;
                 topicMetaData->fullPath.clear();
             }
-            else
-            {
-                /* Create a new file and overwrite a existing one. */
-                request->_tempFile = FILESYSTEM.open(topicMetaData->fullPath, "w");
-
-                if (false == request->_tempFile)
-                {
-                    LOG_ERROR("Couldn't create file: %s", topicMetaData->fullPath.c_str());
-                    topicMetaData->isUploadError = true;
-                    topicMetaData->fullPath.clear();
-                }
-            }
-        }
-    }
-
-    if (false == topicMetaData->isUploadError)
-    {
-        /* If file is open, write data to it. */
-        if (true == request->_tempFile)
-        {
-            if (len != request->_tempFile.write(data, len))
-            {
-                LOG_ERROR("Less data written, upload aborted.");
-                topicMetaData->isUploadError = true;
-                topicMetaData->fullPath.clear();
-                request->_tempFile.close();
-            }
-        }
-
-        /* Upload finished? */
-        if (true == final)
-        {
-            LOG_INFO("Upload of %s finished.", filename.c_str());
-
-            request->_tempFile.close();
         }
     }
 }

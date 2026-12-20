@@ -235,6 +235,16 @@ private:
     void uploadHandler(AsyncWebServerRequest* request, const String& filename, size_t index, uint8_t* data, size_t len, bool final, TopicMetaData* topicMetaData);
 
     /**
+     * Start an authorized upload: check the available space, ask the plugin
+     * for the file path and create the file.
+     *
+     * @param[in] request       HTTP request.
+     * @param[in] filename      Name of the uploaded file.
+     * @param[in] topicMetaData The related topic meta data.
+     */
+    void startUpload(AsyncWebServerRequest* request, const String& filename, TopicMetaData* topicMetaData);
+
+    /**
      * Body handler.
      *
      * @param[in] request       HTTP request.

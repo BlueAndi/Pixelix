@@ -39,6 +39,7 @@
 
 #include <Logging.h>
 #include <HttpStatus.h>
+#include <SettingsService.h>
 
 /******************************************************************************
  * Compiler Switches
@@ -165,6 +166,34 @@ void RestUtil::sendJsonRsp(AsyncWebServerRequest* request, const JsonDocument& j
             request->send(response);
         }
     }
+}
+
+bool RestUtil::isAuthorized(const AsyncWebServerRequest* request, const String& user, const String& password)
+{
+    bool isOk = false;
+
+    if (nullptr == request)
+    {
+        /* Guard path: no request, no authorization. */
+    }
+    else if ((0U < user.length()) && (0U < password.length()))
+    {
+        isOk = request->authenticate(user.c_str(), password.c_str());
+    }
+    else
+    {
+        /* No credentials configured, the route has no authentication. */
+        isOk = true;
+    }
+
+    return isOk;
+}
+
+bool RestUtil::isAuthorized(const AsyncWebServerRequest* request)
+{
+    SettingsService& settings = SettingsService::getInstance();
+
+    return isAuthorized(request, settings.getWebLoginUser().getValueFromRam(), settings.getWebLoginPassword().getValueFromRam());
 }
 
 /******************************************************************************

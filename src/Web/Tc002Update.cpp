@@ -88,7 +88,6 @@ static UploadResult* startUpload(AsyncWebServerRequest* request, UploadStager::K
 static void          releaseSession(const AsyncWebServerRequest* request);
 static void          onRequestDisconnect(const AsyncWebServerRequest* request);
 static bool          isFileField(const AsyncWebServerRequest* request);
-static bool          isAuthorized(const AsyncWebServerRequest* request);
 static const char*   getStagingPath(UploadStager::Kind kind);
 static uint64_t      getMaxUploadSize(UploadStager::Kind kind);
 static uint64_t      getFilesystemFree(const char* path);
@@ -392,7 +391,10 @@ static UploadResult* startUpload(AsyncWebServerRequest* request, UploadStager::K
         result->error        = nullptr;
         request->_tempObject = result;
 
-        if (false == isAuthorized(request))
+        /* The web server calls the upload callback before the authentication
+         * middleware of the route, therefore the credentials are checked here.
+         */
+        if (false == RestUtil::isAuthorized(request, gUser, gPassword))
         {
             result->error = ERR_UNAUTHORIZED;
         }
@@ -482,26 +484,6 @@ static bool isFileField(const AsyncWebServerRequest* request)
     const AsyncWebParameter* param = request->getParam(PARAM_FIELD_NAME, true, true);
 
     return ((nullptr != param) && (param->value() == FORM_FIELD_FILE));
-}
-
-/**
- * Check the credentials of a request like the authentication of the route
- * does: if user and password are configured, they are required.
- *
- * @param[in] request   HTTP request
- *
- * @return If authorized, it returns true otherwise false.
- */
-static bool isAuthorized(const AsyncWebServerRequest* request)
-{
-    bool isOk = true;
-
-    if ((0U < gUser.length()) && (0U < gPassword.length()))
-    {
-        isOk = request->authenticate(gUser.c_str(), gPassword.c_str());
-    }
-
-    return isOk;
 }
 
 /**

@@ -2296,7 +2296,9 @@ paths:
         - Filesystem
       summary: Write file
       description: |
-        Write a file to filesystem.
+        Write a file to filesystem. The file path is the filename of the
+        multipart file part. It must be absolute (start with "/") and must not
+        contain "..".
       operationId: writeFile
       responses:
         "200":
@@ -2306,12 +2308,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/Ok"
         "400":
-          description: Upload aborted
+          description: Upload aborted, e.g. invalid path (not absolute or directory traversal) or the file could not be created
           content:
-            text/plain:
+            application/json:
               schema:
-                type: string
-                example: Upload aborted.
+                $ref: "#/components/schemas/Error"
         "500":
           $ref: "#/components/responses/InternalServerError"
       security:
