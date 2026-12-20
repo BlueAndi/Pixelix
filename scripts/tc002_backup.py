@@ -37,7 +37,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 import tempfile
 import time
@@ -185,9 +184,10 @@ def _check_res(device: Device, info: SquashfsInfo) -> dict[str, ListingEntry]:
     if (STOCK_LIB_ENTRY not in entries) or (CFG_ENTRY not in entries):
         raise InstallError(f"The listing of res lacks {STOCK_LIB_ENTRY} or {CFG_ENTRY}.")
 
-    needed_kib = math.ceil(info.image_size / 1024) + TMP_RESERVE_KIB
+    # /tmp holds only the tools and the small staged files, the image is written to /data.
+    needed_kib = TMP_RESERVE_KIB
     free_kib = tmp_free_kib(device)
-    print(f"res lists {len(entries)} entries. /tmp: {free_kib} KiB free, about {needed_kib} KiB needed.")
+    print(f"res lists {len(entries)} entries, image {info.image_size} bytes. /tmp: {free_kib} KiB free, {needed_kib} KiB needed.")
 
     if free_kib < needed_kib:
         raise InstallError(f"Not enough free space in /tmp: {free_kib} KiB free, {needed_kib} KiB needed.")

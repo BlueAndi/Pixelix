@@ -67,6 +67,11 @@ NEW_LISTING = STOCK_LISTING + (
     "-rwxrwx--- 1000/1000              2508 2026-12-20 10:59 squashfs-root/lib/libpixelix-boot.so\n"
 )
 
+# Commands of the recovery after a dry run or a failure before the flash.
+RECOVERY = ["rm -rf /tmp/pixelix/install /data/pixelix/install"] + [
+    f"setprop ctl.start {name}" for name in ("zkdisp", "hciattach", "zkswe")
+]
+
 ###############################################################################
 # Classes
 ###############################################################################
@@ -202,10 +207,12 @@ def device_responses(unsquashfs_rc: int = 0, mem_available_kib: int = 20000) -> 
         "getprop init.svc.zkswe": (0, "stopped\r\n"),
         "cat /proc/meminfo; df /tmp": (0, f"MemAvailable: {mem_available_kib} kB\r\n/tmp 16504 4000 12504 25% /tmp\r\n"),
         "df /tmp": (0, "Filesystem 1024-blocks Used Available Use% Mounted on\r\ntmpfs 16504 1184 15320 7% /tmp\r\n"),
+        "df /data": (0, "Filesystem 1024-blocks Used Available Use% Mounted on\r\nmtd:data 8192 1576 6616 19% /data\r\n"),
+        "cat /proc/meminfo": (0, f"MemAvailable: {mem_available_kib} kB\r\n"),
         "-lln /dev/block/mtdblock3": (unsquashfs_rc, STOCK_LISTING if unsquashfs_rc == 0 else "listing failed"),
-        "-lln /tmp/pixelix/install/new.bin": (0, NEW_LISTING),
+        "-lln /data/pixelix/install/new.bin": (0, NEW_LISTING),
         "ps": (0, "  PID USER  VSZ STAT COMMAND\r\n 2001 0  9000 R  /tmp/pixelix/install/mksquashfs /res\r\n"),
-        "ls -l /tmp/pixelix/install/new.bin": (0, "-rw-r--r--    1 0        0          3158016 Dec 20 10:59 x\r\n"),
+        "ls -l /data/pixelix/install/new.bin": (0, "-rw-r--r--    1 0        0          3158016 Dec 20 10:59 x\r\n"),
     }
 
 
@@ -401,7 +408,7 @@ def test_install_dry_run_never_writes(tmp_path: Path) -> None:
     assert all(cmd[:3] == ["adb", "-s", "SER"] for cmd in fake.cmds)
     assert not any(("flash-write" in text) or ("reboot" in text) or ("boot-attempts" in text) for text in texts)
     assert not any(target.startswith("/data") for target in pushes)
-    build = next(text for text in texts if "mksquashfs /res /tmp/pixelix/install/new.bin -comp xz -b 128K -noappend" in text)
+    build = next(text for text in texts if "mksquashfs /res /data/pixelix/install/new.bin -comp xz -b 128K -noappend" in text)
     assert build.endswith(" -e etc/EasyUI.cfg"), "mksquashfs takes all arguments after -e as excludes"
     assert '-p "etc/EasyUI.cfg f 770 1000 1000 cat /tmp/pixelix/install/EasyUI.cfg"' in build
     assert '-p "etc/EasyUI-ulanzi.cfg f 770 1000 1000 cat /tmp/pixelix/install/EasyUI-ulanzi.cfg"' in build
@@ -409,7 +416,7 @@ def test_install_dry_run_never_writes(tmp_path: Path) -> None:
     assert not any(target.startswith("/tmp/pixelix/install/tree") for target in pushes)
     assert texts.index("setprop ctl.stop zkswe") < texts.index("setprop ctl.start zkswe")
     assert "setprop ctl.start hciattach" in texts
-    assert any(text.startswith("rm -rf /tmp/pixelix/install") for text in texts[-4:])
+    assert any(text.startswith("rm -rf /tmp/pixelix/install /data/pixelix/install") for text in texts[-4:])
     assert len(backups) == 1
     assert backups[0].name == "tc002-res-ccc4b2442641-" + backups[0].name.rsplit("-", 1)[1]
     meta = json.loads(backups[0].with_suffix(".json").read_text(encoding="utf-8"))
@@ -456,7 +463,7 @@ def test_restore_checks_hash_before_device(tmp_path: Path) -> None:
 def test_install_flashes_after_push_and_reboots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A real install pushes Pixelix and resets the counter before the flash, then reboots without starting the stock app."""
     responses = device_responses()
-    responses["ls -l /tmp/pixelix/install/new.bin"] = (0, "-rw-r--r-- 1 0 0 3162112 Dec 20 10:59 x\r\n")
+    responses["ls -l /data/pixelix/install/new.bin"] = (0, "-rw-r--r-- 1 0 0 3162112 Dec 20 10:59 x\r\n")
     fake = FakeAdb(make_image(), responses, {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
     synced: list[str | None] = []
     monkeypatch.setattr(tc002_install, "sync_data", lambda serial, data_dir: synced.append(serial) or 0)
@@ -464,7 +471,7 @@ def test_install_flashes_after_push_and_reboots(tmp_path: Path, monkeypatch: pyt
     assert tc002_install.install(tc002_install.Device(None, fake), make_paths(tmp_path), tmp_path / "b", False) == 0
 
     texts = fake.shell_commands()
-    flash = next(i for i, text in enumerate(texts) if "flash-write /tmp/pixelix/install/new.bin /dev/mtd/mtd3" in text)
+    flash = next(i for i, text in enumerate(texts) if "flash-write /data/pixelix/install/new.bin /dev/mtd/mtd3" in text)
     pushes = [cmd[-1] for cmd in fake.cmds if "push" in cmd]
 
     assert synced == [None]
@@ -500,7 +507,7 @@ def test_failed_build_still_recovers(tmp_path: Path) -> None:
         tc002_install.install(tc002_install.Device(None, fake), make_paths(tmp_path), tmp_path / "b", True)
 
     texts = fake.shell_commands()
-    assert texts[-4:] == ["rm -rf /tmp/pixelix/install"] + [f"setprop ctl.start {name}" for name in ("zkdisp", "hciattach", "zkswe")]
+    assert texts[-4:] == RECOVERY
 
 
 def test_recover_retries_failed_steps(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -639,9 +646,9 @@ def real_install(
 @pytest.mark.parametrize(
     "key, response",
     [
-        ("ls -l /tmp/pixelix/install/new.bin", (0, "-rw-r--r-- 1 0 0 8392704 Dec 20 10:59 x\r\n")),
-        ("-lln /tmp/pixelix/install/new.bin", (0, STOCK_LISTING)),
-        ("-lln /tmp/pixelix/install/new.bin", (0, NEW_LISTING.replace("1000/1000              2508", "0/0              2508"))),
+        ("ls -l /data/pixelix/install/new.bin", (0, "-rw-r--r-- 1 0 0 8392704 Dec 20 10:59 x\r\n")),
+        ("-lln /data/pixelix/install/new.bin", (0, STOCK_LISTING)),
+        ("-lln /data/pixelix/install/new.bin", (0, NEW_LISTING.replace("1000/1000              2508", "0/0              2508"))),
     ],
     ids=["too-big", "lacks-entries", "wrong-owner"],
 )
@@ -664,14 +671,14 @@ def test_identical_image_skips_flash(tmp_path: Path, monkeypatch: pytest.MonkeyP
     texts = fake.shell_commands()
 
     assert error is None
-    assert any("flash-verify /tmp/pixelix/install/new.bin /dev/mtd/mtd3" in text for text in texts)
+    assert any("flash-verify /data/pixelix/install/new.bin /dev/mtd/mtd3" in text for text in texts)
     assert not any("flash-write" in text for text in texts)
     assert texts[-1] == "reboot"
 
 
 def test_failed_flash_keeps_apps_stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     """After a failed flash nothing is started, and the hint names the quoted backup path and warns about install and reboot."""
-    responses = {"flash-write": (1, "verification failed"), "ls -l /tmp/pixelix/install/new.bin": (0, "-rw-r--r-- 1 0 0 3162112 x\r\n")}
+    responses = {"flash-write": (1, "verification failed"), "ls -l /data/pixelix/install/new.bin": (0, "-rw-r--r-- 1 0 0 3162112 x\r\n")}
     responses = with_overrides(responses)
     fake, error = real_install(tmp_path, monkeypatch, responses)
     texts = fake.shell_commands()
@@ -680,7 +687,7 @@ def test_failed_flash_keeps_apps_stopped(tmp_path: Path, monkeypatch: pytest.Mon
 
     assert error is not None
     assert not any(text.startswith("setprop ctl.start") or (text == "reboot") for text in texts)
-    assert texts[-1] == "rm -rf /tmp/pixelix/install"
+    assert texts[-1] == "rm -rf /tmp/pixelix/install /data/pixelix/install"
     assert f'restore "{backup_file}"' in err
     assert "--force" not in err
     assert "do not run install again" in err.lower()
@@ -689,7 +696,7 @@ def test_failed_flash_keeps_apps_stopped(tmp_path: Path, monkeypatch: pytest.Mon
 
 def test_interrupted_flash_keeps_apps_stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     """Ctrl+C during the flash gives the restore hint too and starts nothing."""
-    responses = {"ls -l /tmp/pixelix/install/new.bin": (0, "-rw-r--r-- 1 0 0 3162112 Dec 20 x\r\n")}
+    responses = {"ls -l /data/pixelix/install/new.bin": (0, "-rw-r--r-- 1 0 0 3162112 Dec 20 x\r\n")}
     responses = with_overrides(responses)
     fake = FakeAdb(make_image(), responses, {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
     original = fake.__call__
@@ -871,3 +878,53 @@ def test_watch_failure_aborts_the_build(monkeypatch: pytest.MonkeyPatch) -> None
     assert watch.stats.killed
     assert "adb gone" in str(watch.stats.error)
     assert "kill -9 77" in calls
+
+
+def test_image_is_built_in_data(tmp_path: Path) -> None:
+    """The new image is written to /data/pixelix/install, which is removed afterwards with the /tmp folder."""
+    fake = FakeAdb(make_image(), device_responses(), {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
+
+    assert tc002_install.install(tc002_install.Device(None, fake), make_paths(tmp_path), tmp_path / "b", True) == 0
+
+    texts = fake.shell_commands()
+    build = next(i for i, text in enumerate(texts) if "mksquashfs /res" in text)
+    assert "/res /data/pixelix/install/new.bin " in texts[build]
+    assert texts.index("mkdir -p /data/pixelix/install") < build
+    assert texts[-4] == "rm -rf /tmp/pixelix/install /data/pixelix/install"
+
+
+def test_build_needs_space_in_data(tmp_path: Path) -> None:
+    """Without 4.5 MiB free on /data the image is not built and the services run again."""
+    responses = with_overrides({"df /data": (0, "mtd:data 8192 4000 4000 49% /data\r\n")})
+    fake = FakeAdb(make_image(), responses, {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
+
+    with pytest.raises(tc002_install.InstallError, match="/data"):
+        tc002_install.install(tc002_install.Device(None, fake), make_paths(tmp_path), tmp_path / "b", True)
+
+    texts = fake.shell_commands()
+    assert not any("mksquashfs /res" in text for text in texts)
+    assert texts[-4:] == RECOVERY
+
+
+def test_build_refused_below_8_mib(tmp_path: Path) -> None:
+    """The memory limit of the build is 8 MiB: 8000 KiB before the build refuse it."""
+    fake = FakeAdb(make_image(), device_responses(mem_available_kib=8000), {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
+
+    with pytest.raises(tc002_install.InstallError, match="MemAvailable"):
+        tc002_install.install(tc002_install.Device(None, fake), make_paths(tmp_path), tmp_path / "b", True)
+
+    assert not any("mksquashfs /res" in text for text in fake.shell_commands())
+
+
+def test_restore_needs_memory(tmp_path: Path) -> None:
+    """With less than 16 MiB MemAvailable the backup is not pushed, nothing is written and the services run again."""
+    fake = FakeAdb(make_image(), device_responses(mem_available_kib=12000))
+
+    with pytest.raises(tc002_install.InstallError, match="Not enough memory"):
+        tc002_install.restore(tc002_install.Device(None, fake), make_paths(tmp_path), make_backup(tmp_path), False, False)
+
+    texts = fake.shell_commands()
+    assert texts.index("setprop ctl.stop zkdisp") < texts.index("cat /proc/meminfo")
+    assert not any(cmd[-1].endswith("res.bin") for cmd in fake.cmds if "push" in cmd)
+    assert not any("flash-write" in text for text in texts)
+    assert texts[-1] == "setprop ctl.start zkswe"

@@ -30,9 +30,13 @@ Build: /tmp is a RAM disk on a device with 36 MB RAM, therefore nothing of
 res is extracted there. mksquashfs reads the mounted /res, excludes
 EasyUI.cfg (and an old bootstrap library) and adds the changed files as pseudo
 files from small staged copies, with the owner and permissions of the stock
-files. A memory watch over a second adb shell kills mksquashfs if
-MemAvailable gets too low. Whatever fails, the install folder is removed and
-the apps are started again.
+files, and writes the image to /data/pixelix/install (flash), because adbd
+needs about 8 MiB of free RAM to open a shell. The stock app, zkdisp and
+hciattach are stopped meanwhile. A memory watch over a second adb shell kills
+mksquashfs if MemAvailable drops below 8 MiB or can not be read. Before a
+flash, whatever fails, the install folders are removed and the services are
+started again; after a flash started, the services stay stopped and the
+restore command is printed.
 
 Only USB adb is supported. Nothing on the device is written outside
 /tmp/pixelix/install, /data/pixelix and, without --dry-run, the res partition;
@@ -86,6 +90,7 @@ from tc002_device import (
     MemoryWatch,
     check_device,
     mtd_device,
+    parse_meminfo_kib,
     recover_device,
     stop_apps,
     tmp_free_kib,
@@ -157,8 +162,19 @@ _TOOLS_DIR: Path = _ROOT_DIR / ".pio" / "tc002-tools"
 # Default folder of the backups on the PC (outside of the repository).
 _DEFAULT_BACKUP_DIR: Path = Path.home() / "pixelix-tc002-backups"
 
-# The new res image on the device.
-_NEW_IMAGE: str = f"{INSTALL_DIR}/new.bin"
+# Folder of the new res image on the device: /data (flash), because the image in the RAM disk /tmp leaves too
+# little memory for adbd during the build.
+_DATA_INSTALL_DIR: str = "/data/pixelix/install"
+_NEW_IMAGE: str = f"{_DATA_INSTALL_DIR}/new.bin"
+
+# Free space in KiB, which /data needs for the new image (estimate 4 MiB plus 512 KiB).
+_IMAGE_SPACE_KIB: int = 4096 + 512
+
+# Both install folders, removed after every install, backup, update and restore.
+_INSTALL_DIRS: str = f"{INSTALL_DIR} {_DATA_INSTALL_DIR}"
+
+# MemAvailable in KiB, which a restore needs before the 8 MiB backup is pushed to /tmp.
+_RESTORE_MEM_KIB: int = 8192 + (RES_SIZE // 1024)
 
 # Program copy of the developer run script (tc002_run.py) on the device.
 _RUN_SCRIPT_PROGRAM: str = "/tmp/pixelix/program"
@@ -177,8 +193,8 @@ _REQUIRED_ENTRIES: tuple[str, ...] = (STOCK_LIB_ENTRY, BOOT_LIB_ENTRY, FALLBACK_
 # Options of mksquashfs, sized for the 36 MB RAM of the TC002 (4M is the smallest -mem).
 _MKSQUASHFS_OPTIONS: str = "-comp xz -b 128K -noappend -processors 1 -mem 4M -no-progress"
 
-# mksquashfs is killed if MemAvailable drops below this value in KiB, so adbd keeps working.
-_MEM_AVAILABLE_LIMIT_KIB: int = 6144
+# mksquashfs is killed if MemAvailable drops below this value in KiB; adbd needs about 8 MiB to open a shell.
+_MEM_AVAILABLE_LIMIT_KIB: int = 8192
 
 # Exit codes.
 _EXIT_OK: int = 0
@@ -273,7 +289,7 @@ def cleanup(device: Device) -> None:
     Returns:
         None.
     """
-    device.shell_rc(f"rm -rf {INSTALL_DIR}")
+    device.shell_rc(f"rm -rf {_INSTALL_DIRS}")
 
 
 def _recover(device: Device) -> None:
@@ -285,7 +301,7 @@ def _recover(device: Device) -> None:
     Returns:
         None.
     """
-    failed = recover_device(device, INSTALL_DIR)
+    failed = recover_device(device, _INSTALL_DIRS)
 
     if failed:
         print(
@@ -465,7 +481,7 @@ def _run_mksquashfs(device: Device, command: str) -> None:
 def build_image(device: Device, files: LocalFiles, backup_info: Backup, mtd: str) -> NewImage:
     """Build the new res image from the mounted /res plus the staged files and check it.
 
-    Nothing of res is extracted: /tmp holds only the new image and the small staged files.
+    Nothing of res is extracted: /tmp holds only the small staged files, the new image is written to /data.
 
     Args:
         device: The device.
@@ -479,7 +495,14 @@ def build_image(device: Device, files: LocalFiles, backup_info: Backup, mtd: str
     Raises:
         InstallError: The image could not be built or is not fine.
     """
+    free_kib = parse_df_free_kib(device.shell(f"df {_DATA_MOUNT}"), _DATA_MOUNT)
+    print(f"{_DATA_MOUNT}: {free_kib} KiB free before the build, {_IMAGE_SPACE_KIB} KiB needed for the new image.")
+
+    if (free_kib is None) or (free_kib < _IMAGE_SPACE_KIB):
+        raise InstallError(f"Not enough free space on {_DATA_MOUNT} for the new image: {free_kib} KiB free, {_IMAGE_SPACE_KIB} KiB needed.")
+
     options = _stage_files(device, files, backup_info)
+    device.check(f"mkdir -p {_DATA_INSTALL_DIR}", "Creating the image folder")
     _run_mksquashfs(device, f"{DEVICE_MKSQUASHFS} /res {_NEW_IMAGE} {_MKSQUASHFS_OPTIONS} {' '.join(options)}")
     size = parse_ls_size(device.shell(f"ls -l {_NEW_IMAGE}").strip())
 
@@ -681,9 +704,14 @@ def _flash_backup(device: Device, backup_file: Path, sha256: str, flash: FlashSt
     """
     image = f"{INSTALL_DIR}/res.bin"
     free_kib = tmp_free_kib(device)
+    available_kib = parse_meminfo_kib(device.shell("cat /proc/meminfo"), "MemAvailable")
 
     if free_kib < (RES_SIZE // 1024) + TMP_RESERVE_KIB:
         raise InstallError(f"Not enough free space in /tmp: {free_kib} KiB.")
+
+    # The backup in the RAM disk must leave adbd about 8 MiB.
+    if (available_kib is None) or (available_kib < _RESTORE_MEM_KIB):
+        raise InstallError(f"Not enough memory for the restore: MemAvailable {available_kib} KiB, {_RESTORE_MEM_KIB} KiB needed.")
 
     device.push(backup_file, image)
     mtd = mtd_device(device)
@@ -742,7 +770,7 @@ def restore(device: Device, files: LocalFiles, backup_file: Path, force: bool, w
     flash = FlashState(hint=_restore_command(backup_file, force))
 
     try:
-        stop_apps(device)
+        stop_apps(device, True)
         prepare_install_dir(device, files, False)
         _flash_backup(device, backup_file, sha256, flash)
 

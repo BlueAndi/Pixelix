@@ -81,7 +81,7 @@ _RECOVER_ATTEMPTS: int = 3
 _RECOVER_DELAY_S: float = 2.0
 
 # Distance in seconds of the memory samples while a command runs.
-_WATCH_INTERVAL_S: float = 1.0
+_WATCH_INTERVAL_S: float = 2.0
 
 # Marker of the exit code in the output of a shell command.
 _RC_MARKER: str = "__RC__"
