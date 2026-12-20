@@ -182,11 +182,20 @@ public:
 
     /**
      * Finish the update after the archive was read completely: remove stale files
-     * and write the new manifest.
+     * and write the new manifest. It fails and changes nothing while a file is open.
      *
      * @return If successful, it returns true otherwise false.
      */
     bool finish();
+
+    /**
+     * Abort a failed merge: close the open file and remove its temporary file.
+     * The caller must call it whenever the reader or a sink call failed.
+     * Note: begin() removed the old manifest, so after a failed merge the stale
+     * information of the previous manifest is lost. Stale files may remain,
+     * which is harmless. Files which were completed before are already replaced.
+     */
+    void abort();
 
     /**
      * Create a directory.
@@ -232,6 +241,7 @@ private:
     std::string              m_manifest;       /**< Buffered new manifest */
     bool                     m_hasManifest;    /**< Was a new manifest received? */
     bool                     m_isManifestOpen; /**< Is the current entry the manifest? */
+    bool                     m_isFileOpen;     /**< Is a temporary file open? */
     std::string              m_tmpPath;        /**< Temporary path of the current file */
     std::string              m_finalPath;      /**< Final path of the current file */
 

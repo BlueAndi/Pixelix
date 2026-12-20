@@ -65,6 +65,7 @@ public:
         files(),
         dirs(),
         renames(),
+        removes(),
         writing(),
         isWriting(false)
     {
@@ -112,6 +113,7 @@ public:
 
     bool remove(const std::string& path) final
     {
+        removes.push_back(path);
         files.erase(path);
         return true;
     }
@@ -132,6 +134,7 @@ public:
     std::map<std::string, std::string> files;     /**< Path to content */
     std::vector<std::string>           dirs;      /**< Created directories */
     std::vector<std::string>           renames;   /**< Rename targets in order */
+    std::vector<std::string>           removes;   /**< Removed paths */
     std::string                        writing;   /**< File being written */
     bool                               isWriting; /**< Is a file open? */
 };
@@ -146,7 +149,9 @@ typedef std::pair<std::string, std::string> ArchiveFile;
 static void testMergeOverwritesAndKeepsState();
 static void testMergeRemovesStaleFiles();
 static void testManifestWrittenLast();
-static void testTruncatedArchiveLeavesDataUnchanged();
+static void testTruncatedInFirstFileLeavesDataUnchanged();
+static void testTruncatedAfterFirstFileReplacesOnlyCompleteFiles();
+static void testAbortRemovesTmp();
 static void testNoOldManifest();
 static void testStaleKeyWithDotDotIsNotRemoved();
 
@@ -173,7 +178,9 @@ void runDataMergerTests()
     RUN_TEST(testMergeOverwritesAndKeepsState);
     RUN_TEST(testMergeRemovesStaleFiles);
     RUN_TEST(testManifestWrittenLast);
-    RUN_TEST(testTruncatedArchiveLeavesDataUnchanged);
+    RUN_TEST(testTruncatedInFirstFileLeavesDataUnchanged);
+    RUN_TEST(testTruncatedAfterFirstFileReplacesOnlyCompleteFiles);
+    RUN_TEST(testAbortRemovesTmp);
     RUN_TEST(testNoOldManifest);
     RUN_TEST(testStaleKeyWithDotDotIsNotRemoved);
 }
@@ -345,20 +352,25 @@ static void testManifestWrittenLast()
 
     TEST_ASSERT_EQUAL_UINT32(3U, static_cast<uint32_t>(ops.renames.size()));
     TEST_ASSERT_EQUAL_STRING("/data/pixelix/data.manifest", ops.renames.back().c_str());
+    TEST_ASSERT_EQUAL_STRING(makeManifest({ "a.txt", "b.txt" }).c_str(), ops.files["/data/pixelix/data.manifest"].c_str());
 }
 
 /**
- * A truncated archive changes nothing except the removed old manifest.
+ * A truncation inside the first file changes nothing except the removed old
+ * manifest and the temporary file.
  */
-static void testTruncatedArchiveLeavesDataUnchanged()
+static void testTruncatedInFirstFileLeavesDataUnchanged()
 {
     FakeFileOps ops;
 
-    ops.files["/data/pixelix/data/a.txt"]    = "old";
-    ops.files["/data/pixelix/data/old.js"]   = "old";
-    ops.files["/data/pixelix/data.manifest"] = makeManifest({ "a.txt", "old.js" });
+    ops.files["/data/pixelix/data/a.txt"]       = "old";
+    ops.files["/data/pixelix/data/old.js"]      = "old";
+    ops.files["/data/pixelix/data.manifest"]    = makeManifest({ "a.txt", "old.js" });
 
-    const std::string archive                = makeArchive({ "a.txt" }, { { "data/a.txt", std::string(1000U, 'n') }, { "data/b.txt", "b" } });
+    std::map<std::string, std::string> expected = ops.files;
+    expected.erase("/data/pixelix/data.manifest");
+
+    const std::string archive = makeArchive({ "a.txt" }, { { "data/a.txt", std::string(1000U, 'n') }, { "data/b.txt", "b" } });
     DataMerger        merger(ops, WORK);
     TarReader         reader;
 
@@ -368,10 +380,56 @@ static void testTruncatedArchiveLeavesDataUnchanged()
     TEST_ASSERT_FALSE(reader.isComplete());
 
     /* finish() is not called. */
-    TEST_ASSERT_EQUAL_STRING("old", ops.files["/data/pixelix/data/a.txt"].c_str());
-    TEST_ASSERT_EQUAL_STRING("old", ops.files["/data/pixelix/data/old.js"].c_str());
+    ops.files.erase("/data/pixelix/data/a.txt.tmp");
+    TEST_ASSERT_TRUE(expected == ops.files);
+}
+
+/**
+ * Files are replaced one by one: complete files are in place, the rest is untouched.
+ */
+static void testTruncatedAfterFirstFileReplacesOnlyCompleteFiles()
+{
+    FakeFileOps ops;
+
+    ops.files["/data/pixelix/data/a.txt"]    = "old";
+    ops.files["/data/pixelix/data/b.txt"]    = "old";
+    ops.files["/data/pixelix/data.manifest"] = makeManifest({ "a.txt", "b.txt" });
+
+    const std::string archive                = makeArchive({ "a.txt", "b.txt" }, { { "data/a.txt", "new" }, { "data/b.txt", std::string(1000U, 'n') } });
+    DataMerger        merger(ops, WORK);
+    TarReader         reader;
+
+    TEST_ASSERT_TRUE(merger.begin());
+    reader.begin(merger);
+    TEST_ASSERT_TRUE(feed(reader, archive, 1024U + 512U + 100U));
+    TEST_ASSERT_FALSE(reader.isComplete());
+
+    TEST_ASSERT_EQUAL_STRING("new", ops.files["/data/pixelix/data/a.txt"].c_str());
+    TEST_ASSERT_EQUAL_STRING("old", ops.files["/data/pixelix/data/b.txt"].c_str());
     TEST_ASSERT_TRUE(ops.files.end() == ops.files.find("/data/pixelix/data.manifest"));
-    TEST_ASSERT_TRUE(ops.files.end() == ops.files.find("/data/pixelix/data/b.txt"));
+    TEST_ASSERT_FALSE(merger.finish());
+}
+
+/**
+ * An abort closes the open file and removes the temporary file.
+ */
+static void testAbortRemovesTmp()
+{
+    FakeFileOps ops;
+    DataMerger  merger(ops, WORK);
+    const char  content[] = "abc";
+
+    TEST_ASSERT_TRUE(merger.begin());
+    TEST_ASSERT_TRUE(merger.onFileBegin("data/a.txt", 10U));
+    TEST_ASSERT_TRUE(merger.onFileData(reinterpret_cast<const uint8_t*>(content), 3U));
+    TEST_ASSERT_TRUE(ops.isWriting);
+    TEST_ASSERT_FALSE(merger.finish());
+
+    merger.abort();
+
+    TEST_ASSERT_FALSE(ops.isWriting);
+    TEST_ASSERT_TRUE(ops.files.end() == ops.files.find("/data/pixelix/data/a.txt.tmp"));
+    TEST_ASSERT_TRUE(ops.files.end() == ops.files.find("/data/pixelix/data/a.txt"));
 }
 
 /**
@@ -403,5 +461,10 @@ static void testStaleKeyWithDotDotIsNotRemoved()
     TEST_ASSERT_TRUE(applyArchive(ops, makeArchive({ "a.txt" }, { { "data/a.txt", "new" } })));
 
     TEST_ASSERT_TRUE(ops.files.end() != ops.files.find("/data/pixelix/data/../victim.txt"));
+    for (size_t i = 0U; i < ops.removes.size(); ++i)
+    {
+        TEST_ASSERT_TRUE(std::string::npos == ops.removes[i].find(".."));
+        TEST_ASSERT_TRUE(std::string::npos == ops.removes[i].find("abs.txt"));
+    }
     TEST_ASSERT_TRUE(ops.files.end() == ops.files.find("/data/pixelix/data/old.js"));
 }

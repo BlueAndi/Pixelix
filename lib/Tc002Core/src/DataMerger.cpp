@@ -57,10 +57,10 @@
  *****************************************************************************/
 
 /** Name of the manifest entry in the archive. */
-static const char* MANIFEST_NAME = "data.manifest";
+static const char* const MANIFEST_NAME = "data.manifest";
 
 /** Suffix of temporary files. */
-static const char* TMP_SUFFIX    = ".tmp";
+static const char* const TMP_SUFFIX    = ".tmp";
 
 /******************************************************************************
  * Public Methods
@@ -74,6 +74,7 @@ DataMerger::DataMerger(IFileOps& ops, const std::string& workDir) :
     m_manifest(),
     m_hasManifest(false),
     m_isManifestOpen(false),
+    m_isFileOpen(false),
     m_tmpPath(),
     m_finalPath()
 {
@@ -88,6 +89,7 @@ bool DataMerger::begin()
     m_manifest.clear();
     m_hasManifest    = false;
     m_isManifestOpen = false;
+    m_isFileOpen     = false;
 
     /* A missing or invalid manifest means there are no old keys. */
     if (true == m_ops.readText(manifestPath, text))
@@ -103,7 +105,7 @@ bool DataMerger::begin()
 
 bool DataMerger::finish()
 {
-    bool                     isOk = m_hasManifest;
+    bool                     isOk = ((true == m_hasManifest) && (false == m_isFileOpen) && (false == m_isManifestOpen));
     std::vector<std::string> newKeys;
 
     if ((true == isOk) && (false == ManifestKeys::parse(m_manifest.c_str(), m_manifest.size(), newKeys)))
@@ -176,6 +178,11 @@ bool DataMerger::onFileBegin(const std::string& path, uint32_t size)
         {
             isOk = m_ops.openWrite(m_tmpPath);
         }
+
+        if (true == isOk)
+        {
+            m_isFileOpen = true;
+        }
     }
 
     return isOk;
@@ -219,10 +226,30 @@ bool DataMerger::onFileEnd()
     }
     else
     {
-        isOk = m_ops.closeWrite() && m_ops.rename(m_tmpPath, m_finalPath);
+        m_isFileOpen = false;
+        isOk         = m_ops.closeWrite();
+
+        if (true == isOk)
+        {
+            isOk = m_ops.rename(m_tmpPath, m_finalPath);
+        }
     }
 
     return isOk;
+}
+
+void DataMerger::abort()
+{
+    if (true == m_isFileOpen)
+    {
+        m_isFileOpen = false;
+        (void)m_ops.closeWrite();
+        (void)m_ops.remove(m_tmpPath);
+    }
+
+    m_isManifestOpen = false;
+    m_hasManifest    = false;
+    m_manifest.clear();
 }
 
 /******************************************************************************
