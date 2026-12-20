@@ -511,7 +511,7 @@ void LinuxFileOps::logFailure(const char* format, ...)
         va_list args;
 
         va_start(args, format);
-        (void)vsnprintf(line, sizeof(line), format, args);
+        (void)vsnprintf(line, sizeof(line), format, args); /* NOLINT(clang-analyzer-valist.Uninitialized) */
         va_end(args);
 
         logFunc(line);

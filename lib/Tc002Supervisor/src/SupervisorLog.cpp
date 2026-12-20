@@ -121,7 +121,7 @@ void SupervisorLog::write(const char* format, ...)
         int     text = 0;
 
         va_start(args, format);
-        text = vsnprintf(&line[prefix], sizeof(line) - static_cast<size_t>(prefix), format, args);
+        text = vsnprintf(&line[prefix], sizeof(line) - static_cast<size_t>(prefix), format, args); /* NOLINT(clang-analyzer-valist.Uninitialized) */
         va_end(args);
 
         if (0 < text)
