@@ -432,16 +432,19 @@ public:
     bool exists(const char* path)
     {
         std::string fullPath = buildPath(path);
-        bool        itExists = false;
-        FILE*       fd       = fopen(fullPath.c_str(), "rb");
+        struct stat info;
 
-        if (nullptr != fd)
+        /* Some hosts don't find a directory with a trailing separator. */
+        while ((1U < fullPath.length()) &&
+               ('/' == fullPath[fullPath.length() - 1U]))
         {
-            itExists = true;
-            fclose(fd);
+            fullPath.pop_back();
         }
 
-        return itExists;
+        /* stat() covers files and directories on all hosts. Opening the path
+         * as file fails for a directory on Windows.
+         */
+        return (0 == stat(fullPath.c_str(), &info));
     }
 
     bool exists(const String& path)

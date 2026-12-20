@@ -55,6 +55,11 @@
 
 static void testCreateDirectories(void);
 static void testCreateDirectoriesLongPath(void);
+static void testCreateDirectoriesTwice(void);
+static void testCreateDirectoriesLongNestedPath(void);
+static void testCreateDirectoriesEmptyPath(void);
+static void testCreateDirectoriesTrailingSlash(void);
+static void testCreateDirectoriesNoLeadingSlash(void);
 static void removeTestDirectories(void);
 
 /******************************************************************************
@@ -106,6 +111,11 @@ extern int main(int argc, char** argv)
 
     RUN_TEST(testCreateDirectories);
     RUN_TEST(testCreateDirectoriesLongPath);
+    RUN_TEST(testCreateDirectoriesTwice);
+    RUN_TEST(testCreateDirectoriesLongNestedPath);
+    RUN_TEST(testCreateDirectoriesEmptyPath);
+    RUN_TEST(testCreateDirectoriesTrailingSlash);
+    RUN_TEST(testCreateDirectoriesNoLeadingSlash);
 
     return UNITY_END();
 }
@@ -163,6 +173,89 @@ static void testCreateDirectoriesLongPath(void)
     }
 
     TEST_ASSERT_TRUE(FileUtil::createDirectories(path, gFs));
+}
+
+/**
+ * Test the creation of directories, which exist already. The filesystem
+ * must report an existing directory, otherwise the creation fails.
+ */
+static void testCreateDirectoriesTwice(void)
+{
+    String path  = TEST_SUBSUB_DIR;
+
+    path        += "/file.txt";
+
+    TEST_ASSERT_TRUE(FileUtil::createDirectories(path, gFs));
+    TEST_ASSERT_TRUE(gFs.exists(TEST_SUBSUB_DIR));
+    TEST_ASSERT_TRUE(gFs.exists(TEST_DIR));
+
+    /* A trailing separator must not matter. */
+    TEST_ASSERT_TRUE(gFs.exists(String(TEST_DIR) + "/"));
+
+    TEST_ASSERT_TRUE(FileUtil::createDirectories(path, gFs));
+    TEST_ASSERT_TRUE(gFs.rmdir(TEST_SUBSUB_DIR));
+    TEST_ASSERT_TRUE(gFs.rmdir(TEST_SUB_DIR));
+    TEST_ASSERT_TRUE(gFs.rmdir(TEST_DIR));
+
+    TEST_ASSERT_FALSE(gFs.exists(TEST_DIR));
+}
+
+/**
+ * Test a nested path, whose directory name is longer than 255 characters.
+ * No filesystem supports such a name, therefore the creation fails, but the
+ * function must return.
+ */
+static void testCreateDirectoriesLongNestedPath(void)
+{
+    const size_t NAME_LENGTH = 300U;
+    String       path        = "/";
+
+    while (NAME_LENGTH >= path.length())
+    {
+        path += "a";
+    }
+
+    path += "/f";
+
+    TEST_ASSERT_FALSE(FileUtil::createDirectories(path, gFs));
+}
+
+/**
+ * Test an empty path. There is nothing to create.
+ */
+static void testCreateDirectoriesEmptyPath(void)
+{
+    TEST_ASSERT_TRUE(FileUtil::createDirectories("", gFs));
+}
+
+/**
+ * Test a path with a trailing slash. All directories of it are created.
+ */
+static void testCreateDirectoriesTrailingSlash(void)
+{
+    String path  = TEST_SUB_DIR;
+
+    path        += "/";
+
+    TEST_ASSERT_TRUE(FileUtil::createDirectories(path, gFs));
+    TEST_ASSERT_TRUE(gFs.rmdir(TEST_SUB_DIR)); /* Exists, if it can be removed. */
+    TEST_ASSERT_TRUE(gFs.rmdir(TEST_DIR));
+}
+
+/**
+ * Test a path without a leading slash. The directories are created relative
+ * to the filesystem root.
+ */
+static void testCreateDirectoriesNoLeadingSlash(void)
+{
+    /* Skip the leading slash. */
+    String path  = &TEST_SUB_DIR[1];
+
+    path        += "/file.txt";
+
+    TEST_ASSERT_TRUE(FileUtil::createDirectories(path, gFs));
+    TEST_ASSERT_TRUE(gFs.rmdir(TEST_SUB_DIR)); /* Exists, if it can be removed. */
+    TEST_ASSERT_TRUE(gFs.rmdir(TEST_DIR));
 }
 
 /**
