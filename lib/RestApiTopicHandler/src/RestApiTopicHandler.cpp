@@ -194,11 +194,26 @@ void RestApiTopicHandler::webReqHandler(AsyncWebServerRequest* request, TopicMet
     PsramJsonDocument jsonDoc(JSON_DOC_SIZE);
     JsonObject        dataObj        = jsonDoc.createNestedObject("data");
     uint32_t          httpStatusCode = HttpStatus::STATUS_CODE_OK;
+    char*             body           = nullptr;
+    UploadState*      uploadState    = nullptr;
+    bool              isFileConsumed = false;
 
     if ((nullptr == request) ||
         (nullptr == topicMetaData))
     {
         return;
+    }
+
+    /* The temporary object is the upload state of a multipart request,
+     * otherwise the body buffer. See UploadState.
+     */
+    if (true == request->multipart())
+    {
+        uploadState = getUploadState(request);
+    }
+    else
+    {
+        body = static_cast<char*>(request->_tempObject);
     }
 
     if ((HTTP_GET == request->method()) &&
@@ -241,7 +256,7 @@ void RestApiTopicHandler::webReqHandler(AsyncWebServerRequest* request, TopicMet
      * exceeds the maximum allowed, the temporary object will be nullptr.
      */
     else if ((true == request->contentType().startsWith("application/json")) &&
-             (nullptr == request->_tempObject))
+             (nullptr == body))
     {
         LOG_WARNING("Body length exceeds maximum allowed.");
 
@@ -264,14 +279,14 @@ void RestApiTopicHandler::webReqHandler(AsyncWebServerRequest* request, TopicMet
         bool              isPayloadTooLarge = false;
 
         /* JSON in the body has higher priority than the HTTP parameters! */
-        if (nullptr == request->_tempObject)
+        if (nullptr == body)
         {
             /* Topic data is in the HTTP parameters and needs to be converted to JSON. */
             par2Json(jsonDocPar, request);
         }
         else
         {
-            DeserializationError error = deserializeJson(jsonDocPar, static_cast<char*>(request->_tempObject));
+            DeserializationError error = deserializeJson(jsonDocPar, body);
 
             if (DeserializationError::NoMemory == error)
             {
@@ -294,10 +309,11 @@ void RestApiTopicHandler::webReqHandler(AsyncWebServerRequest* request, TopicMet
         }
 
         /* Add uploaded file */
-        if ((false == topicMetaData->isUploadError) &&
-            (false == topicMetaData->fullPath.isEmpty()))
+        if ((nullptr != uploadState) &&
+            (false == uploadState->isUploadError) &&
+            ('\0' != uploadState->fullPath[0]))
         {
-            jsonDocPar["fullPath"] = topicMetaData->fullPath;
+            jsonDocPar["fullPath"] = static_cast<const char*>(uploadState->fullPath);
         }
 
         if (true == jsonDocPar.overflowed())
@@ -345,14 +361,8 @@ void RestApiTopicHandler::webReqHandler(AsyncWebServerRequest* request, TopicMet
             {
                 jsonDoc["status"] = "ok";
                 httpStatusCode    = HttpStatus::STATUS_CODE_OK;
+                isFileConsumed    = true;
             }
-        }
-
-        /* If a file is available and the request failed, it will be removed now. */
-        if ((HttpStatus::STATUS_CODE_OK != httpStatusCode) &&
-            (false == topicMetaData->fullPath.isEmpty()))
-        {
-            (void)FILESYSTEM.remove(topicMetaData->fullPath);
         }
     }
     else
@@ -364,25 +374,29 @@ void RestApiTopicHandler::webReqHandler(AsyncWebServerRequest* request, TopicMet
         httpStatusCode = HttpStatus::STATUS_CODE_NOT_FOUND;
     }
 
-    /* The body buffer is released on every path, otherwise it would leak for
-     * a request which is rejected before the body is parsed. It is allocated
-     * with malloc(), because the web server releases it with free() if this
-     * handler is not called.
+    /* A uploaded file, which the topic didn't consume, is removed. This covers
+     * a failed request as well as a request, which is no POST.
+     */
+    if (false == isFileConsumed)
+    {
+        discardUpload(request);
+    }
+
+    /* The body buffer or the upload state is released on every path, otherwise
+     * it would leak for a request which is rejected before the body is parsed.
+     * It is allocated with malloc(), because the web server releases it with
+     * free() if this handler is not called.
      */
     free(request->_tempObject);
-    request->_tempObject         = nullptr;
-
-    /* The upload result belongs to this request only, a later request to the
-     * same topic must not see the file of this one.
-     */
-    topicMetaData->isUploadError = false;
-    topicMetaData->fullPath.clear();
+    request->_tempObject = nullptr;
 
     RestUtil::sendJsonRsp(request, jsonDoc, httpStatusCode);
 }
 
 void RestApiTopicHandler::uploadHandler(AsyncWebServerRequest* request, const String& filename, size_t index, uint8_t* data, size_t len, bool final, TopicMetaData* topicMetaData)
 {
+    UploadState* uploadState = nullptr;
+
     if ((nullptr == request) ||
         (nullptr == topicMetaData))
     {
@@ -396,31 +410,63 @@ void RestApiTopicHandler::uploadHandler(AsyncWebServerRequest* request, const St
          * body, which is before the authentication middleware of the route runs.
          * Therefore the credentials must be checked here, otherwise an
          * unauthenticated client could write files. An unauthorized upload
-         * neither touches the topic meta data, which may belong to an upload
-         * of another request, nor opens a file. Its further chunks are ignored,
-         * because no file is open for this request. The authentication
-         * middleware responds after the body.
+         * neither creates an upload state nor opens a file. Its further chunks
+         * are ignored, because no file is open for this request. The
+         * authentication middleware responds after the body.
          */
         if (false == RestUtil::isAuthorized(request, topicMetaData->webLoginUser, topicMetaData->webLoginPassword))
         {
             LOG_WARNING("Upload of %s rejected, not authorized.", filename.c_str());
         }
+        /* Only one file per request is supported. */
+        else if (nullptr != request->_tempObject)
+        {
+            LOG_WARNING("Upload of %s rejected, only one file per request.", filename.c_str());
+        }
         else
         {
-            startUpload(request, filename, topicMetaData);
+            /* Allocated with malloc(), because the web server releases the
+             * temporary object with free(), if the request handler is not called.
+             */
+            uploadState = static_cast<UploadState*>(malloc(sizeof(UploadState)));
+
+            if (nullptr == uploadState)
+            {
+                LOG_ERROR("Upload of %s aborted. Out of memory.", filename.c_str());
+            }
+            else
+            {
+                uploadState->isUploadError = false;
+                uploadState->fullPath[0]   = '\0';
+                request->_tempObject       = uploadState;
+
+                /* If the client disconnects before the request handler runs,
+                 * the partial file is removed. After the request handler the
+                 * upload state is gone and the callback does nothing.
+                 */
+                request->onDisconnect(
+                    [request]() {
+                        discardUpload(request);
+                    });
+
+                startUpload(request, filename, topicMetaData, *uploadState);
+            }
         }
     }
 
+    uploadState = getUploadState(request);
+
     /* Only a file, which was opened for an authorized request, is written. */
-    if ((false == topicMetaData->isUploadError) &&
+    if ((nullptr != uploadState) &&
+        (false == uploadState->isUploadError) &&
         (true == request->_tempFile))
     {
         if (len != request->_tempFile.write(data, len))
         {
             LOG_ERROR("Less data written, upload aborted.");
-            topicMetaData->isUploadError = true;
-            topicMetaData->fullPath.clear();
-            request->_tempFile.close();
+
+            /* The partial file is useless, it is closed and removed. */
+            discardUpload(request);
         }
         /* Upload finished? */
         else if (true == final)
@@ -437,11 +483,12 @@ void RestApiTopicHandler::uploadHandler(AsyncWebServerRequest* request, const St
     }
 }
 
-void RestApiTopicHandler::startUpload(AsyncWebServerRequest* request, const String& filename, TopicMetaData* topicMetaData)
+void RestApiTopicHandler::startUpload(AsyncWebServerRequest* request, const String& filename, TopicMetaData* topicMetaData, UploadState& uploadState)
 {
     const AsyncWebHeader* headerXFileSize = request->getHeader("X-File-Size");
     size_t                fileSize        = request->contentLength();
     size_t                fileSystemSpace = FILESYSTEM.totalBytes() - FILESYSTEM.usedBytes();
+    String                fullPath;
 
     /* File size available? */
     if (nullptr != headerXFileSize)
@@ -454,45 +501,95 @@ void RestApiTopicHandler::startUpload(AsyncWebServerRequest* request, const Stri
         }
     }
 
+    uploadState.isUploadError = true;
+    uploadState.fullPath[0]   = '\0';
+
     if (fileSystemSpace <= fileSize)
     {
         LOG_WARNING("Upload of %s aborted. Not enough space.", filename.c_str());
-        topicMetaData->isUploadError = true;
-        topicMetaData->fullPath.clear();
     }
     else
     {
         LOG_INFO("Upload of %s (%d bytes) starts.", filename.c_str(), fileSize);
-        topicMetaData->isUploadError = false;
-        topicMetaData->fullPath.clear();
 
         /* Ask plugin, whether the upload is allowed or not. */
         if ((nullptr == topicMetaData->uploadReqFunc) ||
-            (false == topicMetaData->uploadReqFunc(topicMetaData->topic, filename, topicMetaData->fullPath)))
+            (false == topicMetaData->uploadReqFunc(topicMetaData->topic, filename, fullPath)))
         {
             LOG_WARNING("Upload not supported by %s.", topicMetaData->entityId.c_str());
-            topicMetaData->isUploadError = true;
-            topicMetaData->fullPath.clear();
+        }
+        else if (UPLOAD_FULL_PATH_SIZE <= fullPath.length())
+        {
+            LOG_WARNING("Upload of %s aborted. Path too long.", filename.c_str());
         }
         else
         {
             /* Create a new file and overwrite a existing one. */
-            request->_tempFile = FILESYSTEM.open(topicMetaData->fullPath, "w");
+            request->_tempFile = FILESYSTEM.open(fullPath, "w");
 
             if (false == request->_tempFile)
             {
-                LOG_ERROR("Couldn't create file: %s", topicMetaData->fullPath.c_str());
-                topicMetaData->isUploadError = true;
-                topicMetaData->fullPath.clear();
+                LOG_ERROR("Couldn't create file: %s", fullPath.c_str());
+            }
+            else
+            {
+                /* The length was checked before, therefore the path fits including the termination. */
+                (void)memcpy(uploadState.fullPath, fullPath.c_str(), fullPath.length() + 1U);
+                uploadState.isUploadError = false;
             }
         }
     }
 }
 
+RestApiTopicHandler::UploadState* RestApiTopicHandler::getUploadState(AsyncWebServerRequest* request)
+{
+    UploadState* uploadState = nullptr;
+
+    /* Only a multipart request carries an upload state, see UploadState. */
+    if ((nullptr != request) &&
+        (true == request->multipart()))
+    {
+        uploadState = static_cast<UploadState*>(request->_tempObject);
+    }
+
+    return uploadState;
+}
+
+void RestApiTopicHandler::discardUpload(AsyncWebServerRequest* request)
+{
+    UploadState* uploadState = getUploadState(request);
+
+    if (nullptr != uploadState)
+    {
+        /* A open file can't be removed on every filesystem. */
+        if (true == request->_tempFile)
+        {
+            request->_tempFile.close();
+        }
+
+        if ('\0' != uploadState->fullPath[0])
+        {
+            if (false == FILESYSTEM.remove(uploadState->fullPath))
+            {
+                LOG_WARNING("Couldn't remove file: %s", uploadState->fullPath);
+            }
+
+            uploadState->fullPath[0] = '\0';
+        }
+
+        uploadState->isUploadError = true;
+    }
+}
+
 void RestApiTopicHandler::bodyHandler(AsyncWebServerRequest* request, uint8_t* data, size_t len, size_t index, size_t total, TopicMetaData* topicMetaData)
 {
+    /* The temporary object of a multipart request is the upload state, see
+     * UploadState. The web server doesn't call the body handler for it, but
+     * the ownership is checked to be on the safe side.
+     */
     if ((nullptr == request) ||
         (nullptr == topicMetaData) ||
+        (true == request->multipart()) ||
         (MAX_BODY_LENGTH < total)) /* Ignore incoming data if it exceeds the maximum body length. */
     {
         return;
@@ -512,7 +609,7 @@ void RestApiTopicHandler::bodyHandler(AsyncWebServerRequest* request, uint8_t* d
              */
             request->_tempObject = malloc(total + 1U); /* null-terminated string */
 
-            if (request->_tempObject == NULL)
+            if (nullptr == request->_tempObject)
             {
                 LOG_ERROR("Failed to allocate temporary object of %d bytes.", total + 1U);
                 request->abort();
