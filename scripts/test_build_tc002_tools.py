@@ -205,6 +205,29 @@ def test_tools_reject_backdoored_xz(tmp_path: Path) -> None:
     build_tc002_tools.check_package(build_tc002_tools.XZ)
 
 
+def test_tools_reject_xz_without_encoder_fix(tmp_path: Path) -> None:
+    """Check an xz older than 5.8.5, which has the LZMA2 encoder data corruption, is refused.
+
+    Args:
+        tmp_path: Temporary folder of the test.
+
+    Returns:
+        None.
+    """
+    for version in ("5.8.1", "5.8.4", "5.4.7"):
+        calls: list[str] = []
+
+        downloader = _stub_downloader(b"", calls)
+
+        with pytest.raises(SourceError):
+            build_tc002_tools.fetch_and_extract(_package(b"", "xz", version), tmp_path / "cache", tmp_path / "src", downloader)
+
+        assert not calls
+
+    for version in ("5.8.5", "5.8.10", "5.10.0"):
+        build_tc002_tools.check_package(_package(b"", "xz", version))
+
+
 def test_tools_rejects_unpinned_checksum() -> None:
     """Check a package without a complete SHA-256 is refused.
 
@@ -248,7 +271,7 @@ def test_pinned_packages() -> None:
         None.
     """
     assert "4.6.1" == build_tc002_tools.SQUASHFS_TOOLS.version
-    assert "5.8.1" == build_tc002_tools.XZ.version
+    assert "5.8.5" == build_tc002_tools.XZ.version
 
     for package in (build_tc002_tools.SQUASHFS_TOOLS, build_tc002_tools.XZ):
         assert package.url.startswith("https://")

@@ -150,15 +150,17 @@ SQUASHFS_TOOLS: SourcePackage = SourcePackage(
 )
 
 # xz source tarball. Never 5.6.0 or 5.6.1, these release tarballs contain a backdoor (CVE-2024-3094).
-# SHA-256 source: Buildroot package/xz/xz.hash (tags 2025.05 and 2025.08), "Locally calculated after
-# checking pgp signature https://github.com/tukaani-project/xz/releases/download/v5.8.1/xz-5.8.1.tar.bz2.sig
-# using key 3690C240CE51B4670D30AD1C38EE757D69184620 Lasse Collin". The xz project publishes OpenPGP
-# signatures, but no checksum files. The signature was verified again with the key of tukaani.org.
+# At least 5.8.5: it fixes the LZMA2 encoder data corruption GHSA-vhhh-g38j-pr8q, mksquashfs uses the encoder.
+# SHA-256 source: the "digest" of the release asset xz-5.8.5.tar.bz2, which GitHub publishes for
+# https://github.com/tukaani-project/xz/releases/tag/v5.8.5 (api.github.com/repos/tukaani-project/xz/releases/tags/v5.8.5).
+# The same value is published in Buildroot package/xz/xz.hash (master, "From
+# https://github.com/tukaani-project/xz/releases/tag/v5.8.5"). The OpenPGP signature xz-5.8.5.tar.bz2.sig was
+# verified with the key 3690C240CE51B4670D30AD1C38EE757D69184620 (Lasse Collin) of tukaani.org.
 XZ: SourcePackage = SourcePackage(
     name="xz",
-    version="5.8.1",
-    url="https://github.com/tukaani-project/xz/releases/download/v5.8.1/xz-5.8.1.tar.bz2",
-    sha256="5965c692c4c8800cd4b33ce6d0f6ac9ac9d6ab227b17c512b6561bce4f08d47e",
+    version="5.8.5",
+    url="https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.bz2",
+    sha256="68510a9bfaf7ab6b76d2020dcbe1500d8d242b2f5fcb1402e18d31e3b8b58273",
     licenses=("COPYING", "COPYING.0BSD"),
 )
 
@@ -167,6 +169,9 @@ PACKAGES: tuple[SourcePackage, ...] = (SQUASHFS_TOOLS, XZ)
 
 # xz versions, whose release tarballs contain the backdoor CVE-2024-3094.
 BACKDOORED_XZ_VERSIONS: tuple[str, ...] = ("5.6.0", "5.6.1")
+
+# Lowest accepted xz version: 5.8.5 fixes the LZMA2 encoder data corruption GHSA-vhhh-g38j-pr8q.
+MIN_XZ_VERSION: tuple[int, ...] = (5, 8, 5)
 
 # Release date of squashfs-tools, which its Makefile passes to the compiler.
 _SQUASHFS_DATE: str = "2023/03/25"
@@ -205,6 +210,7 @@ _UNSQUASHFS_SOURCES: tuple[str, ...] = (
 # Sources of liblzma relative to the xz/src folder, see the xz CMakeLists.txt.
 _LIBLZMA_SOURCES: tuple[str, ...] = (
     # Always built
+    "common/tuklib_cgroup.c",
     "common/tuklib_physmem.c",
     "liblzma/check/check.c",
     "liblzma/check/crc32_fast.c",
@@ -299,6 +305,18 @@ PATCHES: dict[str, tuple[tuple[str, str, str], ...]] = {
 ###############################################################################
 
 
+def _version_tuple(version: str) -> tuple[int, ...]:
+    """Convert a version string to a comparable tuple.
+
+    Args:
+        version: Version, e.g. "5.8.5". A non numeric part, e.g. "5.9.0alpha", counts as 0.
+
+    Returns:
+        tuple[int, ...]: Numeric parts of the version.
+    """
+    return tuple(int(part) if part.isdigit() else 0 for part in version.split("."))
+
+
 def check_package(package: SourcePackage) -> None:
     """Refuse a source package, which must never be built.
 
@@ -309,10 +327,14 @@ def check_package(package: SourcePackage) -> None:
         None.
 
     Raises:
-        SourceError: The package is a backdoored xz, is not downloaded via https or has no complete SHA-256.
+        SourceError: The package is a backdoored or too old xz, is not downloaded via https or has no complete SHA-256.
     """
     if ("xz" == package.name) and (package.version in BACKDOORED_XZ_VERSIONS):
         raise SourceError(f"xz {package.version} contains the backdoor CVE-2024-3094 and is refused.")
+
+    if ("xz" == package.name) and (_version_tuple(package.version) < MIN_XZ_VERSION):
+        minimum = ".".join(str(part) for part in MIN_XZ_VERSION)
+        raise SourceError(f"xz {package.version} is older than {minimum}, which fixes the LZMA2 encoder data corruption, and is refused.")
 
     if not package.url.startswith("https://"):
         raise SourceError(f"{package.top_folder} is not downloaded via https: {package.url}")
