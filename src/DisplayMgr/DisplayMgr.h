@@ -494,7 +494,9 @@ public:
     void setIndicatorState(uint8_t indicatorId, IIndicatorView::State state);
 
     /**
-     * Get current frames per second (fps).
+     * Get current frames per second (fps). These are the display updates,
+     * which really took place in the last measurement window, independent of
+     * the processing and transmission time of the display.
      *
      * @return Current frames per second.
      */
@@ -544,6 +546,9 @@ private:
      */
     static const uint32_t UPDATE_TASK_MIN_DURATION_OTHER = 10U;
 
+    /** The minimal duration in ms of the window, in which the frames are counted for the fps. */
+    static const uint32_t FPS_WINDOW_MIN                 = 1000U;
+
     /** The update task shall run on the MCU core with less load. */
     static const BaseType_t UPDATE_TASK_RUN_CORE         = tskNO_AFFINITY;
 
@@ -573,6 +578,15 @@ private:
      * to increase the responsiveness.
      */
     uint32_t m_updateTaskLastDuration;
+
+    /** Number of display updates in the current fps measurement window. */
+    uint32_t m_fpsFrameCount;
+
+    /** Start timestamp in ms of the current fps measurement window. */
+    uint32_t m_fpsWindowStart;
+
+    /** Frames per second of the last completed measurement window. Protected by m_mutexUpdate. */
+    uint32_t m_fps;
 
     /** List of all slots with their connected plugins. */
     SlotList m_slotList;

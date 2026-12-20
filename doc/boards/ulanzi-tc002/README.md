@@ -242,7 +242,7 @@ Run the script and record the results.
 
 - Does the panel show a frame one frame late (static image lag), and is the "black frame sent twice" in DisplayDrv needed?
 
-  Result (2026-12-20): no lag. With the black frame sent only once, the panel turned dark at every display power off, so DisplayDrv sends it once. A restart (Home Assistant) left the panel dark after the program ended, because `isReady()` now waits until the last frame is transmitted. The FPS log value drops from 125 to 76, because the update duration now includes the transmission; the refresh period of at least 20 ms is unchanged.
+  Result (2026-12-20): no lag. With the black frame sent only once, the panel turned dark at every display power off, so DisplayDrv sends it once. A restart (Home Assistant) left the panel dark after the program ended, because `isReady()` now waits until the last frame is transmitted. The FPS log value counts the display updates which really took place (49 at the update period of 20 ms); before it was derived from the processing duration and showed 125.
 
 - Does `/dev/ttyS1` accept 1 500 000 baud and does the MCU answer the version query (log line "Pixel MCU did not answer" absent)?
 

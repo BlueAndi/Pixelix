@@ -168,6 +168,11 @@ bool DisplayMgr::begin()
         m_statisticsLogTimer.start(STATISTICS_LOG_PERIOD);
 #endif /* (0 != CONFIG_DISPLAY_MGR_ENABLE_STATISTICS) */
 
+        /* The first fps measurement window starts with the update task. */
+        m_fpsFrameCount  = 0U;
+        m_fpsWindowStart = millis();
+        m_fps            = 0U;
+
         if (false == m_updateTask.start(this))
         {
             isError = true;
@@ -930,16 +935,10 @@ void DisplayMgr::setIndicatorState(uint8_t indicatorId, IIndicatorView::State st
 
 uint32_t DisplayMgr::getFps() const
 {
-    uint32_t                   fps = 0U;
     MutexGuard<MutexRecursive> guard1(m_mutexInterf);
     MutexGuard<MutexRecursive> guard2(m_mutexUpdate);
 
-    if (0U != m_updateTaskLastDuration)
-    {
-        fps = 1000U / m_updateTaskLastDuration;
-    }
-
-    return fps;
+    return m_fps;
 }
 
 /******************************************************************************
@@ -957,6 +956,9 @@ DisplayMgr::DisplayMgr() :
     m_updateTask("updateTask", updateTask, UPDATE_TASK_STACK_SIZE, UPDATE_TASK_PRIORITY, UPDATE_TASK_RUN_CORE),
     m_updateTaskPeriod(UPDATE_TASK_PERIOD_MIN),
     m_updateTaskLastDuration(UPDATE_TASK_PERIOD_MIN),
+    m_fpsFrameCount(0U),
+    m_fpsWindowStart(0U),
+    m_fps(0U),
     m_slotList(),
     m_selectedSlotId(SlotList::SLOT_ID_INVALID),
     m_stickySlotIdSuspended(SlotList::SLOT_ID_INVALID),
@@ -1368,6 +1370,7 @@ void DisplayMgr::updateTask(DisplayMgr* self)
 {
     uint32_t timestamp = millis(); /* ms */
     uint32_t duration  = 0U;       /* ms */
+    uint32_t fpsWindow = 0U;       /* ms */
 
 #if (0 != CONFIG_DISPLAY_MGR_ENABLE_STATISTICS)
 
@@ -1375,6 +1378,21 @@ void DisplayMgr::updateTask(DisplayMgr* self)
     uint32_t durationPhyUpdate  = 0U; /* ms */
 
 #endif /* (0 != CONFIG_DISPLAY_MGR_ENABLE_STATISTICS) */
+
+    /* Count the display updates which really took place, the fps are
+     * independent of how long a single update or its transmission takes.
+     */
+    ++self->m_fpsFrameCount;
+    fpsWindow = timestamp - self->m_fpsWindowStart;
+
+    if (FPS_WINDOW_MIN <= fpsWindow)
+    {
+        MutexGuard<MutexRecursive> guard(self->m_mutexUpdate);
+
+        self->m_fps            = (self->m_fpsFrameCount * 1000U) / fpsWindow;
+        self->m_fpsFrameCount  = 0U;
+        self->m_fpsWindowStart = timestamp;
+    }
 
     /* Refresh display content periodically */
     self->update();
