@@ -209,6 +209,23 @@ def device_responses(unsquashfs_rc: int = 0, mem_available_kib: int = 20000) -> 
     }
 
 
+def with_overrides(overrides: dict[str, tuple[int, str]]) -> dict[str, tuple[int, str]]:
+    """Create the answers of a healthy device with some answers replaced; the overrides are matched first.
+
+    Args:
+        overrides: Substring of a shell command -> (exit code, output).
+
+    Returns:
+        dict[str, tuple[int, str]]: Responses for FakeAdb.
+    """
+    responses = dict(overrides)
+
+    for key, value in device_responses().items():
+        responses.setdefault(key, value)
+
+    return responses
+
+
 def test_patch_easyui_cfg_keeps_other_bytes() -> None:
     """Only the value of startupLibPath changes, everything else stays byte for byte."""
     patched = tc002_install.patch_easyui_cfg(STOCK_CFG, "/res/lib/libpixelix-boot.so")
@@ -442,7 +459,7 @@ def test_install_flashes_after_push_and_reboots(tmp_path: Path, monkeypatch: pyt
     responses["ls -l /tmp/pixelix/install/new.bin"] = (0, "-rw-r--r-- 1 0 0 3162112 Dec 20 10:59 x\r\n")
     fake = FakeAdb(make_image(), responses, {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
     synced: list[str | None] = []
-    monkeypatch.setattr(tc002_install, "_sync_data", lambda serial, data_dir: synced.append(serial) or 0)
+    monkeypatch.setattr(tc002_install, "sync_data", lambda serial, data_dir: synced.append(serial) or 0)
 
     assert tc002_install.install(tc002_install.Device(None, fake), make_paths(tmp_path), tmp_path / "b", False) == 0
 
@@ -476,14 +493,14 @@ def test_restore_writes_and_verifies(tmp_path: Path) -> None:
 def test_failed_build_still_recovers(tmp_path: Path) -> None:
     """A failing step removes the install folder and starts hciattach and the stock app again."""
     responses = {"mksquashfs /res": (1, "out of memory")}
-    responses.update(device_responses())
+    responses = with_overrides(responses)
     fake = FakeAdb(make_image(), responses, {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
 
     with pytest.raises(tc002_install.InstallError):
         tc002_install.install(tc002_install.Device(None, fake), make_paths(tmp_path), tmp_path / "b", True)
 
     texts = fake.shell_commands()
-    assert texts[-3:] == ["rm -rf /tmp/pixelix/install", "setprop ctl.start hciattach", "setprop ctl.start zkswe"]
+    assert texts[-4:] == ["rm -rf /tmp/pixelix/install"] + [f"setprop ctl.start {name}" for name in ("zkdisp", "hciattach", "zkswe")]
 
 
 def test_recover_retries_failed_steps(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -509,6 +526,7 @@ def test_recover_retries_failed_steps(monkeypatch: pytest.MonkeyPatch) -> None:
     assert [cmd[-1].split(";")[0] for cmd in cmds] == [
         "rm -rf /tmp/pixelix/install",
         "rm -rf /tmp/pixelix/install",
+        "setprop ctl.start zkdisp",
         "setprop ctl.start hciattach",
         "setprop ctl.start zkswe",
     ]
@@ -521,8 +539,8 @@ def test_recover_reports_lost_device(monkeypatch: pytest.MonkeyPatch) -> None:
 
     failed = tc002_install_device.recover_device(tc002_install.Device(None, lambda cmd: calls.append(cmd) or (1, "error: closed")), "/x")
 
-    assert len(failed) == 3
-    assert len(calls) == 9
+    assert len(failed) == 4
+    assert len(calls) == 12
 
 
 def test_low_memory_kills_the_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -591,3 +609,265 @@ def test_reinstall_replaces_boot_lib(tmp_path: Path) -> None:
     assert "-mkfs-time 1782000000" in build
     meta = json.loads(next((tmp_path / "b").glob("*.json")).read_text(encoding="utf-8"))
     assert meta["pristine"] is False
+
+
+def real_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, responses: dict[str, tuple[int, str]]
+) -> tuple[FakeAdb, Exception | None]:
+    """Run a real (not dry) install against a fake device.
+
+    Args:
+        tmp_path: Temporary directory.
+        monkeypatch: Pytest monkeypatch, replaces the data push.
+        responses: Responses of the fake device.
+
+    Returns:
+        tuple[FakeAdb, Exception | None]: The fake and the raised InstallError or None.
+    """
+    fake = FakeAdb(make_image(), responses, {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
+    monkeypatch.setattr(tc002_install, "sync_data", lambda serial, data_dir: 0)
+    error: Exception | None = None
+
+    try:
+        tc002_install.install(tc002_install.Device(None, fake), make_paths(tmp_path), tmp_path / "b", False)
+    except tc002_install.InstallError as exc:
+        error = exc
+
+    return fake, error
+
+
+@pytest.mark.parametrize(
+    "key, response",
+    [
+        ("ls -l /tmp/pixelix/install/new.bin", (0, "-rw-r--r-- 1 0 0 8392704 Dec 20 10:59 x\r\n")),
+        ("-lln /tmp/pixelix/install/new.bin", (0, STOCK_LISTING)),
+        ("-lln /tmp/pixelix/install/new.bin", (0, NEW_LISTING.replace("1000/1000              2508", "0/0              2508"))),
+    ],
+    ids=["too-big", "lacks-entries", "wrong-owner"],
+)
+def test_bad_image_is_never_flashed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str, response: tuple[int, str]) -> None:
+    """An image, which is too big, lacks an entry or changes ownership, is neither flashed nor is Pixelix pushed."""
+    responses = {key: response}
+    responses = with_overrides(responses)
+    fake, error = real_install(tmp_path, monkeypatch, responses)
+    texts = fake.shell_commands()
+
+    assert error is not None
+    assert not any("flash-write" in text for text in texts)
+    assert not any(cmd[-1].startswith("/data") for cmd in fake.cmds if "push" in cmd)
+    assert texts[-1] == "setprop ctl.start zkswe"
+
+
+def test_identical_image_skips_flash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An image identical to the current res is not flashed, Pixelix is pushed and the device reboots."""
+    fake, error = real_install(tmp_path, monkeypatch, device_responses())
+    texts = fake.shell_commands()
+
+    assert error is None
+    assert any("flash-verify /tmp/pixelix/install/new.bin /dev/mtd/mtd3" in text for text in texts)
+    assert not any("flash-write" in text for text in texts)
+    assert texts[-1] == "reboot"
+
+
+def test_failed_flash_keeps_apps_stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """After a failed flash nothing is started, and the hint names the quoted backup path and warns about install and reboot."""
+    responses = {"flash-write": (1, "verification failed"), "ls -l /tmp/pixelix/install/new.bin": (0, "-rw-r--r-- 1 0 0 3162112 x\r\n")}
+    responses = with_overrides(responses)
+    fake, error = real_install(tmp_path, monkeypatch, responses)
+    texts = fake.shell_commands()
+    err = capsys.readouterr().err
+    backup_file = next((tmp_path / "b").glob("*.bin"))
+
+    assert error is not None
+    assert not any(text.startswith("setprop ctl.start") or (text == "reboot") for text in texts)
+    assert texts[-1] == "rm -rf /tmp/pixelix/install"
+    assert f'restore "{backup_file}"' in err
+    assert "--force" not in err
+    assert "do not run install again" in err.lower()
+    assert "do not reboot" in err.lower()
+
+
+def test_interrupted_flash_keeps_apps_stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """Ctrl+C during the flash gives the restore hint too and starts nothing."""
+    responses = {"ls -l /tmp/pixelix/install/new.bin": (0, "-rw-r--r-- 1 0 0 3162112 Dec 20 x\r\n")}
+    responses = with_overrides(responses)
+    fake = FakeAdb(make_image(), responses, {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
+    original = fake.__call__
+
+    def interrupted(cmd: list[str]) -> tuple[int, str]:
+        """Raise Ctrl+C at the flash.
+
+        Args:
+            cmd: adb command line.
+
+        Returns:
+            tuple[int, str]: Exit code and output.
+        """
+        result = original(cmd)
+
+        if "flash-write" in cmd[-1]:
+            raise KeyboardInterrupt
+
+        return result
+
+    monkeypatch.setattr(tc002_install, "sync_data", lambda serial, data_dir: 0)
+
+    with pytest.raises(KeyboardInterrupt):
+        tc002_install.install(tc002_install.Device(None, interrupted), make_paths(tmp_path), tmp_path / "b", False)
+
+    assert not any(text.startswith("setprop ctl.start") for text in fake.shell_commands())
+    assert "restore" in capsys.readouterr().err
+
+
+def test_install_stops_display_for_the_build(tmp_path: Path) -> None:
+    """The image build runs with zkdisp stopped, a dry run starts it again before the stock app."""
+    fake = FakeAdb(make_image(), device_responses(), {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
+
+    assert tc002_install.install(tc002_install.Device(None, fake), make_paths(tmp_path), tmp_path / "b", True) == 0
+
+    texts = fake.shell_commands()
+    build = next(i for i, text in enumerate(texts) if "mksquashfs /res" in text)
+    assert texts.index("setprop ctl.stop zkdisp") < build
+    assert texts.index("setprop ctl.start zkdisp") < texts.index("setprop ctl.start zkswe")
+    assert "setprop ctl.stop wpa_supplicant" not in texts
+
+
+def test_backup_of_other_device_is_not_reused(tmp_path: Path) -> None:
+    """A backup with the same content but another MAC gets an own backup and side file."""
+    image = make_image()
+    backup_dir = tmp_path / "b"
+    backup_dir.mkdir()
+    other = backup_dir / "tc002-res-001122334455-20261219.bin"
+    other.write_bytes(image)
+    meta = tc002_install.backup_meta("00:11:22:33:44:55", hashlib.sha256(image).hexdigest(), True)
+    other.with_suffix(".json").write_text(meta, encoding="utf-8")
+    fake = FakeAdb(image, device_responses(), {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
+
+    files = make_paths(tmp_path)
+
+    assert tc002_install.backup(tc002_install.Device(None, fake), files, backup_dir) == 0
+
+    own = list(backup_dir.glob("tc002-res-ccc4b2442641-*.bin"))
+    assert len(own) == 1
+    assert json.loads(own[0].with_suffix(".json").read_text(encoding="utf-8"))["mac"] == MAC
+
+    assert tc002_install.backup(tc002_install.Device(None, fake), files, backup_dir) == 0
+    assert len(list(backup_dir.glob("*.bin"))) == 2
+
+
+def make_backup(tmp_path: Path, mac: str = MAC, pristine: bool = True) -> Path:
+    """Create a backup file with its side file.
+
+    Args:
+        tmp_path: Temporary directory.
+        mac: MAC in the side file.
+        pristine: Pristine flag in the side file.
+
+    Returns:
+        Path: Backup file.
+    """
+    image = make_image()
+    backup_file = tmp_path / "tc002-res-ccc4b2442641-20261220.bin"
+    backup_file.write_bytes(image)
+    meta = tc002_install.backup_meta(mac, hashlib.sha256(image).hexdigest(), pristine)
+    backup_file.with_suffix(".json").write_text(meta, encoding="utf-8")
+    return backup_file
+
+
+def test_restore_refuses_non_pristine_without_device(tmp_path: Path) -> None:
+    """A non-pristine backup is refused without any device command."""
+    fake = FakeAdb(make_image(), device_responses())
+
+    with pytest.raises(tc002_install.InstallError, match="pristine"):
+        tc002_install.restore(tc002_install.Device(None, fake), make_paths(tmp_path), make_backup(tmp_path, pristine=False), False, False)
+
+    assert not fake.cmds
+
+
+def test_restore_refuses_other_mac(tmp_path: Path) -> None:
+    """A backup of another device is refused after reading the device only."""
+    fake = FakeAdb(make_image(), device_responses())
+
+    with pytest.raises(tc002_install.InstallError, match="belongs to"):
+        foreign = make_backup(tmp_path, mac="00:11:22:33:44:55")
+        tc002_install.restore(tc002_install.Device(None, fake), make_paths(tmp_path), foreign, False, False)
+
+    texts = fake.shell_commands()
+    assert texts == ["getprop ro.product.model", "cat /proc/mounts", "cat /sys/class/net/wlan0/address"]
+    assert not any("push" in cmd for cmd in fake.cmds)
+
+
+def test_restore_read_back_mismatch(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """If res differs from the backup after the flash, the restore fails with the hint and starts nothing."""
+    fake = FakeAdb(make_image(bytes_used=5000), device_responses())
+    backup_file = make_backup(tmp_path)
+
+    with pytest.raises(tc002_install.InstallError, match="differs"):
+        tc002_install.restore(tc002_install.Device(None, fake), make_paths(tmp_path), backup_file, False, False)
+
+    texts = fake.shell_commands()
+    assert any("flash-write" in text for text in texts)
+    assert not any(text.startswith("setprop ctl.start") or (text == "reboot") for text in texts)
+    assert f'restore "{backup_file}"' in capsys.readouterr().err
+
+
+def test_data_space_checked_before_push(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without room on /data for program and supervisor nothing is pushed there and nothing is flashed."""
+    responses = {"df /data": (0, "Filesystem 1024-blocks Used Available Use% Mounted on\r\nmtd:data 8192 8000 192 98% /data\r\n")}
+    responses = with_overrides(responses)
+    fake, error = real_install(tmp_path, monkeypatch, responses)
+
+    assert error is not None
+    assert not any(cmd[-1].startswith("/data") for cmd in fake.cmds if "push" in cmd)
+    assert not any("flash-write" in text for text in fake.shell_commands())
+
+
+def test_watch_refuses_unknown_memory(tmp_path: Path) -> None:
+    """If MemAvailable can not be read before the build, mksquashfs is not started."""
+    responses = {"cat /proc/meminfo; df /tmp": (0, "error: closed")}
+    responses = with_overrides(responses)
+    fake = FakeAdb(make_image(), responses, {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
+
+    with pytest.raises(tc002_install.InstallError, match="MemAvailable"):
+        tc002_install.install(tc002_install.Device(None, fake), make_paths(tmp_path), tmp_path / "b", True)
+
+    assert not any("mksquashfs /res" in text for text in fake.shell_commands())
+
+
+def test_watch_failure_aborts_the_build(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A sample, which raises while the command runs, kills the command instead of silently stopping the watch."""
+    calls: list[str] = []
+    samples = iter([(0, "MemAvailable: 20000 kB\n")])
+
+    def runner(cmd: list[str]) -> tuple[int, str]:
+        """Answer the first sample, fail the next one.
+
+        Args:
+            cmd: adb command line.
+
+        Returns:
+            tuple[int, str]: Exit code and output.
+
+        Raises:
+            OSError: From the second memory sample on.
+        """
+        calls.append(cmd[-1])
+
+        if "meminfo" in cmd[-1]:
+            try:
+                return next(samples)
+            except StopIteration as exc:
+                raise OSError("adb gone") from exc
+
+        return (0, " 77 0 1 R /tmp/pixelix/install/mksquashfs /res\n") if cmd[-1] == "ps" else (0, "")
+
+    monkeypatch.setattr(tc002_install_device, "_WATCH_INTERVAL_S", 0.01)
+    watch = tc002_install_device.MemoryWatch(tc002_install.Device(None, runner), "/tmp/pixelix/install/mksquashfs", 6144)
+
+    with pytest.raises(OSError):
+        with watch:
+            time.sleep(0.2)
+
+    assert watch.stats.killed
+    assert "adb gone" in str(watch.stats.error)
+    assert "kill -9 77" in calls

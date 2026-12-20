@@ -67,18 +67,29 @@ the program copy of the run script (/tmp/pixelix/program) is removed to free RAM
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
-import math
-import os
 import subprocess
 import sys
 import tempfile
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from tc002_device import Device, InstallError, MemoryWatch, check_device, mtd_device, recover_device, stop_apps, tmp_free_kib
+from tc002_backup import Backup, sha256_file, take_backup
+from tc002_device import (
+    DEVICE_MKSQUASHFS,
+    DEVICE_SUPERVISOR,
+    DEVICE_UNSQUASHFS,
+    INSTALL_DIR,
+    TMP_RESERVE_KIB,
+    Device,
+    InstallError,
+    MemoryWatch,
+    check_device,
+    mtd_device,
+    recover_device,
+    stop_apps,
+    tmp_free_kib,
+)
 from tc002_res import (
     BOOT_LIB_ENTRY,
     BOOT_LIB_PATH,
@@ -89,7 +100,6 @@ from tc002_res import (
     STOCK_LIB_ENTRY,
     STOCK_LIB_PATH,
     ListingEntry,
-    SquashfsInfo,
     backup_meta,
     backup_name,
     check_restore,
@@ -102,11 +112,38 @@ from tc002_res import (
     squashfs_info,
     unique_backup_path,
 )
-from tc002_run import _sync_data
+from tc002_run import has_enough_space, parse_df_free_kib, sync_data
 
 ###############################################################################
 # Variables
 ###############################################################################
+
+# Public interface; the res and backup helpers of tc002_res are part of it.
+__all__ = [
+    "BOOT_LIB_PATH",
+    "RES_SIZE",
+    "Device",
+    "InstallError",
+    "ListingEntry",
+    "LocalFiles",
+    "backup",
+    "backup_meta",
+    "backup_name",
+    "check_restore",
+    "compare_listings",
+    "install",
+    "is_pristine_cfg",
+    "main",
+    "parse_listing",
+    "parse_ls_mode",
+    "parse_ls_size",
+    "patch_easyui_cfg",
+    "restore",
+    "squashfs_info",
+    "status",
+    "unique_backup_path",
+    "update",
+]
 
 # Repository root, independent of the current directory.
 _ROOT_DIR: Path = Path(__file__).resolve().parent.parent
@@ -120,36 +157,25 @@ _TOOLS_DIR: Path = _ROOT_DIR / ".pio" / "tc002-tools"
 # Default folder of the backups on the PC (outside of the repository).
 _DEFAULT_BACKUP_DIR: Path = Path.home() / "pixelix-tc002-backups"
 
-# Block device of res (mounted at /res).
-_MTD_BLOCK: str = "/dev/block/mtdblock3"
-
-# Temporary folder of the install on the device (RAM disk).
-_INSTALL_DIR: str = "/tmp/pixelix/install"
-
 # The new res image on the device.
-_NEW_IMAGE: str = f"{_INSTALL_DIR}/new.bin"
+_NEW_IMAGE: str = f"{INSTALL_DIR}/new.bin"
 
 # Program copy of the developer run script (tc002_run.py) on the device.
 _RUN_SCRIPT_PROGRAM: str = "/tmp/pixelix/program"
-
-# Tools in the install folder on the device.
-_DEVICE_SUPERVISOR: str = f"{_INSTALL_DIR}/supervisor"
-_DEVICE_MKSQUASHFS: str = f"{_INSTALL_DIR}/mksquashfs"
-_DEVICE_UNSQUASHFS: str = f"{_INSTALL_DIR}/unsquashfs"
 
 # Work directory of Pixelix on the device and its parts.
 _WORK_DIR: str = "/data/pixelix"
 _BIN_DIR: str = f"{_WORK_DIR}/bin"
 _BOOT_ATTEMPTS: str = f"{_WORK_DIR}/state/boot-attempts"
 
+# Mount point of the work directory.
+_DATA_MOUNT: str = "/data"
+
 # Entries, which the rebuilt image must contain.
 _REQUIRED_ENTRIES: tuple[str, ...] = (STOCK_LIB_ENTRY, BOOT_LIB_ENTRY, FALLBACK_CFG_ENTRY)
 
 # Options of mksquashfs, sized for the 36 MB RAM of the TC002 (4M is the smallest -mem).
 _MKSQUASHFS_OPTIONS: str = "-comp xz -b 128K -noappend -processors 1 -mem 4M -no-progress"
-
-# Free space in KiB, which must remain in /tmp besides the new image.
-_TMP_RESERVE_KIB: int = 1024
 
 # mksquashfs is killed if MemAvailable drops below this value in KiB, so adbd keeps working.
 _MEM_AVAILABLE_LIMIT_KIB: int = 6144
@@ -192,17 +218,12 @@ class LocalFiles:
         )
 
 
-@dataclass(frozen=True)
-class Backup:
-    """A verified backup of res and what it says about the installation."""
+@dataclass
+class FlashState:
+    """Whether a flash of res has started, and the command, which restores the backup then."""
 
-    path: Path
-    sha256: str
-    pristine: bool
-    info: SquashfsInfo
-    cfg_text: str
-    has_boot_lib: bool
-    entries: dict[str, ListingEntry]
+    started: bool = False
+    hint: str = ""
 
 
 @dataclass(frozen=True)
@@ -218,45 +239,6 @@ class NewImage:
 ###############################################################################
 
 
-def _find_backup(backup_dir: Path, sha256: str) -> Path | None:
-    """Find an existing backup with the given content.
-
-    Args:
-        backup_dir: Folder of the backups.
-        sha256: SHA-256 of the content.
-
-    Returns:
-        Path | None: Backup file or None.
-    """
-    found: Path | None = None
-
-    for meta_file in sorted(backup_dir.glob("tc002-res-*.json")):
-        try:
-            meta = json.loads(meta_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-
-        image = meta_file.with_suffix(".bin")
-
-        if isinstance(meta, dict) and (meta.get("sha256") == sha256) and image.is_file() and (_sha256_file(image) == sha256):
-            found = image
-            break
-
-    return found
-
-
-def _sha256_file(path: Path) -> str:
-    """Compute the SHA-256 of a file.
-
-    Args:
-        path: File.
-
-    Returns:
-        str: Hex digest.
-    """
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def prepare_install_dir(device: Device, files: LocalFiles, with_squashfs_tools: bool) -> None:
     """Create the install folder and push the tools.
 
@@ -268,13 +250,13 @@ def prepare_install_dir(device: Device, files: LocalFiles, with_squashfs_tools: 
     Returns:
         None.
     """
-    tools = [(files.supervisor, _DEVICE_SUPERVISOR)]
+    tools = [(files.supervisor, DEVICE_SUPERVISOR)]
 
     if with_squashfs_tools:
-        tools += [(files.mksquashfs, _DEVICE_MKSQUASHFS), (files.unsquashfs, _DEVICE_UNSQUASHFS)]
+        tools += [(files.mksquashfs, DEVICE_MKSQUASHFS), (files.unsquashfs, DEVICE_UNSQUASHFS)]
 
     # The program copy of the run script is not needed while the apps are stopped and frees about 1.2 MB of RAM.
-    device.check(f"rm -rf {_INSTALL_DIR} {_RUN_SCRIPT_PROGRAM} && mkdir -p {_INSTALL_DIR}", "Creating the install folder")
+    device.check(f"rm -rf {INSTALL_DIR} {_RUN_SCRIPT_PROGRAM} && mkdir -p {INSTALL_DIR}", "Creating the install folder")
 
     for local, remote in tools:
         device.push(local, remote)
@@ -291,7 +273,7 @@ def cleanup(device: Device) -> None:
     Returns:
         None.
     """
-    device.shell_rc(f"rm -rf {_INSTALL_DIR}")
+    device.shell_rc(f"rm -rf {INSTALL_DIR}")
 
 
 def _recover(device: Device) -> None:
@@ -303,161 +285,56 @@ def _recover(device: Device) -> None:
     Returns:
         None.
     """
-    failed = recover_device(device, _INSTALL_DIR)
+    failed = recover_device(device, INSTALL_DIR)
 
     if failed:
         print(
-            f"Could not restore the device ({'; '.join(failed)}). Power-cycle it: this clears {_INSTALL_DIR} and starts the apps.",
+            f"Could not restore the device ({'; '.join(failed)}). Power-cycle it: this clears {INSTALL_DIR} and starts the apps.",
             file=sys.stderr,
         )
 
 
-def _read_partition(device: Device, mtd: str, part_files: tuple[Path, Path]) -> tuple[str, SquashfsInfo]:
-    """Read res twice to the PC and compare both reads.
+def _restore_command(backup_file: Path, force: bool) -> str:
+    """Create the command line, which restores a backup.
+
+    Args:
+        backup_file: Backup file.
+        force: Add --force (needed for a non-pristine backup).
+
+    Returns:
+        str: Command line with the quoted backup path.
+    """
+    return f'python scripts/tc002_install.py restore "{backup_file}"' + (" --force" if force else "")
+
+
+def _finish(device: Device, flash: FlashState) -> None:
+    """Leave the device after a dry run or a failure.
+
+    Before a flash the install folder is removed and the apps are started
+    again. Once a flash has started, res may be half written: the apps are not
+    started, only the install folder is removed, and the restore command is
+    printed.
 
     Args:
         device: The device.
-        mtd: MTD character device.
-        part_files: The two local files.
+        flash: Flash state of the command.
 
     Returns:
-        tuple[str, SquashfsInfo]: SHA-256 and superblock of the content.
-
-    Raises:
-        InstallError: A read failed, the reads differ or the content is no squashfs.
+        None.
     """
-    hashes: list[str] = []
-
-    for part in part_files:
-        if not device.pull(mtd, part):
-            raise InstallError(f"Reading {mtd} failed.")
-
-        if part.stat().st_size != RES_SIZE:
-            raise InstallError(f"Reading {mtd} gave {part.stat().st_size} bytes instead of {RES_SIZE}.")
-
-        hashes.append(_sha256_file(part))
-
-    if hashes[0] != hashes[1]:
-        raise InstallError(f"Two reads of {mtd} differ ({hashes[0]} / {hashes[1]}), no backup.")
-
-    info = squashfs_info(part_files[0].read_bytes())
-
-    if info is None:
-        raise InstallError("The res partition holds no squashfs, no backup.")
-
-    return hashes[0], info
-
-
-def _check_res(device: Device, info: SquashfsInfo) -> dict[str, ListingEntry]:
-    """List res from the block device (reads all metadata, nothing is extracted) and check the space in /tmp.
-
-    Args:
-        device: The device.
-        info: Superblock of the current res.
-
-    Returns:
-        dict[str, ListingEntry]: Listing of the current res.
-
-    Raises:
-        InstallError: res does not list or not enough space in /tmp for the new image.
-    """
-    entries = parse_listing(device.check(f"{_DEVICE_UNSQUASHFS} -lln {_MTD_BLOCK}", "Listing res"))
-
-    if (STOCK_LIB_ENTRY not in entries) or (CFG_ENTRY not in entries):
-        raise InstallError(f"The listing of res lacks {STOCK_LIB_ENTRY} or {CFG_ENTRY}.")
-
-    needed_kib = math.ceil(info.image_size / 1024) + _TMP_RESERVE_KIB
-    free_kib = tmp_free_kib(device)
-    print(f"res lists {len(entries)} entries. /tmp: {free_kib} KiB free, about {needed_kib} KiB needed.")
-
-    if free_kib < needed_kib:
-        raise InstallError(f"Not enough free space in /tmp: {free_kib} KiB free, {needed_kib} KiB needed.")
-
-    return entries
-
-
-def _store_backup(part: Path, backup_dir: Path, mac: str, sha256: str, pristine: bool) -> Path:
-    """Keep a verified read as backup with its JSON side file.
-
-    A backup with the same content is reused, an existing backup is never overwritten.
-
-    Args:
-        part: Verified read.
-        backup_dir: Folder of the backups.
-        mac: MAC address of the device.
-        sha256: SHA-256 of the read.
-        pristine: True if the read holds the stock res.
-
-    Returns:
-        Path: Backup file.
-    """
-    path = _find_backup(backup_dir, sha256)
-
-    if path is not None:
-        print(f"res is already backed up in {path}.")
+    if not flash.started:
+        _recover(device)
     else:
-        path = unique_backup_path(backup_dir, backup_name(mac, time.strftime("%Y%m%d")))
-        os.replace(part, path)
-        path.with_suffix(".json").write_text(backup_meta(mac, sha256, pristine), encoding="utf-8")
-        print(f"Backup written to {path} (SHA-256 {sha256}, {'pristine' if pristine else 'Pixelix installed'}).")
+        try:
+            cleanup(device)
+        except (OSError, subprocess.SubprocessError):
+            pass
 
-    return path
-
-
-def _read_res_cfg(device: Device) -> str:
-    """Read EasyUI.cfg of the mounted res.
-
-    Args:
-        device: The device.
-
-    Returns:
-        str: Content of EasyUI.cfg.
-
-    Raises:
-        InstallError: The file could not be read.
-    """
-    with tempfile.TemporaryDirectory() as temp_dir:
-        cfg_file = Path(temp_dir) / "EasyUI.cfg"
-
-        if not device.pull(f"/res/{CFG_ENTRY}", cfg_file):
-            raise InstallError(f"Reading {CFG_ENTRY} of res failed.")
-
-        return cfg_file.read_bytes().decode("utf-8")
-
-
-def take_backup(device: Device, mtd: str, mac: str, backup_dir: Path) -> Backup:
-    """Back up res to the PC and check that it lists on the device.
-
-    The apps must be stopped and the install folder must hold the tools.
-
-    Args:
-        device: The device.
-        mtd: MTD character device of res.
-        mac: MAC address of the device.
-        backup_dir: Folder of the backups.
-
-    Returns:
-        Backup: The verified backup.
-
-    Raises:
-        InstallError: The backup could not be verified.
-    """
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    stamp = f"{os.getpid()}-{int(time.time())}"
-    part_files = (backup_dir / f"read1-{stamp}.part", backup_dir / f"read2-{stamp}.part")
-
-    try:
-        sha256, info = _read_partition(device, mtd, part_files)
-        entries = _check_res(device, info)
-        cfg_text = _read_res_cfg(device)
-        has_boot_lib = BOOT_LIB_ENTRY in entries
-        pristine = is_pristine_cfg(cfg_text) and (not has_boot_lib)
-        path = _store_backup(part_files[0], backup_dir, mac, sha256, pristine)
-    finally:
-        for part in part_files:
-            part.unlink(missing_ok=True)
-
-    return Backup(path=path, sha256=sha256, pristine=pristine, info=info, cfg_text=cfg_text, has_boot_lib=has_boot_lib, entries=entries)
+        print(
+            "res MAY BE HALF WRITTEN. Do not reboot the device and do not run install again.\n"
+            f"Restore the backup now with: {flash.hint}",
+            file=sys.stderr,
+        )
 
 
 def _pseudo_file(entry: str, stock: ListingEntry, staged: str) -> str:
@@ -495,7 +372,7 @@ def _stage_file(device: Device, entry: str, content: bytes, stock: ListingEntry)
     Returns:
         str: Quoted -p option.
     """
-    staged = f"{_INSTALL_DIR}/{Path(entry).name}"
+    staged = f"{INSTALL_DIR}/{Path(entry).name}"
 
     with tempfile.TemporaryDirectory() as temp_dir:
         local = Path(temp_dir) / Path(entry).name
@@ -569,7 +446,7 @@ def _run_mksquashfs(device: Device, command: str) -> None:
     Raises:
         InstallError: mksquashfs failed or was killed because the memory got too low.
     """
-    with MemoryWatch(device, _DEVICE_MKSQUASHFS, _MEM_AVAILABLE_LIMIT_KIB) as watch:
+    with MemoryWatch(device, DEVICE_MKSQUASHFS, _MEM_AVAILABLE_LIMIT_KIB) as watch:
         ret, output = device.shell_rc(command)
 
     stats = watch.stats
@@ -579,7 +456,7 @@ def _run_mksquashfs(device: Device, command: str) -> None:
     )
 
     if stats.killed:
-        raise InstallError(f"mksquashfs was killed, MemAvailable dropped below {_MEM_AVAILABLE_LIMIT_KIB} KiB.")
+        raise InstallError(f"mksquashfs was killed: {stats.error or f'MemAvailable dropped below {_MEM_AVAILABLE_LIMIT_KIB} KiB'}.")
 
     if ret != 0:
         raise InstallError(f"Building the new res image failed (exit code {ret}): {output.strip()}")
@@ -603,13 +480,13 @@ def build_image(device: Device, files: LocalFiles, backup_info: Backup, mtd: str
         InstallError: The image could not be built or is not fine.
     """
     options = _stage_files(device, files, backup_info)
-    _run_mksquashfs(device, f"{_DEVICE_MKSQUASHFS} /res {_NEW_IMAGE} {_MKSQUASHFS_OPTIONS} {' '.join(options)}")
+    _run_mksquashfs(device, f"{DEVICE_MKSQUASHFS} /res {_NEW_IMAGE} {_MKSQUASHFS_OPTIONS} {' '.join(options)}")
     size = parse_ls_size(device.shell(f"ls -l {_NEW_IMAGE}").strip())
 
     if (size is None) or (size > RES_SIZE):
         raise InstallError(f"The new image has the size {size}, at most {RES_SIZE} bytes fit.")
 
-    listing = device.check(f"{_DEVICE_UNSQUASHFS} -lln {_NEW_IMAGE}", "Listing the new image")
+    listing = device.check(f"{DEVICE_UNSQUASHFS} -lln {_NEW_IMAGE}", "Listing the new image")
     entries = parse_listing(listing)
     missing = [entry for entry in _REQUIRED_ENTRIES if entry not in entries]
 
@@ -621,7 +498,7 @@ def build_image(device: Device, files: LocalFiles, backup_info: Backup, mtd: str
     if problems:
         raise InstallError("The new image is not fine: " + "; ".join(problems))
 
-    identical = (size == backup_info.info.image_size) and (device.shell_rc(f"{_DEVICE_SUPERVISOR} flash-verify {_NEW_IMAGE} {mtd}")[0] == 0)
+    identical = (size == backup_info.info.image_size) and (device.shell_rc(f"{DEVICE_SUPERVISOR} flash-verify {_NEW_IMAGE} {mtd}")[0] == 0)
     print(f"New image: {size} bytes, {'identical to' if identical else 'differs from'} the current res.")
 
     return NewImage(size=size, identical=identical, listing=listing)
@@ -640,12 +517,20 @@ def push_pixelix(device: Device, files: LocalFiles) -> None:
     Raises:
         InstallError: A push failed.
     """
+    free_kib = parse_df_free_kib(device.shell(f"df {_DATA_MOUNT}"), _DATA_MOUNT)
+    bin_bytes = files.program.stat().st_size + files.supervisor.stat().st_size
+
+    if free_kib is None:
+        print(f"Warning: could not determine the free space of {_DATA_MOUNT}, continuing.", file=sys.stderr)
+    elif not has_enough_space(free_kib, bin_bytes):
+        raise InstallError(f"Not enough free space on {_DATA_MOUNT} for program and supervisor: {free_kib} KiB free.")
+
     device.check(f"mkdir -p {_BIN_DIR} {Path(_BOOT_ATTEMPTS).parent.as_posix()}", "Creating the work directory")
     device.push(files.supervisor, f"{_BIN_DIR}/supervisor")
     device.push(files.program, f"{_BIN_DIR}/program")
     device.check(f"chmod 755 {_BIN_DIR}/supervisor {_BIN_DIR}/program", "Making Pixelix executable")
 
-    if _sync_data(device.serial, files.data_dir) != 0:
+    if sync_data(device.serial, files.data_dir) != 0:
         raise InstallError("Pushing the data folder failed.")
 
     device.check(f"echo 0 > {_BOOT_ATTEMPTS}", "Resetting the boot attempt counter")
@@ -668,12 +553,14 @@ def install(device: Device, files: LocalFiles, backup_dir: Path, dry_run: bool) 
     """
     mac = check_device(device)
     rebooting = False
+    flash = FlashState()
 
     try:
-        stop_apps(device)
+        stop_apps(device, True)
         prepare_install_dir(device, files, True)
         mtd = mtd_device(device)
         backup_info = take_backup(device, mtd, mac, backup_dir)
+        flash.hint = _restore_command(backup_info.path, not backup_info.pristine)
         image = build_image(device, files, backup_info, mtd)
 
         if dry_run:
@@ -685,13 +572,11 @@ def install(device: Device, files: LocalFiles, backup_dir: Path, dry_run: bool) 
             if image.identical:
                 print("res is up to date, nothing to flash.")
             else:
-                ret, output = device.shell_rc(f"{_DEVICE_SUPERVISOR} flash-write {_NEW_IMAGE} {mtd}")
+                flash.started = True
+                ret, output = device.shell_rc(f"{DEVICE_SUPERVISOR} flash-write {_NEW_IMAGE} {mtd}")
 
                 if ret != 0:
-                    raise InstallError(
-                        f"FLASHING res FAILED (exit code {ret}): {output.strip()}\n"
-                        f"Do not reboot. Restore the backup with: tc002_install.py restore {backup_info.path}"
-                    )
+                    raise InstallError(f"FLASHING res FAILED (exit code {ret}): {output.strip()}")
 
                 print("res flashed and verified.")
 
@@ -701,7 +586,7 @@ def install(device: Device, files: LocalFiles, backup_dir: Path, dry_run: bool) 
             device.shell("reboot")
     finally:
         if not rebooting:
-            _recover(device)
+            _finish(device, flash)
 
     return _EXIT_OK
 
@@ -777,7 +662,7 @@ def _read_meta(backup_file: Path) -> dict[str, object]:
     return meta
 
 
-def _flash_backup(device: Device, backup_file: Path, sha256: str) -> None:
+def _flash_backup(device: Device, backup_file: Path, sha256: str, flash: FlashState) -> None:
     """Write a backup to res and compare a read back on the PC.
 
     The 8 MiB backup is stored in /tmp only for this, with the apps stopped.
@@ -786,6 +671,7 @@ def _flash_backup(device: Device, backup_file: Path, sha256: str) -> None:
         device: The device.
         backup_file: Verified backup file.
         sha256: SHA-256 of the backup.
+        flash: Is marked as started just before the flash.
 
     Returns:
         None.
@@ -793,26 +679,27 @@ def _flash_backup(device: Device, backup_file: Path, sha256: str) -> None:
     Raises:
         InstallError: Not enough space in /tmp, the flash or the read back failed.
     """
-    image = f"{_INSTALL_DIR}/res.bin"
+    image = f"{INSTALL_DIR}/res.bin"
     free_kib = tmp_free_kib(device)
 
-    if free_kib < (RES_SIZE // 1024) + _TMP_RESERVE_KIB:
+    if free_kib < (RES_SIZE // 1024) + TMP_RESERVE_KIB:
         raise InstallError(f"Not enough free space in /tmp: {free_kib} KiB.")
 
     device.push(backup_file, image)
     mtd = mtd_device(device)
-    ret, output = device.shell_rc(f"{_DEVICE_SUPERVISOR} flash-write {image} {mtd}")
+    flash.started = True
+    ret, output = device.shell_rc(f"{DEVICE_SUPERVISOR} flash-write {image} {mtd}")
 
     if ret != 0:
-        raise InstallError(f"FLASHING res FAILED (exit code {ret}): {output.strip()}\nDo not reboot, run the restore again.")
+        raise InstallError(f"FLASHING res FAILED (exit code {ret}): {output.strip()}")
 
     device.shell_rc(f"rm -f {image}")
 
     with tempfile.TemporaryDirectory() as temp_dir:
         check_file = Path(temp_dir) / "check.bin"
 
-        if (not device.pull(mtd, check_file)) or (_sha256_file(check_file) != sha256):
-            raise InstallError("res differs from the backup after the restore. Do not reboot, run the restore again.")
+        if (not device.pull(mtd, check_file)) or (sha256_file(check_file) != sha256):
+            raise InstallError("res differs from the backup after the restore.")
 
     print("res restored and verified.")
 
@@ -834,7 +721,7 @@ def restore(device: Device, files: LocalFiles, backup_file: Path, force: bool, w
         InstallError: The backup does not fit or a step failed.
     """
     meta = _read_meta(backup_file)
-    sha256 = _sha256_file(backup_file)
+    sha256 = sha256_file(backup_file)
 
     if sha256 != meta.get("sha256"):
         raise InstallError(f"The SHA-256 of {backup_file} ({sha256}) differs from its side file.")
@@ -842,17 +729,22 @@ def restore(device: Device, files: LocalFiles, backup_file: Path, force: bool, w
     if (backup_file.stat().st_size != RES_SIZE) or (squashfs_info(backup_file.read_bytes()) is None):
         raise InstallError(f"{backup_file} is no res backup.")
 
-    error = check_restore(meta, check_device(device), force)
+    # The pristine check needs no device; the MAC check reads the device only.
+    error = check_restore(meta, str(meta.get("mac", "")), force)
+
+    if error is None:
+        error = check_restore(meta, check_device(device), force)
 
     if error is not None:
         raise InstallError(error)
 
     rebooting = False
+    flash = FlashState(hint=_restore_command(backup_file, force))
 
     try:
         stop_apps(device)
         prepare_install_dir(device, files, False)
-        _flash_backup(device, backup_file, sha256)
+        _flash_backup(device, backup_file, sha256, flash)
 
         if wipe_data:
             device.check(f"rm -rf {_WORK_DIR}", "Removing /data/pixelix")
@@ -864,7 +756,7 @@ def restore(device: Device, files: LocalFiles, backup_file: Path, force: bool, w
         device.shell("reboot")
     finally:
         if not rebooting:
-            _recover(device)
+            _finish(device, flash)
 
     return _EXIT_OK
 

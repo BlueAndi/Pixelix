@@ -481,7 +481,7 @@ def _device_output(serial: str | None, *args: str) -> str:
     return subprocess.run(_adb(serial, *args), check=False, capture_output=True, text=True).stdout
 
 
-def _sync_data(serial: str | None, data_dir: Path) -> int:
+def sync_data(serial: str | None, data_dir: Path) -> int:
     """Push the data folder if it differs from the one on the device.
 
     Args:
@@ -552,7 +552,7 @@ def _run(serial: str | None) -> int:
         for cmd in build_push_commands(serial, _PROGRAM):
             subprocess.run(cmd, check=True)
 
-        ret = _sync_data(serial, _DATA_DIR)
+        ret = sync_data(serial, _DATA_DIR)
 
         if ret == 0:
             program_started = True

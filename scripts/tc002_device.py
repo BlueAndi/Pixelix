@@ -55,11 +55,26 @@ _MTD_CHAR: str = "/dev/mtd/mtd3"
 _MTD_NODE: str = "/dev/mtd3"
 _MTD_NODE_NUMBERS: str = "c 90 6"
 
+# Temporary folder of the install on the device (RAM disk) and the tools in it.
+INSTALL_DIR: str = "/tmp/pixelix/install"
+DEVICE_SUPERVISOR: str = f"{INSTALL_DIR}/supervisor"
+DEVICE_MKSQUASHFS: str = f"{INSTALL_DIR}/mksquashfs"
+DEVICE_UNSQUASHFS: str = f"{INSTALL_DIR}/unsquashfs"
+
+# Block device of res (mounted at /res).
+MTD_BLOCK: str = "/dev/block/mtdblock3"
+
+# Free space in KiB, which must remain in /tmp besides an image.
+TMP_RESERVE_KIB: int = 1024
+
 # Mount point of res.
 _RES_MOUNT: str = "/res"
 
 # Number of polls (1 s apart) until the zkswe service is stopped.
 _STOP_POLLS: int = 10
+
+# Commands, which start the stopped services again (zkdisp is started before the stock app, which uses it).
+_START_COMMANDS: tuple[str, ...] = ("setprop ctl.start zkdisp", "setprop ctl.start hciattach", "setprop ctl.start zkswe")
 
 # Attempts and their distance in seconds of a recovery step.
 _RECOVER_ATTEMPTS: int = 3
@@ -214,6 +229,7 @@ class MemoryStats:
     before_kib: int | None = None
     min_available_kib: int | None = None
     after_kib: int | None = None
+    error: str | None = None
     min_tmp_free_kib: int | None = None
     killed: bool = False
 
@@ -259,8 +275,8 @@ class MemoryWatch:
         """
         self.stats.before_kib = self.sample(False)
 
-        if (self.stats.before_kib is not None) and (self.stats.before_kib < self._limit_kib):
-            raise InstallError(f"MemAvailable is {self.stats.before_kib} KiB, below {self._limit_kib} KiB already.")
+        if (self.stats.before_kib is None) or (self.stats.before_kib < self._limit_kib):
+            raise InstallError(f"MemAvailable is {self.stats.before_kib} KiB (limit {self._limit_kib} KiB), the command is not started.")
 
         self._thread.start()
         return self
@@ -302,15 +318,30 @@ class MemoryWatch:
             if (stats.min_available_kib is None) or (available < stats.min_available_kib):
                 stats.min_available_kib = available
 
-            if (available < self._limit_kib) and (not stats.killed):
-                pids = [line.split()[0] for line in self._device.shell("ps").splitlines() if self._process in line]
-                pids = [pid for pid in pids if pid.isdigit()]
-
-                if pids:
-                    stats.killed = True
-                    self._device.shell(f"kill -9 {' '.join(pids)}")
+            if available < self._limit_kib:
+                self._kill()
+        elif running:
+            stats.error = f"MemAvailable could not be read: {output.strip()[:120]!r}"
+            self._kill()
 
         return available
+
+    def _kill(self) -> None:
+        """Kill the watched process (once).
+
+        Args:
+            self: The watch.
+
+        Returns:
+            None.
+        """
+        if not self.stats.killed:
+            self.stats.killed = True
+            pids = [line.split()[0] for line in self._device.shell("ps").splitlines() if self._process in line]
+            pids = [pid for pid in pids if pid.isdigit()]
+
+            if pids:
+                self._device.shell(f"kill -9 {' '.join(pids)}")
 
     def _run(self) -> None:
         """Sample until the watch is stopped.
@@ -321,8 +352,17 @@ class MemoryWatch:
         Returns:
             None.
         """
-        while not self._stop.wait(_WATCH_INTERVAL_S):
-            self.sample(True)
+        try:
+            while (not self._stop.wait(_WATCH_INTERVAL_S)) and (not self.stats.killed):
+                self.sample(True)
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            # A watch, which can not sample, aborts the command instead of letting it run unwatched.
+            self.stats.error = f"Sampling failed: {exc}"
+
+            try:
+                self._kill()
+            except (OSError, subprocess.SubprocessError, ValueError):
+                pass
 
 ###############################################################################
 # Functions
@@ -392,11 +432,14 @@ def check_device(device: Device) -> str:
     return mac
 
 
-def stop_apps(device: Device) -> None:
+def stop_apps(device: Device, stop_display: bool = False) -> None:
     """Stop the zkswe service (stock app or installed Pixelix), Pixelix instances of the run script and hciattach.
+
+    wpa_supplicant keeps running, so Wi-Fi adb stays available as a second channel.
 
     Args:
         device: The device.
+        stop_display: Also stop the zkdisp service, which frees RAM for the image build.
 
     Returns:
         None.
@@ -406,6 +449,10 @@ def stop_apps(device: Device) -> None:
     """
     device.shell("setprop ctl.stop zkswe")
     device.shell("setprop ctl.stop hciattach")
+
+    if stop_display:
+        device.shell("setprop ctl.stop zkdisp")
+
     polls = 0
 
     while device.shell("getprop init.svc.zkswe").strip() not in ("stopped", ""):
@@ -423,7 +470,7 @@ def stop_apps(device: Device) -> None:
 
 
 def start_apps(device: Device) -> None:
-    """Start hciattach and the zkswe service (stock app or installed Pixelix) again.
+    """Start zkdisp, hciattach and the zkswe service (stock app or installed Pixelix) again.
 
     Args:
         device: The device.
@@ -431,8 +478,8 @@ def start_apps(device: Device) -> None:
     Returns:
         None.
     """
-    device.shell("setprop ctl.start hciattach")
-    device.shell("setprop ctl.start zkswe")
+    for command in _START_COMMANDS:
+        device.shell(command)
 
 
 def mtd_device(device: Device) -> str:
@@ -493,7 +540,7 @@ def recover_device(device: Device, install_dir: str) -> list[str]:
     """
     failed: list[str] = []
 
-    for command in (f"rm -rf {install_dir}", "setprop ctl.start hciattach", "setprop ctl.start zkswe"):
+    for command in (f"rm -rf {install_dir}",) + _START_COMMANDS:
         done = False
 
         for attempt in range(_RECOVER_ATTEMPTS):

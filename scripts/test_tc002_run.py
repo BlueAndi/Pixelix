@@ -289,7 +289,7 @@ def test_run_stops_service_before_anything_else(monkeypatch: pytest.MonkeyPatch,
         return type("Result", (), {"stdout": "", "returncode": 0})()
 
     monkeypatch.setattr(tc002_run.subprocess, "run", fake_run)
-    monkeypatch.setattr(tc002_run, "_sync_data", lambda serial, data_dir: 0)
+    monkeypatch.setattr(tc002_run, "sync_data", lambda serial, data_dir: 0)
 
     assert tc002_run._run(None) == 0  # pylint: disable=protected-access
     assert cmds[0] == tc002_run.build_stop_command(None)
