@@ -61,8 +61,8 @@
  * no I/O, the caller samples MemAvailable every SAMPLE_PERIOD_MS while the child
  * runs and kills the child, if onSample() asks for it.
  *
- * The summary line is "memwatch: min-available-kib=<n> killed=<0|1> exit=<r>",
- * <n> is the lowest MemAvailable in KiB (-1 if no sample could be read), <r> the
+ * The summary line is "memwatch: min-available-kib=\<n\> killed=\<0|1\> exit=\<r\>",
+ * \<n\> is the lowest MemAvailable in KiB (-1 if no sample could be read), \<r\> the
  * result of the child: its exit code or the negative number of the signal, which
  * ended it.
  *

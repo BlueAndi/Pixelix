@@ -74,10 +74,10 @@ static void     removeStaleClientSockets();
  *****************************************************************************/
 
 /** Number of the next client socket, which makes its path unique within the process. */
-static std::atomic<uint32_t> gClientSocketNumber(0U);
+static std::atomic<uint32_t> gClientSocketNumber{ 0U };
 
 /** Are the client socket files of ended processes removed? */
-static std::atomic<bool> gIsCleanedUp(false);
+static std::atomic<bool> gIsCleanedUp{ false };
 
 /******************************************************************************
  * Public Methods

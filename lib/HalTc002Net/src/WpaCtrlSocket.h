@@ -59,10 +59,10 @@
 
 /**
  * Client of the wpa_supplicant (or hostapd) control interface, which is a
- * Unix datagram socket at <ctrlDir>/<iface>. It uses two sockets: one for
+ * Unix datagram socket at \<ctrlDir\>/\<iface\>. It uses two sockets: one for
  * requests and one, which is attached to receive the events. The client
- * sockets are bound to /tmp/pixelix/wpa_ctrl_<pid>_<n>_req and
- * /tmp/pixelix/wpa_ctrl_<pid>_<n>_evt, where n is unique for every opened
+ * sockets are bound to /tmp/pixelix/wpa_ctrl_\<pid\>_\<n\>_req and
+ * /tmp/pixelix/wpa_ctrl_\<pid\>_\<n\>_evt, where n is unique for every opened
  * socket of the process. It is used by one thread at a time. The first open()
  * of a process removes the socket files of processes which ended without
  * closing them, e.g. by a restart (quick_exit) or a kill.

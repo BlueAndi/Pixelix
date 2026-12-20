@@ -1091,6 +1091,9 @@ RECURSIVE              = YES
 
 EXCLUDE                = ../../lib/ArduinoNative \
                          ../../lib/HalNative \
+                         ../../lib/HalTc002Net/src/TcClockDrv.cpp \
+                         ../../lib/HalTc002Net/src/TcSystemDrv.cpp \
+                         ../../lib/HalTc002Net/src/TcWiFi.cpp \
                          ../../lib/Os/src/native \
                          ../../lib/HalHub75Esp32 \
                          ../../lib/HalTftDisplay \
