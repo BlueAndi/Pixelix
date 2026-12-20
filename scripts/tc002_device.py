@@ -35,7 +35,6 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
-import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -90,8 +89,12 @@ _START_COMMANDS: tuple[str, ...] = tuple(
 _RECOVER_ATTEMPTS: int = 3
 _RECOVER_DELAY_S: float = 2.0
 
-# Distance in seconds of the memory samples while a command runs.
-_WATCH_INTERVAL_S: float = 2.0
+# Supervisor command, which runs a command and kills it if MemAvailable drops below a limit in KiB.
+_MEMWATCH: str = "memwatch"
+
+# Summary line of the memory watch: lowest MemAvailable in KiB (-1 if never read), killed by the watch, exit code of the
+# command or the negative number of the signal, which ended it.
+_MEMWATCH_PATTERN: re.Pattern[str] = re.compile(r"^memwatch: min-available-kib=(-1|\d+) killed=([01]) exit=(-?\d+)$", re.MULTILINE)
 
 # Marker of the exit code in the output of a shell command.
 _RC_MARKER: str = "__RC__"
@@ -241,146 +244,13 @@ class Device:
 
 
 @dataclass
-class MemoryStats:
-    """Result of a memory watch: MemAvailable before, during (lowest) and after the command."""
+class MemWatchSummary:
+    """Summary line of "supervisor memwatch": lowest MemAvailable, kill by the watch and result of the command."""
 
-    before_kib: int | None = None
-    min_available_kib: int | None = None
-    after_kib: int | None = None
-    error: str | None = None
-    min_tmp_free_kib: int | None = None
-    killed: bool = False
+    min_available_kib: int | None
+    killed: bool
+    result: int
 
-
-class MemoryWatch:
-    """Samples MemAvailable and the free space of /tmp over a second adb shell while a command runs.
-
-    If MemAvailable drops below the limit, the watched process is killed, so
-    the device keeps enough memory for adbd. Use it as context manager around
-    the command.
-    """
-
-    def __init__(self, device: Device, process: str, limit_kib: int) -> None:
-        """Create the watch.
-
-        Args:
-            self: The watch.
-            device: The device.
-            process: Path of the watched executable on the device, as shown by ps.
-            limit_kib: Lowest allowed MemAvailable in KiB.
-
-        Returns:
-            None.
-        """
-        self._device = device
-        self._process = process
-        self._limit_kib = limit_kib
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self.stats = MemoryStats()
-
-    def __enter__(self) -> MemoryWatch:
-        """Take a first sample and start sampling.
-
-        Args:
-            self: The watch.
-
-        Returns:
-            MemoryWatch: The watch.
-
-        Raises:
-            InstallError: MemAvailable is below the limit already, the command is not started.
-        """
-        self.stats.before_kib = self.sample(False)
-
-        if (self.stats.before_kib is None) or (self.stats.before_kib < self._limit_kib):
-            raise InstallError(f"MemAvailable is {self.stats.before_kib} KiB (limit {self._limit_kib} KiB), the command is not started.")
-
-        self._thread.start()
-        return self
-
-    def __exit__(self, *exc_info: object) -> None:
-        """Stop sampling and take a last sample.
-
-        Args:
-            self: The watch.
-            exc_info: Exception information, ignored.
-
-        Returns:
-            None.
-        """
-        self._stop.set()
-        self._thread.join()
-        self.stats.after_kib = self.sample(False)
-
-    def sample(self, running: bool) -> int | None:
-        """Take one sample; while the command runs, kill it if the memory is too low.
-
-        Args:
-            self: The watch.
-            running: True while the command runs.
-
-        Returns:
-            int | None: MemAvailable in KiB or None if it could not be read.
-        """
-        output = self._device.shell("cat /proc/meminfo; df /tmp")
-        available = parse_meminfo_kib(output, "MemAvailable")
-        tmp_free = parse_df_free_kib(output, "/tmp")
-
-        stats = self.stats
-
-        if (tmp_free is not None) and ((stats.min_tmp_free_kib is None) or (tmp_free < stats.min_tmp_free_kib)):
-            stats.min_tmp_free_kib = tmp_free
-
-        if running and (available is not None):
-            if (stats.min_available_kib is None) or (available < stats.min_available_kib):
-                stats.min_available_kib = available
-
-            if available < self._limit_kib:
-                self._kill()
-        elif running:
-            stats.error = f"MemAvailable could not be read: {output.strip()[:120]!r}"
-            self._kill()
-
-        return available
-
-    def _kill(self) -> None:
-        """Kill the watched process (once).
-
-        Args:
-            self: The watch.
-
-        Returns:
-            None.
-        """
-        if not self.stats.killed:
-            self.stats.killed = True
-            pids = [line.split()[0] for line in self._device.shell("ps").splitlines() if self._process in line]
-            pids = [pid for pid in pids if pid.isdigit()]
-
-            if pids:
-                self._device.shell(f"kill -9 {' '.join(pids)}")
-
-    def _run(self) -> None:
-        """Sample until the watch is stopped.
-
-        Args:
-            self: The watch.
-
-        Returns:
-            None.
-        """
-        try:
-            while (not self._stop.wait(_WATCH_INTERVAL_S)) and (not self.stats.killed):
-                self.sample(True)
-        except (OSError, subprocess.SubprocessError, ValueError) as exc:
-            # A watch, which can not sample, aborts the command instead of letting it run unwatched.
-            self.stats.error = f"Sampling failed: {exc}"
-
-            try:
-                self._kill()
-            except (OSError, subprocess.SubprocessError, ValueError):
-                pass
 
 ###############################################################################
 # Functions
@@ -541,6 +411,99 @@ def parse_meminfo_kib(text: str, key: str) -> int | None:
             break
 
     return value
+
+
+def mem_available_kib(device: Device) -> int | None:
+    """Read MemAvailable of the device with one adb shell.
+
+    Args:
+        device: The device.
+
+    Returns:
+        int | None: MemAvailable in KiB or None if it could not be read (e.g. adbd could not open the shell).
+    """
+    return parse_meminfo_kib(device.shell("cat /proc/meminfo"), "MemAvailable")
+
+
+def memwatch_command(limit_kib: int, command: str) -> str:
+    """Get the shell command, which runs a command under the memory watch of the supervisor.
+
+    The supervisor samples MemAvailable on the device every 500 ms and kills
+    the command if it drops below the limit or can not be read. No second adb
+    shell is needed: each adb shell lets adbd create a thread with an 8 MiB
+    stack, which the kernel refuses when little memory is left.
+
+    Args:
+        limit_kib: Lowest allowed MemAvailable in KiB.
+        command: Command line, its first word is the absolute path of the program.
+
+    Returns:
+        str: Shell command.
+    """
+    return f"{DEVICE_SUPERVISOR} {_MEMWATCH} {limit_kib} -- {command}"
+
+
+def parse_memwatch_summary(output: str) -> MemWatchSummary | None:
+    """Find the summary line of the memory watch in the output of the watched command.
+
+    Args:
+        output: Output of the shell command (the command output, then the summary line).
+
+    Returns:
+        MemWatchSummary | None: The last summary or None if there is none (the watch did not end regularly).
+    """
+    summary: MemWatchSummary | None = None
+
+    for match in _MEMWATCH_PATTERN.finditer(output):
+        min_kib = int(match.group(1))
+        summary = MemWatchSummary(
+            min_available_kib=min_kib if min_kib >= 0 else None, killed=match.group(2) == "1", result=int(match.group(3))
+        )
+
+    return summary
+
+
+def run_memwatched(device: Device, command: str, min_before_kib: int, limit_kib: int) -> tuple[int, str]:
+    """Run a build command in one adb shell under the memory watch of the supervisor and report the memory.
+
+    MemAvailable is read once before (the command is not started below
+    min_before_kib) and once after the command; the lowest value while it ran
+    comes from the summary line of the watch. The three values are printed.
+
+    Args:
+        device: The device.
+        command: Command line, its first word is the absolute path of the program.
+        min_before_kib: Lowest MemAvailable in KiB, at which the command is started.
+        limit_kib: The watch kills the command if MemAvailable drops below this value in KiB.
+
+    Returns:
+        tuple[int, str]: Exit code and output of the command (including the summary line).
+
+    Raises:
+        InstallError: Too little memory before the start, the watch killed the command or did not report its summary.
+    """
+    before_kib = mem_available_kib(device)
+
+    if (before_kib is None) or (before_kib < min_before_kib):
+        raise InstallError(f"MemAvailable is {before_kib} KiB ({min_before_kib} KiB needed), {command.split()[0]} is not started.")
+
+    ret, output = device.shell_rc(memwatch_command(limit_kib, command))
+    summary = parse_memwatch_summary(output)
+    after_kib = mem_available_kib(device)
+    min_kib = summary.min_available_kib if summary is not None else None
+
+    print(f"MemAvailable before/lowest during/after the build: {before_kib}/{min_kib}/{after_kib} KiB.")
+
+    if summary is None:
+        raise InstallError(f"The memory watch ended without its summary (exit code {ret}): {output.strip()}")
+
+    if summary.killed:
+        raise InstallError(
+            f"{command.split()[0]} was killed by the memory watch: MemAvailable dropped below {limit_kib} KiB "
+            f"or could not be read (lowest {min_kib} KiB). Nothing was flashed."
+        )
+
+    return ret, output
 
 
 def flash_writer_pids(ps_output: str) -> list[int] | None:

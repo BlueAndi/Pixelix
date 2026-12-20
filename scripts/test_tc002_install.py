@@ -28,7 +28,6 @@
 import hashlib
 import json
 import struct
-import time
 from pathlib import Path
 
 import pytest
@@ -68,6 +67,10 @@ NEW_LISTING = STOCK_LISTING + (
 )
 
 # Commands of the recovery after a dry run or a failure before the flash.
+# Output of a successful mksquashfs and the summary of its memory watch.
+MKSQUASHFS_OUTPUT = "Parallel mksquashfs: Using 1 processor\r\nCreating 4.0 filesystem on /data/pixelix/install/new.bin\r\n"
+MEMWATCH_OK = "memwatch: min-available-kib=9112 killed=0 exit=0\r\n"
+
 RECOVERY = ["rm -rf /tmp/pixelix/install /data/pixelix/install"] + [
     f"setprop ctl.start {name}" for name in ("logd", "zkdaemon", "zkdisp", "hciattach", "zkswe")
 ]
@@ -195,17 +198,17 @@ def device_responses(unsquashfs_rc: int = 0, mem_available_kib: int = 20000) -> 
 
     Args:
         unsquashfs_rc: Exit code of the listing of res.
-        mem_available_kib: MemAvailable of the memory samples.
+        mem_available_kib: MemAvailable before and after the build.
 
     Returns:
         dict[str, tuple[int, str]]: Responses for FakeAdb.
     """
     return {
+        "supervisor memwatch": (0, MKSQUASHFS_OUTPUT + MEMWATCH_OK),
         "getprop ro.product.model": (0, "Zkswe_SSD21X_SPINOR\r\n"),
         "cat /proc/mounts": (0, "/dev/block/mtdblock3 /res squashfs ro,noatime 0 0\r\n"),
         "cat /sys/class/net/wlan0/address": (0, MAC + "\r\n"),
         "getprop init.svc.zkswe": (0, "stopped\r\n"),
-        "cat /proc/meminfo; df /tmp": (0, f"MemAvailable: {mem_available_kib} kB\r\n/tmp 16504 4000 12504 25% /tmp\r\n"),
         "df /tmp": (0, "Filesystem 1024-blocks Used Available Use% Mounted on\r\ntmpfs 16504 1184 15320 7% /tmp\r\n"),
         "df /data": (0, "Filesystem 1024-blocks Used Available Use% Mounted on\r\nmtd:data 8192 1576 6616 19% /data\r\n"),
         "cat /proc/meminfo": (0, f"MemAvailable: {mem_available_kib} kB\r\n"),
@@ -499,11 +502,11 @@ def test_restore_writes_and_verifies(tmp_path: Path) -> None:
 
 def test_failed_build_still_recovers(tmp_path: Path) -> None:
     """A failing step removes the install folders and starts the stopped services again."""
-    responses = {"mksquashfs /res": (1, "out of memory")}
+    responses = {"mksquashfs /res": (1, "out of memory\r\nmemwatch: min-available-kib=9000 killed=0 exit=1\r\n")}
     responses = with_overrides(responses)
     fake = FakeAdb(make_image(), responses, {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
 
-    with pytest.raises(tc002_install.InstallError):
+    with pytest.raises(tc002_install.InstallError, match="exit code 1"):
         tc002_install.install(tc002_install.Device(None, fake), make_paths(tmp_path), tmp_path / "b", True)
 
     texts = fake.shell_commands()
@@ -552,39 +555,75 @@ def test_recover_reports_lost_device(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(calls) == 18
 
 
-def test_low_memory_kills_the_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """If MemAvailable drops below 6 MiB while mksquashfs runs, it is killed and nothing is flashed."""
-    fake = FakeAdb(make_image(), device_responses(), {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
-    samples = iter([20000] + [5000] * 1000)
-    original = fake.__call__
+def test_low_memory_kills_the_build(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """If the memory watch on the device killed mksquashfs, nothing is pushed or flashed and the services run again."""
+    killed = (125, MKSQUASHFS_OUTPUT + "memwatch: min-available-kib=3900 killed=1 exit=-9\r\n")
+    fake = FakeAdb(make_image(), with_overrides({"supervisor memwatch": killed}), {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
 
-    def slow_build(cmd: list[str]) -> tuple[int, str]:
-        """Let the build take a while and report low memory after the first sample.
-
-        Args:
-            cmd: adb command line.
-
-        Returns:
-            tuple[int, str]: Exit code and output.
-        """
-        result = original(cmd)
-
-        if "mksquashfs /res" in cmd[-1]:
-            time.sleep(0.2)
-        elif "cat /proc/meminfo" in cmd[-1]:
-            result = (0, f"MemAvailable: {next(samples)} kB\r\n")
-
-        return result
-
-    monkeypatch.setattr(tc002_install_device, "_WATCH_INTERVAL_S", 0.01)
-
-    with pytest.raises(tc002_install.InstallError, match="killed"):
-        tc002_install.install(tc002_install.Device(None, slow_build), make_paths(tmp_path), tmp_path / "b", False)
+    with pytest.raises(tc002_install.InstallError, match="killed by the memory watch"):
+        tc002_install.install(tc002_install.Device(None, fake), make_paths(tmp_path), tmp_path / "b", False)
 
     texts = fake.shell_commands()
-    assert "kill -9 2001" in texts
+    pushes = [cmd[-1] for cmd in fake.cmds if "push" in cmd]
     assert not any("flash-write" in text for text in texts)
-    assert texts[-1] == "setprop ctl.start zkswe"
+    assert not any(text.startswith("kill") for text in texts)
+    assert not any(target.startswith("/data") for target in pushes)
+    assert texts[-6:] == RECOVERY
+    assert "MemAvailable before/lowest during/after the build: 20000/3900/20000 KiB." in capsys.readouterr().out
+
+
+def test_missing_memwatch_summary_aborts(tmp_path: Path) -> None:
+    """Without the summary line of the memory watch (e.g. adb lost) the install is aborted before any flash."""
+    responses = with_overrides({"supervisor memwatch": (255, "error: closed")})
+    fake = FakeAdb(make_image(), responses, {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
+
+    with pytest.raises(tc002_install.InstallError, match="without its summary"):
+        tc002_install.install(tc002_install.Device(None, fake), make_paths(tmp_path), tmp_path / "b", False)
+
+    texts = fake.shell_commands()
+    assert not any("flash-write" in text for text in texts)
+    assert texts[-6:] == RECOVERY
+
+
+def test_build_runs_under_device_memwatch(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """mksquashfs runs in one adb shell under the supervisor memory watch, MemAvailable is read once before and after."""
+    fake = FakeAdb(make_image(), device_responses(), {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
+
+    assert tc002_install.install(tc002_install.Device(None, fake), make_paths(tmp_path), tmp_path / "b", True) == 0
+
+    texts = fake.shell_commands()
+    builds = [i for i, text in enumerate(texts) if "mksquashfs /res" in text]
+    assert len(builds) == 1
+    build = builds[0]
+    assert texts[build].startswith("/tmp/pixelix/install/supervisor memwatch 4096 -- /tmp/pixelix/install/mksquashfs /res ")
+    assert texts[build - 1] == "cat /proc/meminfo"
+    assert texts[build + 1] == "cat /proc/meminfo"
+    assert texts.count("cat /proc/meminfo") == 2
+    assert "MemAvailable before/lowest during/after the build: 20000/9112/20000 KiB." in capsys.readouterr().out
+
+
+def test_parse_memwatch_summary() -> None:
+    """The summary line of the memory watch is found after the output of the command."""
+    summary = tc002_install_device.parse_memwatch_summary("Parallel mksquashfs\nmemwatch: min-available-kib=7536 killed=0 exit=0\n__x")
+    assert summary == tc002_install_device.MemWatchSummary(min_available_kib=7536, killed=False, result=0)
+
+    summary = tc002_install_device.parse_memwatch_summary("memwatch: min-available-kib=-1 killed=1 exit=-9\n")
+    assert summary == tc002_install_device.MemWatchSummary(min_available_kib=None, killed=True, result=-9)
+
+    summary = tc002_install_device.parse_memwatch_summary("memwatch: min-available-kib=-1 killed=0 exit=127")
+    assert summary == tc002_install_device.MemWatchSummary(min_available_kib=None, killed=False, result=127)
+
+    assert tc002_install_device.parse_memwatch_summary("error: closed") is None
+    assert tc002_install_device.parse_memwatch_summary("") is None
+    assert tc002_install_device.parse_memwatch_summary("x memwatch: min-available-kib=1 killed=0 exit=0") is None
+    assert tc002_install_device.parse_memwatch_summary("memwatch: min-available-kib=1 killed=2 exit=0") is None
+    assert tc002_install_device.parse_memwatch_summary("memwatch: min-available-kib=1 killed=0") is None
+
+
+def test_memwatch_command() -> None:
+    """The memory watch runs the command with the supervisor in the install folder."""
+    command = tc002_install_device.memwatch_command(4096, "/tmp/pixelix/install/mksquashfs /res /x")
+    assert command == "/tmp/pixelix/install/supervisor memwatch 4096 -- /tmp/pixelix/install/mksquashfs /res /x"
 
 
 def test_low_memory_before_the_build(tmp_path: Path) -> None:
@@ -837,7 +876,7 @@ def test_data_space_checked_before_push(tmp_path: Path, monkeypatch: pytest.Monk
 
 def test_watch_refuses_unknown_memory(tmp_path: Path) -> None:
     """If MemAvailable can not be read before the build, mksquashfs is not started."""
-    responses = {"cat /proc/meminfo; df /tmp": (0, "error: closed")}
+    responses = {"cat /proc/meminfo": (0, "error: closed")}
     responses = with_overrides(responses)
     fake = FakeAdb(make_image(), responses, {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
 
@@ -845,45 +884,6 @@ def test_watch_refuses_unknown_memory(tmp_path: Path) -> None:
         tc002_install.install(tc002_install.Device(None, fake), make_paths(tmp_path), tmp_path / "b", True)
 
     assert not any("mksquashfs /res" in text for text in fake.shell_commands())
-
-
-def test_watch_failure_aborts_the_build(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A sample, which raises while the command runs, kills the command instead of silently stopping the watch."""
-    calls: list[str] = []
-    samples = iter([(0, "MemAvailable: 20000 kB\n")])
-
-    def runner(cmd: list[str]) -> tuple[int, str]:
-        """Answer the first sample, fail the next one.
-
-        Args:
-            cmd: adb command line.
-
-        Returns:
-            tuple[int, str]: Exit code and output.
-
-        Raises:
-            OSError: From the second memory sample on.
-        """
-        calls.append(cmd[-1])
-
-        if "meminfo" in cmd[-1]:
-            try:
-                return next(samples)
-            except StopIteration as exc:
-                raise OSError("adb gone") from exc
-
-        return (0, " 77 0 1 R /tmp/pixelix/install/mksquashfs /res\n") if cmd[-1] == "ps" else (0, "")
-
-    monkeypatch.setattr(tc002_install_device, "_WATCH_INTERVAL_S", 0.01)
-    watch = tc002_install_device.MemoryWatch(tc002_install.Device(None, runner), "/tmp/pixelix/install/mksquashfs", 6144)
-
-    with pytest.raises(OSError):
-        with watch:
-            time.sleep(0.2)
-
-    assert watch.stats.killed
-    assert "adb gone" in str(watch.stats.error)
-    assert "kill -9 77" in calls
 
 
 def test_image_is_built_in_data(tmp_path: Path) -> None:
@@ -912,14 +912,15 @@ def test_build_needs_space_in_data(tmp_path: Path) -> None:
     assert texts[-6:] == RECOVERY
 
 
-def test_build_refused_below_7_mib(tmp_path: Path) -> None:
-    """The memory limit of the build is 7 MiB: 7100 KiB before the build refuse it."""
-    fake = FakeAdb(make_image(), device_responses(mem_available_kib=7100), {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
+def test_build_refused_below_12_mib(tmp_path: Path) -> None:
+    """The build needs 12 MiB MemAvailable before it starts: 12000 KiB refuse it and the services run again."""
+    fake = FakeAdb(make_image(), device_responses(mem_available_kib=12000), {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
 
     with pytest.raises(tc002_install.InstallError, match="MemAvailable"):
         tc002_install.install(tc002_install.Device(None, fake), make_paths(tmp_path), tmp_path / "b", True)
 
     assert not any("mksquashfs /res" in text for text in fake.shell_commands())
+    assert fake.shell_commands()[-6:] == RECOVERY
 
 
 def test_restore_needs_memory(tmp_path: Path) -> None:

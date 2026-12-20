@@ -32,8 +32,11 @@ EasyUI.cfg (and an old bootstrap library) and adds the changed files as pseudo
 files from small staged copies, with the owner and permissions of the stock
 files, and writes the image to /data/pixelix/install (flash), because adbd
 needs about 8 MiB of free RAM to open a shell. The stock app, zkdisp and
-hciattach, zkdaemon and logd are stopped meanwhile. A memory watch over a second adb shell kills
-mksquashfs if MemAvailable drops below 7 MiB or can not be read. Before a
+hciattach, zkdaemon and logd are stopped meanwhile. The build is refused below
+12 MiB MemAvailable. mksquashfs runs in the same adb shell under the memory
+watch of the supervisor ("supervisor memwatch"), which samples MemAvailable on
+the device every 500 ms and kills mksquashfs if it drops below 4 MiB or can not
+be read; a kill aborts the install before any flash. Before a
 flash, whatever fails, the install folders are removed and the services are
 started again; after a flash started, the services stay stopped and the
 restore command is printed. If the flash command was interrupted (Ctrl+C,
@@ -93,12 +96,12 @@ from tc002_device import (
     Device,
     InstallError,
     RESTORE_SERVICES,
-    MemoryWatch,
     check_device,
+    mem_available_kib,
     mtd_device,
-    parse_meminfo_kib,
     recover_device,
     refuse_running_flash,
+    run_memwatched,
     stop_apps,
     tmp_free_kib,
     wait_for_flash_writer,
@@ -205,8 +208,12 @@ _REQUIRED_ENTRIES: tuple[str, ...] = (STOCK_LIB_ENTRY, BOOT_LIB_ENTRY, FALLBACK_
 # Options of mksquashfs, sized for the 36 MB RAM of the TC002 (4M is the smallest -mem).
 _MKSQUASHFS_OPTIONS: str = "-comp xz -b 128K -noappend -processors 1 -mem 4M -no-progress"
 
-# mksquashfs is killed if MemAvailable drops below this value in KiB; adbd failed to open shells at about 6.5 MB.
-_MEM_AVAILABLE_LIMIT_KIB: int = 7168
+# The build is not started below this MemAvailable in KiB.
+_BUILD_MIN_MEM_KIB: int = 12288
+
+# The memory watch on the device kills mksquashfs if MemAvailable drops below this value in KiB. The watch needs no
+# adb shell; the memory recovers after the build, because the image is written to /data.
+_MEMWATCH_LIMIT_KIB: int = 4096
 
 # Exit codes.
 _EXIT_OK: int = 0
@@ -508,7 +515,7 @@ def _stage_files(device: Device, files: LocalFiles, backup_info: Backup) -> list
 
 
 def _run_mksquashfs(device: Device, command: str) -> None:
-    """Run mksquashfs with a memory watch over a second adb shell.
+    """Run mksquashfs in one adb shell under the memory watch of the supervisor on the device.
 
     Args:
         device: The device.
@@ -518,19 +525,10 @@ def _run_mksquashfs(device: Device, command: str) -> None:
         None.
 
     Raises:
-        InstallError: mksquashfs failed or was killed because the memory got too low.
+        InstallError: Too little memory before the build, mksquashfs failed or was killed by the watch, or the watch
+            did not report its summary.
     """
-    with MemoryWatch(device, DEVICE_MKSQUASHFS, _MEM_AVAILABLE_LIMIT_KIB) as watch:
-        ret, output = device.shell_rc(command)
-
-    stats = watch.stats
-    print(
-        f"MemAvailable before/lowest during/after the build: {stats.before_kib}/{stats.min_available_kib}/{stats.after_kib} KiB, "
-        f"lowest free /tmp: {stats.min_tmp_free_kib} KiB."
-    )
-
-    if stats.killed:
-        raise InstallError(f"mksquashfs was killed: {stats.error or f'MemAvailable dropped below {_MEM_AVAILABLE_LIMIT_KIB} KiB'}.")
+    ret, output = run_memwatched(device, command, _BUILD_MIN_MEM_KIB, _MEMWATCH_LIMIT_KIB)
 
     if ret != 0:
         raise InstallError(f"Building the new res image failed (exit code {ret}): {output.strip()}")
@@ -769,7 +767,7 @@ def _flash_backup(device: Device, backup_file: Path, sha256: str, flash: FlashSt
     """
     image = f"{INSTALL_DIR}/res.bin"
     free_kib = tmp_free_kib(device)
-    available_kib = parse_meminfo_kib(device.shell("cat /proc/meminfo"), "MemAvailable")
+    available_kib = mem_available_kib(device)
 
     if free_kib < (RES_SIZE // 1024) + TMP_RESERVE_KIB:
         raise InstallError(f"Not enough free space in /tmp: {free_kib} KiB.")
