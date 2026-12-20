@@ -33,10 +33,13 @@ files from small staged copies, with the owner and permissions of the stock
 files, and writes the image to /data/pixelix/install (flash), because adbd
 needs about 8 MiB of free RAM to open a shell. The stock app, zkdisp and
 hciattach, zkdaemon and logd are stopped meanwhile. A memory watch over a second adb shell kills
-mksquashfs if MemAvailable drops below 8 MiB or can not be read. Before a
+mksquashfs if MemAvailable drops below 7 MiB or can not be read. Before a
 flash, whatever fails, the install folders are removed and the services are
 started again; after a flash started, the services stay stopped and the
-restore command is printed.
+restore command is printed. If the flash command was interrupted (Ctrl+C,
+adb lost), the flash may still run on the device: the script waits until no
+"supervisor flash-write" process is left before it prints the hint, and
+install and restore refuse to start while one runs.
 
 Only USB adb is supported. Nothing on the device is written outside
 /tmp/pixelix/install, /data/pixelix and, without --dry-run, the res partition;
@@ -84,6 +87,7 @@ from tc002_device import (
     DEVICE_MKSQUASHFS,
     DEVICE_SUPERVISOR,
     DEVICE_UNSQUASHFS,
+    FLASH_WRITE,
     INSTALL_DIR,
     TMP_RESERVE_KIB,
     Device,
@@ -94,8 +98,10 @@ from tc002_device import (
     mtd_device,
     parse_meminfo_kib,
     recover_device,
+    refuse_running_flash,
     stop_apps,
     tmp_free_kib,
+    wait_for_flash_writer,
 )
 from tc002_res import (
     BOOT_LIB_ENTRY,
@@ -186,6 +192,10 @@ _WORK_DIR: str = "/data/pixelix"
 _BIN_DIR: str = f"{_WORK_DIR}/bin"
 _BOOT_ATTEMPTS: str = f"{_WORK_DIR}/state/boot-attempts"
 
+# State of web updates, which belongs to the program replaced by a push: the previous and a rolled back program and
+# the marker of an update, which was not healthy yet. A pushed program must not be rolled back to or replaced by them.
+_WEB_UPDATE_STATE: tuple[str, ...] = (f"{_BIN_DIR}/program.prev", f"{_BIN_DIR}/program.failed", f"{_WORK_DIR}/state/update-pending")
+
 # Mount point of the work directory.
 _DATA_MOUNT: str = "/data"
 
@@ -238,9 +248,10 @@ class LocalFiles:
 
 @dataclass
 class FlashState:
-    """Whether a flash of res has started, and the command, which restores the backup then."""
+    """Whether a flash of res has started or was written and verified, and the command, which restores the backup then."""
 
     started: bool = False
+    written: bool = False
     hint: str = ""
 
 
@@ -329,9 +340,10 @@ def _finish(device: Device, flash: FlashState) -> None:
     """Leave the device after a dry run or a failure.
 
     Before a flash the install folder is removed and the apps are started
-    again. Once a flash has started, res may be half written: the apps are not
-    started, only the install folder is removed, and the restore command is
-    printed.
+    again. If res was written and verified, only the reboot is missing. Else,
+    once a flash has started, res may be half written: the script waits until
+    the flash-write on the device ended, the apps are not started, only the
+    install folder is removed, and the restore command is printed.
 
     Args:
         device: The device.
@@ -342,15 +354,59 @@ def _finish(device: Device, flash: FlashState) -> None:
     """
     if not flash.started:
         _recover(device)
-    else:
+    elif flash.written:
         try:
             cleanup(device)
         except (OSError, subprocess.SubprocessError):
             pass
 
+        print("res was written and verified, but the reboot did not happen. Reboot the device by power-cycling it.", file=sys.stderr)
+    else:
+        try:
+            ended = wait_for_flash_writer(device)
+        except KeyboardInterrupt:
+            ended = False
+
+        try:
+            cleanup(device)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+        if ended:
+            print(
+                "res MAY BE HALF WRITTEN. Do not reboot the device and do not run install again.\n"
+                f"Restore the backup now with: {flash.hint}",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                "res MAY BE HALF WRITTEN and a flash-write may still run on the device. Do not reboot the device and do not run "
+                "install again.\nWait until 'adb shell ps' no longer lists 'supervisor flash-write' (restore refuses to start "
+                f"before), then restore the backup with: {flash.hint}",
+                file=sys.stderr,
+            )
+
+
+def _reboot(device: Device, written: bool) -> None:
+    """Reboot the device, tell the user to power-cycle it if the reboot command failed.
+
+    Args:
+        device: The device.
+        written: res was written and verified before.
+
+    Returns:
+        None.
+    """
+    try:
+        ret, output = device.adb("shell", "reboot")
+    except (OSError, subprocess.SubprocessError) as exc:
+        ret, output = 1, str(exc)
+
+    if ret != 0:
         print(
-            "res MAY BE HALF WRITTEN. Do not reboot the device and do not run install again.\n"
-            f"Restore the backup now with: {flash.hint}",
+            f"The reboot command failed ({output.strip() or f'exit code {ret}'}). "
+            + ("res was written and verified. " if written else "")
+            + "If the device does not restart within a minute, reboot it by power-cycling it.",
             file=sys.stderr,
         )
 
@@ -532,6 +588,10 @@ def build_image(device: Device, files: LocalFiles, backup_info: Backup, mtd: str
 def push_pixelix(device: Device, files: LocalFiles) -> None:
     """Push supervisor, program and data/ into /data/pixelix and reset the boot attempt counter.
 
+    The web update state of the replaced program (previous and rolled back
+    program, pending marker) is removed, so the supervisor neither rolls the
+    pushed program back nor starts an older one instead.
+
     Args:
         device: The device.
         files: Local files.
@@ -551,6 +611,7 @@ def push_pixelix(device: Device, files: LocalFiles) -> None:
         raise InstallError(f"Not enough free space on {_DATA_MOUNT} for program and supervisor: {free_kib} KiB free.")
 
     device.check(f"mkdir -p {_BIN_DIR} {Path(_BOOT_ATTEMPTS).parent.as_posix()}", "Creating the work directory")
+    device.check(f"rm -f {' '.join(_WEB_UPDATE_STATE)}", "Removing the web update state of the old program")
     device.push(files.supervisor, f"{_BIN_DIR}/supervisor")
     device.push(files.program, f"{_BIN_DIR}/program")
     device.check(f"chmod 755 {_BIN_DIR}/supervisor {_BIN_DIR}/program", "Making Pixelix executable")
@@ -577,6 +638,7 @@ def install(device: Device, files: LocalFiles, backup_dir: Path, dry_run: bool) 
         InstallError: A step failed, nothing was flashed unless the message says so.
     """
     mac = check_device(device)
+    refuse_running_flash(device)
     rebooting = False
     flash = FlashState()
 
@@ -598,17 +660,18 @@ def install(device: Device, files: LocalFiles, backup_dir: Path, dry_run: bool) 
                 print("res is up to date, nothing to flash.")
             else:
                 flash.started = True
-                ret, output = device.shell_rc(f"{DEVICE_SUPERVISOR} flash-write {_NEW_IMAGE} {mtd}")
+                ret, output = device.shell_rc(f"{DEVICE_SUPERVISOR} {FLASH_WRITE} {_NEW_IMAGE} {mtd}")
 
                 if ret != 0:
                     raise InstallError(f"FLASHING res FAILED (exit code {ret}): {output.strip()}")
 
+                flash.written = True
                 print("res flashed and verified.")
 
             cleanup(device)
             rebooting = True
             print("Rebooting, Pixelix starts in about 30 s.")
-            device.shell("reboot")
+            _reboot(device, flash.written)
     finally:
         if not rebooting:
             _finish(device, flash)
@@ -718,7 +781,7 @@ def _flash_backup(device: Device, backup_file: Path, sha256: str, flash: FlashSt
     device.push(backup_file, image)
     mtd = mtd_device(device)
     flash.started = True
-    ret, output = device.shell_rc(f"{DEVICE_SUPERVISOR} flash-write {image} {mtd}")
+    ret, output = device.shell_rc(f"{DEVICE_SUPERVISOR} {FLASH_WRITE} {image} {mtd}")
 
     if ret != 0:
         raise InstallError(f"FLASHING res FAILED (exit code {ret}): {output.strip()}")
@@ -731,6 +794,7 @@ def _flash_backup(device: Device, backup_file: Path, sha256: str, flash: FlashSt
         if (not device.pull(mtd, check_file)) or (sha256_file(check_file) != sha256):
             raise InstallError("res differs from the backup after the restore.")
 
+    flash.written = True
     print("res restored and verified.")
 
 
@@ -768,6 +832,7 @@ def restore(device: Device, files: LocalFiles, backup_file: Path, force: bool, w
     if error is not None:
         raise InstallError(error)
 
+    refuse_running_flash(device)
     rebooting = False
     flash = FlashState(hint=_restore_command(backup_file, force))
 
@@ -783,7 +848,7 @@ def restore(device: Device, files: LocalFiles, backup_file: Path, force: bool, w
         cleanup(device)
         rebooting = True
         print("Rebooting.")
-        device.shell("reboot")
+        _reboot(device, flash.written)
     finally:
         if not rebooting:
             _finish(device, flash)

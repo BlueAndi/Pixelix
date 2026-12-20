@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -95,6 +96,14 @@ _WATCH_INTERVAL_S: float = 2.0
 # Marker of the exit code in the output of a shell command.
 _RC_MARKER: str = "__RC__"
 _RC_PATTERN: re.Pattern[str] = re.compile(r"__RC__(\d+)\s*$")
+
+# Command line argument of the supervisor, which writes res.
+FLASH_WRITE: str = "flash-write"
+
+# A flash-write, whose adb command ended early, may still run on the device: it is polled this often, every
+# _FLASH_POLL_S seconds (120 s in total; writing res takes less than a minute).
+_FLASH_POLLS: int = 60
+_FLASH_POLL_S: float = 2.0
 
 # A MAC address.
 _MAC_PATTERN: re.Pattern[str] = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
@@ -532,6 +541,110 @@ def parse_meminfo_kib(text: str, key: str) -> int | None:
             break
 
     return value
+
+
+def flash_writer_pids(ps_output: str) -> list[int] | None:
+    """Find the supervisor processes, which write res, in the output of the busybox ps of the device.
+
+    The device has no grep, so the process list is parsed on the PC. The
+    shell, which runs the command ("sh -c .../supervisor flash-write ..."),
+    is not counted.
+
+    Args:
+        ps_output: Output of ps.
+
+    Returns:
+        list[int] | None: PIDs of the flash-write processes, None if the output is no process list (e.g. adb failed).
+    """
+    lines = ps_output.splitlines()
+    pids: list[int] | None = None
+
+    if any(line.split()[:1] == ["PID"] for line in lines):
+        pids = []
+
+        for line in lines:
+            tokens = line.split()
+
+            if (FLASH_WRITE in tokens) and tokens[0].isdigit():
+                idx = tokens.index(FLASH_WRITE)
+
+                if (idx >= 2) and tokens[idx - 1].endswith("supervisor") and (tokens[idx - 2] != "-c"):
+                    pids.append(int(tokens[0]))
+
+    return pids
+
+
+def _query_flash_writers(device: Device) -> list[int] | None:
+    """List the flash-write processes on the device.
+
+    Args:
+        device: The device.
+
+    Returns:
+        list[int] | None: PIDs, None if the device did not answer.
+    """
+    try:
+        pids = flash_writer_pids(device.shell("ps"))
+    except (OSError, subprocess.SubprocessError):
+        pids = None
+
+    return pids
+
+
+def wait_for_flash_writer(device: Device) -> bool:
+    """Wait until no flash-write runs on the device any more. It is never killed: res would stay half written.
+
+    A flash-write, whose adb command ended early (Ctrl+C, adb lost), keeps
+    writing on the device; a restore started meanwhile would interleave its
+    erases and writes with it.
+
+    Args:
+        device: The device.
+
+    Returns:
+        bool: True if no flash-write runs, False if one still runs or the device did not answer within the wait.
+    """
+    pids = _query_flash_writers(device)
+    polls = 0
+
+    while (pids != []) and (polls < _FLASH_POLLS):
+        remaining_s = (_FLASH_POLLS - polls) * _FLASH_POLL_S
+
+        if pids is None:
+            print(f"The device does not answer, waiting up to {remaining_s:.0f} s for it.", file=sys.stderr)
+        else:
+            pid_list = ", ".join(map(str, pids))
+            print(f"flash-write still runs on the device (PID {pid_list}), waiting up to {remaining_s:.0f} s.", file=sys.stderr)
+
+        time.sleep(_FLASH_POLL_S)
+        polls += 1
+        pids = _query_flash_writers(device)
+
+    return pids == []
+
+
+def refuse_running_flash(device: Device) -> None:
+    """Refuse to start while a flash-write of an earlier run still writes res.
+
+    Args:
+        device: The device.
+
+    Returns:
+        None.
+
+    Raises:
+        InstallError: A flash-write runs or the processes could not be listed.
+    """
+    pids = flash_writer_pids(device.shell("ps"))
+
+    if pids is None:
+        raise InstallError("Could not list the processes of the device.")
+
+    if pids:
+        raise InstallError(
+            f"A flash-write of an earlier run still writes res (PID {', '.join(map(str, pids))}). "
+            "Wait until 'adb shell ps' no longer lists it, then run the command again."
+        )
 
 
 def recover_device(device: Device, install_dir: str) -> list[str]:

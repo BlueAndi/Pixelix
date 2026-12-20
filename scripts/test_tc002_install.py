@@ -821,14 +821,18 @@ def test_restore_read_back_mismatch(tmp_path: Path, capsys: pytest.CaptureFixtur
 
 
 def test_data_space_checked_before_push(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without room on /data for program and supervisor nothing is pushed there and nothing is flashed."""
-    responses = {"df /data": (0, "Filesystem 1024-blocks Used Available Use% Mounted on\r\nmtd:data 8192 8000 192 98% /data\r\n")}
-    responses = with_overrides(responses)
-    fake, error = real_install(tmp_path, monkeypatch, responses)
+    """Without room on /data for program and supervisor (plus 1 MiB reserve) update pushes nothing there and starts the apps again."""
+    df_output = "Filesystem 1024-blocks Used Available Use% Mounted on\r\nmtd:data 8192 7192 1000 88% /data\r\n"
+    fake = FakeAdb(make_image(), with_overrides({"df /data": (0, df_output)}))
+    synced: list[str | None] = []
+    monkeypatch.setattr(tc002_install, "sync_data", lambda serial, data_dir: synced.append(serial) or 0)
 
-    assert error is not None
+    with pytest.raises(tc002_install.InstallError, match="for program and supervisor: 1000 KiB free"):
+        tc002_install.update(tc002_install.Device(None, fake), make_paths(tmp_path))
+
     assert not any(cmd[-1].startswith("/data") for cmd in fake.cmds if "push" in cmd)
-    assert not any("flash-write" in text for text in fake.shell_commands())
+    assert not synced
+    assert fake.shell_commands()[-1] == "setprop ctl.start zkswe"
 
 
 def test_watch_refuses_unknown_memory(tmp_path: Path) -> None:
