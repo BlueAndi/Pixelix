@@ -62,8 +62,8 @@
 SupervisorPolicy::SupervisorPolicy() :
     m_isUpdatePending(false),
     m_hasPrevious(false),
-    m_isHealthy(false),
     m_isRunning(false),
+    m_isHealthy(false),
     m_failedStarts(0U),
     m_backoffMs(BACKOFF_INITIAL_MS),
     m_startMs(0U)
