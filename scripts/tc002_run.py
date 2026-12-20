@@ -5,8 +5,12 @@ The program is pushed with adb into /tmp of the device (a RAM disk). The
 settings and the filesystem content live in /data/pixelix (flash) and
 therefore survive a reboot. The stock app is stopped and Pixelix runs in the
 foreground, so its log is streamed to the terminal. Ctrl+C stops it.
-"setprop ctl.start zkswe" or a reboot brings back the stock app. Only USB adb
-is supported. Nothing is deleted outside /data/pixelix.
+"setprop ctl.stop zkswe" stops the stock app and also an installed Pixelix:
+it runs as the zkswe service, its supervisor is stopped with the service and
+ends Pixelix through PR_SET_PDEATHSIG. "setprop ctl.start zkswe" or a reboot
+brings back the stock app, or the installed Pixelix once it is installed with
+tc002_install.py. Only USB adb is supported. Nothing is deleted outside
+/data/pixelix.
 
 Layout on the device, same as deploy_native_fs.py uses for the native build:
 
@@ -523,10 +527,12 @@ def _sync_data(serial: str | None, data_dir: Path) -> int:
 
 
 def _run(serial: str | None) -> int:
-    """Push, stop the stock app and run Pixelix.
+    """Stop the service, push and run Pixelix.
 
-    Older adbd does not forward Ctrl+C to the program, therefore the program
-    is killed on the device afterwards.
+    The zkswe service is stopped first: it runs the stock app or the
+    supervisor of an installed Pixelix, which would otherwise restart a killed
+    Pixelix. Older adbd does not forward Ctrl+C to the program, therefore the
+    program is killed on the device afterwards.
 
     Args:
         serial: adb serial or None for the only device.
@@ -535,9 +541,12 @@ def _run(serial: str | None) -> int:
         int: Exit code.
     """
     ret = 0
-    stock_stopped = False
+    service_stopped = False
+    program_started = False
 
     try:
+        service_stopped = True
+        subprocess.run(build_stop_command(serial), check=True)
         kill_previous_instances(serial)
 
         for cmd in build_push_commands(serial, _PROGRAM):
@@ -546,24 +555,26 @@ def _run(serial: str | None) -> int:
         ret = _sync_data(serial, _DATA_DIR)
 
         if ret == 0:
-            stock_stopped = True
-            subprocess.run(build_stop_command(serial), check=True)
+            program_started = True
             print("Pixelix is running, press Ctrl+C to stop it.")
             ret = subprocess.run(build_start_command(serial), check=False).returncode
     except KeyboardInterrupt:
         # Ctrl+C is the regular way to stop Pixelix, but an abort while pushing is not a success.
-        ret = 0 if stock_stopped else _EXIT_INTERRUPTED
+        ret = 0 if program_started else _EXIT_INTERRUPTED
     except (OSError, subprocess.CalledProcessError) as exc:
         print(f"Failed: {exc}", file=sys.stderr)
         ret = 1
     finally:
-        if stock_stopped:
+        if service_stopped:
             try:
                 kill_previous_instances(serial)
             except (OSError, KeyboardInterrupt):
                 print("Could not stop Pixelix on the device, reboot it.", file=sys.stderr)
 
-            print("Restore the stock app with: adb shell setprop ctl.start zkswe (or reboot the device).")
+            print(
+                "Restore the stock app with: adb shell setprop ctl.start zkswe (or reboot the device; "
+                "once Pixelix is installed, a reboot starts the installed Pixelix)."
+            )
 
     return ret
 

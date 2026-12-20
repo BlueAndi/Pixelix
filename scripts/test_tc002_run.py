@@ -269,3 +269,29 @@ def test_too_little_space_aborts() -> None:
     assert not tc002_run.has_enough_space(1024 + 1200 - 1, 1200 * 1024)
     assert tc002_run.has_enough_space(1024 + 1200, 1200 * 1024)
     assert not tc002_run.has_enough_space(0, 0)
+
+
+def test_run_stops_service_before_anything_else(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """The service (stock app or the supervisor of an installed Pixelix) is stopped first, so it can not restart Pixelix."""
+    cmds: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> object:
+        """Record the command and report success.
+
+        Args:
+            cmd: Command line.
+            _kwargs: Ignored options of subprocess.run.
+
+        Returns:
+            object: Result with an empty output and exit code 0.
+        """
+        cmds.append(cmd)
+        return type("Result", (), {"stdout": "", "returncode": 0})()
+
+    monkeypatch.setattr(tc002_run.subprocess, "run", fake_run)
+    monkeypatch.setattr(tc002_run, "_sync_data", lambda serial, data_dir: 0)
+
+    assert tc002_run._run(None) == 0  # pylint: disable=protected-access
+    assert cmds[0] == tc002_run.build_stop_command(None)
+    assert cmds.index(tc002_run.build_start_command(None)) > cmds.index(tc002_run.build_ps_command(None))
+    assert "a reboot starts the installed Pixelix" in capsys.readouterr().out
