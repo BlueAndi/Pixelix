@@ -1,0 +1,19 @@
+{
+    "name": "Tc002Boot",
+    "version": "0.1.0",
+    "description": "Bootstrap library of the Ulanzi TC002.",
+    "authors": [
+        {
+            "name": "Andreas Merkle",
+            "email": "web@blue-andi.de",
+            "url": "https://github.com/BlueAndi",
+            "maintainer": true
+        }
+    ],
+    "license": "MIT",
+    "frameworks": "*",
+    "platforms": "*",
+    "build": {
+        "includeDir": "src"
+    }
+}

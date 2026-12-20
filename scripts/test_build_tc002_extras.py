@@ -1,0 +1,106 @@
+"""Test the build of the supervisor and the bootstrap library of the Ulanzi TC002."""
+
+# MIT License
+#
+# Copyright (c) 2019 - 2026 Andreas Merkle (web@blue-andi.de)
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+###############################################################################
+# Imports
+###############################################################################
+from build_tc002_extras import boot_library_command, supervisor_command, supervisor_sources
+
+###############################################################################
+# Variables
+###############################################################################
+
+###############################################################################
+# Classes
+###############################################################################
+
+###############################################################################
+# Functions
+###############################################################################
+
+
+def test_supervisor_command_is_static_arm() -> None:
+    """Check the supervisor is built static for the TC002.
+
+    Returns:
+        None.
+    """
+    command = supervisor_command("py", ["a.cpp", "b.cpp"], ["inc"], "out")
+
+    assert command[:4] == ["py", "-m", "ziglang", "c++"]
+    assert "-static" in command
+    assert "arm-linux-musleabihf" in command
+    assert command[command.index("-target") + 1] == "arm-linux-musleabihf"
+    assert "a.cpp" in command
+    assert "b.cpp" in command
+    assert "-Iinc" in command
+    assert "-std=c++17" in command
+    assert "-fno-exceptions" in command
+    assert "-fno-rtti" in command
+    assert command[command.index("-o") + 1] == "out"
+
+
+def test_boot_library_is_freestanding() -> None:
+    """Check the bootstrap library is a freestanding shared library.
+
+    Returns:
+        None.
+    """
+    command = boot_library_command("py", "boot.c", "out.so")
+
+    assert command[:4] == ["py", "-m", "ziglang", "cc"]
+    assert "-nostdlib" in command
+    assert "-shared" in command
+    assert "-ffreestanding" in command
+    assert "arm-linux-gnueabihf" in command
+    assert "-static" not in command
+    assert "boot.c" in command
+    assert command[command.index("-o") + 1] == "out.so"
+
+
+def test_boot_library_defines() -> None:
+    """Check the defines are passed to the compiler.
+
+    Returns:
+        None.
+    """
+    command = boot_library_command("py", "boot.c", "out.so", ["DRY_RUN=1"])
+
+    assert "-DDRY_RUN=1" in command
+    assert any(arg.endswith("lib/Tc002Core/src") for arg in command)
+
+
+def test_supervisor_sources_exclude_arduino_units() -> None:
+    """Check the supervisor sources contain no unit, which needs more than the standard library.
+
+    Returns:
+        None.
+    """
+    names = [source.replace("\\", "/").rsplit("/", 1)[-1] for source in supervisor_sources(".")]
+
+    assert "main.cpp" in names
+    assert "TarReader.cpp" in names
+    assert "NetConfigText.cpp" not in names
+    assert "WpaCtrlProtocol.cpp" not in names
+    assert "McuSession.cpp" not in names

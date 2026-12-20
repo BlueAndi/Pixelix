@@ -203,8 +203,9 @@ def setup_toolchain(build_env: Any, python_exe: str) -> None:
 ################################################################################
 
 
-# The module is imported by the tests too, where no SCons environment exists.
-if "SCons" in sys.modules:
+# The module is imported by the tests and by other build scripts too, where it must
+# not set up the toolchain: it is only run as SCons script, not as imported module.
+if ("SCons" in sys.modules) and ("toolchain_zig" != __name__):
     # pylint: disable=undefined-variable
     Import("env")  # type: ignore
 
