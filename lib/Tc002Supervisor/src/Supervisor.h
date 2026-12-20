@@ -127,9 +127,6 @@ private:
     /** Retry period in ms, if not even the Ulanzi application can be started. */
     static constexpr uint32_t FALLBACK_RETRY_MS             = 30000U;
 
-    /** Space in byte, which shall stay free on /data after a firmware update. */
-    static constexpr uint64_t DATA_FREE_RESERVE             = 64U * 1024U;
-
     std::string               m_workDir;          /**< Work directory */
     std::string               m_binDir;           /**< Directory of the programs */
     std::string               m_stateDir;         /**< Directory of the state files */
@@ -145,7 +142,8 @@ private:
     bool                      m_isUsbChildKilled; /**< Was SIGKILL sent to the USB reconnect child? */
 
     /**
-     * Create the directories and open the logs.
+     * Create the directories, open the logs and remove part files of
+     * interrupted uploads.
      */
     void setup();
 
@@ -202,7 +200,9 @@ private:
     bool isStagedFirmwareValid(const std::string& stagedPath) const;
 
     /**
-     * Merge a staged filesystem archive and delete it.
+     * Merge a staged filesystem archive and delete it. It is not merged, if
+     * the work directory has not the archive size plus
+     * Tc002UpdatePaths::ARCHIVE_DATA_RESERVE free.
      */
     void applyStagedData();
 

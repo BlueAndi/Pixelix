@@ -42,6 +42,7 @@
 #include <DataMerger.h>
 #include <ElfCheck.h>
 #include <TarReader.h>
+#include <Tc002UpdatePaths.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -170,10 +171,10 @@ static const char* SUPERVISOR_LOG_PATH        = "/tmp/pixelix/supervisor.log";
 static const char* PROGRAM_LOG_PATH           = "/tmp/pixelix/program.log";
 
 /** Firmware, which Pixelix staged for the next start. */
-static const char* STAGED_PROGRAM_PATH        = "/tmp/pixelix/update/program";
+static const char* STAGED_PROGRAM_PATH        = Tc002UpdatePaths::STAGED_PROGRAM_PATH;
 
 /** Filesystem archive, which Pixelix staged for the next start. */
-static const char* STAGED_DATA_PATH           = "/tmp/pixelix/update/data.tar";
+static const char* STAGED_DATA_PATH           = Tc002UpdatePaths::STAGED_DATA_PATH;
 
 /** File name of Pixelix. */
 static const char* PROGRAM_NAME               = "program";
@@ -333,6 +334,10 @@ void Supervisor::setup()
     }
 
     (void)LinuxFileOps::makeDirectories(m_stateDir);
+
+    /* Part files of uploads, which ended with Pixelix, would only occupy the RAM disk. */
+    (void)LinuxFileOps::removeFile(Tc002UpdatePaths::STAGED_PROGRAM_PART_PATH);
+    (void)LinuxFileOps::removeFile(Tc002UpdatePaths::STAGED_DATA_PART_PATH);
 
     m_startMs     = SystemOps::getUptimeMs();
     m_usbCheckIdx = 0U;
@@ -557,9 +562,9 @@ bool Supervisor::isStagedFirmwareValid(const std::string& stagedPath) const
     {
         SupervisorLog::write("Free space of %s is unknown.", m_binDir.c_str());
     }
-    else if (freeSpace < (size + DATA_FREE_RESERVE))
+    else if (freeSpace < (size + Tc002UpdatePaths::PROGRAM_DATA_RESERVE))
     {
-        SupervisorLog::write("Not enough space for %s: %llu bytes needed, %llu bytes free.", stagedPath.c_str(), static_cast<unsigned long long>(size + DATA_FREE_RESERVE), static_cast<unsigned long long>(freeSpace));
+        SupervisorLog::write("Not enough space for %s: %llu bytes needed, %llu bytes free.", stagedPath.c_str(), static_cast<unsigned long long>(size + Tc002UpdatePaths::PROGRAM_DATA_RESERVE), static_cast<unsigned long long>(freeSpace));
     }
     else
     {
@@ -573,8 +578,29 @@ void Supervisor::applyStagedData()
 {
     if (true == LinuxFileOps::exists(STAGED_DATA_PATH))
     {
+        uint64_t size      = 0U;
+        uint64_t freeSpace = 0U;
+
         SupervisorLog::write("Filesystem update %s found.", STAGED_DATA_PATH);
-        (void)applyDataArchive(STAGED_DATA_PATH, m_workDir);
+
+        /* The archive size is an upper bound of the space, which the merge needs at once. */
+        if (false == LinuxFileOps::getFileSize(STAGED_DATA_PATH, size))
+        {
+            SupervisorLog::write("Size of %s is unknown, it is not applied.", STAGED_DATA_PATH);
+        }
+        else if (false == LinuxFileOps::getFreeSpace(m_workDir, freeSpace))
+        {
+            SupervisorLog::write("Free space of %s is unknown, %s is not applied.", m_workDir.c_str(), STAGED_DATA_PATH);
+        }
+        else if (freeSpace < (size + Tc002UpdatePaths::ARCHIVE_DATA_RESERVE))
+        {
+            SupervisorLog::write("Not enough space for %s: %llu bytes needed, %llu bytes free, it is not applied.", STAGED_DATA_PATH, static_cast<unsigned long long>(size + Tc002UpdatePaths::ARCHIVE_DATA_RESERVE), static_cast<unsigned long long>(freeSpace));
+        }
+        else
+        {
+            (void)applyDataArchive(STAGED_DATA_PATH, m_workDir);
+        }
+
         (void)LinuxFileOps::removeFile(STAGED_DATA_PATH);
     }
 }

@@ -41,6 +41,7 @@
 #include "RestUtil.h"
 #include "RestartMgr.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <mutex>
 #include <optional>
@@ -49,6 +50,7 @@
 #include <PsramJsonDocument.hpp>
 #include <Json.hpp>
 #include <LinuxFileOps.h>
+#include <Tc002UpdatePaths.h>
 #include <UploadStager.h>
 
 /******************************************************************************
@@ -88,24 +90,14 @@ static void          onRequestDisconnect(const AsyncWebServerRequest* request);
 static bool          isFileField(const AsyncWebServerRequest* request);
 static bool          isAuthorized(const AsyncWebServerRequest* request);
 static const char*   getStagingPath(UploadStager::Kind kind);
-static uint64_t      getFreeSpace(UploadStager::Kind kind);
+static uint64_t      getMaxUploadSize(UploadStager::Kind kind);
+static uint64_t      getFilesystemFree(const char* path);
+static uint64_t      getMemAvailable();
 static void          logFileOps(const char* line);
 
 /******************************************************************************
  * Local Variables
  *****************************************************************************/
-
-/** Staging path of the firmware, the supervisor rotates it in. */
-static const char* STAGED_PROGRAM_PATH  = "/tmp/pixelix/update/program";
-
-/** Staging path of the filesystem archive, the supervisor merges it. */
-static const char* STAGED_DATA_PATH     = "/tmp/pixelix/update/data.tar";
-
-/** Filesystem of the staging directory. */
-static const char* STAGING_FILESYSTEM   = "/tmp";
-
-/** Filesystem of the installed program. */
-static const char* PROGRAM_FILESYSTEM   = "/data";
 
 /** Name of the multipart form field, which contains the file. */
 static const char* FORM_FIELD_FILE      = "file";
@@ -117,11 +109,11 @@ static const char* FORM_FIELD_FILE      = "file";
  */
 static const char* PARAM_FIELD_NAME     = "name";
 
-/**
- * Free space in byte, which the supervisor keeps on the program filesystem,
- * when it rotates the program in (Supervisor::DATA_FREE_RESERVE).
- */
-static const uint64_t DATA_FREE_RESERVE = 64U * 1024U;
+/** Path of the memory information of the kernel. */
+static const char* MEMINFO_PATH         = "/proc/meminfo";
+
+/** Size of the read buffer of the memory information in byte, MemAvailable is in its 3rd line. */
+static const size_t MEMINFO_BUFFER_SIZE = 512U;
 
 /** Restart delay in ms, the same as for the partition change. */
 static const uint32_t RESTART_DELAY     = 100U;
@@ -416,7 +408,7 @@ static UploadResult* startUpload(AsyncWebServerRequest* request, UploadStager::K
         {
             const char* path = getStagingPath(kind);
 
-            (void)gStager.emplace(gFileOps, path, kind, getFreeSpace(kind));
+            (void)gStager.emplace(gFileOps, path, kind, getMaxUploadSize(kind));
             gOwner     = request;
             gOwnerKind = kind;
 
@@ -521,50 +513,77 @@ static bool isAuthorized(const AsyncWebServerRequest* request)
  */
 static const char* getStagingPath(UploadStager::Kind kind)
 {
-    return (UploadStager::KIND_FIRMWARE == kind) ? STAGED_PROGRAM_PATH : STAGED_DATA_PATH;
+    return (UploadStager::KIND_FIRMWARE == kind) ? Tc002UpdatePaths::STAGED_PROGRAM_PATH : Tc002UpdatePaths::STAGED_DATA_PATH;
 }
 
 /**
- * Get the space, which an upload may use. The staging directory is in a
- * tmpfs. A firmware must fit on the program filesystem too, where the
- * supervisor keeps a reserve; the smaller space counts.
+ * Get the maximum size of an upload, see UploadStager::getMaxUploadSize().
+ * The staging directory is in a RAM disk, so the staged file reduces the
+ * available memory until the restart. The program filesystem must keep the
+ * reserve of the supervisor after the update is applied.
  *
  * @param[in] kind  Kind of the upload
  *
+ * @return Maximum upload size in byte, 0 if a value is unknown.
+ */
+static uint64_t getMaxUploadSize(UploadStager::Kind kind)
+{
+    const uint64_t tmpFree      = getFilesystemFree(Tc002UpdatePaths::STAGING_FILESYSTEM);
+    const uint64_t memAvailable = getMemAvailable();
+    const uint64_t dataFree     = getFilesystemFree(Tc002UpdatePaths::PROGRAM_FILESYSTEM);
+
+    return UploadStager::getMaxUploadSize(kind, tmpFree, memAvailable, dataFree);
+}
+
+/**
+ * Get the free space of a filesystem.
+ *
+ * @param[in] path  Path in the filesystem
+ *
  * @return Free space in byte, 0 if unknown.
  */
-static uint64_t getFreeSpace(UploadStager::Kind kind)
+static uint64_t getFilesystemFree(const char* path)
 {
     uint64_t freeSpace = 0U;
 
-    if (false == LinuxFileOps::getFreeSpace(STAGING_FILESYSTEM, freeSpace))
+    if (false == LinuxFileOps::getFreeSpace(path, freeSpace))
     {
         freeSpace = 0U;
     }
 
-    if (UploadStager::KIND_FIRMWARE == kind)
-    {
-        uint64_t dataFree = 0U;
+    return freeSpace;
+}
 
-        if (false == LinuxFileOps::getFreeSpace(PROGRAM_FILESYSTEM, dataFree))
+/**
+ * Get the available memory (MemAvailable) of the system.
+ *
+ * @return Available memory in byte, 0 if unknown.
+ */
+static uint64_t getMemAvailable()
+{
+    uint64_t bytes = 0U;
+    FILE*    file  = fopen(MEMINFO_PATH, "r");
+
+    if (nullptr == file)
+    {
+        LOG_WARNING("Failed to open %s.", MEMINFO_PATH);
+    }
+    else
+    {
+        char         buffer[MEMINFO_BUFFER_SIZE];
+        const size_t count = fread(buffer, 1U, sizeof(buffer) - 1U, file);
+
+        (void)fclose(file);
+        buffer[count] = '\0';
+
+        if (false == UploadStager::parseMemAvailable(buffer, bytes))
         {
-            freeSpace = 0U;
-        }
-        else if (DATA_FREE_RESERVE >= dataFree)
-        {
-            freeSpace = 0U;
-        }
-        else if ((dataFree - DATA_FREE_RESERVE) < freeSpace)
-        {
-            freeSpace = dataFree - DATA_FREE_RESERVE;
-        }
-        else
-        {
-            /* The staging space is the smaller one. */
+            LOG_WARNING("MemAvailable not found in %s.", MEMINFO_PATH);
+            bytes = 0U;
         }
     }
 
-    return freeSpace;
+    return bytes;
 }
 
 /**

@@ -62,6 +62,9 @@ static void test_filesystemAcceptsValidTar();
 static void test_rejectsWhenOutOfSpace();
 static void test_rejectsUnexpectedIndex();
 static void test_abortRemovesPart();
+static void test_maxUploadSizeTakesSmallestLimit();
+static void test_maxUploadSizeUnknownIsZero();
+static void test_parseMemAvailable();
 
 /******************************************************************************
  * Local Variables
@@ -100,6 +103,9 @@ void runUploadStagerTests()
     RUN_TEST(test_rejectsWhenOutOfSpace);
     RUN_TEST(test_rejectsUnexpectedIndex);
     RUN_TEST(test_abortRemovesPart);
+    RUN_TEST(test_maxUploadSizeTakesSmallestLimit);
+    RUN_TEST(test_maxUploadSizeUnknownIsZero);
+    RUN_TEST(test_parseMemAvailable);
 }
 
 /******************************************************************************
@@ -335,4 +341,70 @@ static void test_abortRemovesPart()
 
     TEST_ASSERT_TRUE(ops.files.empty());
     TEST_ASSERT_FALSE(ops.isWriting);
+}
+
+/**
+ * The maximum upload size is the smallest of the constant limit, the free RAM
+ * disk, the memory above 8 MiB and /data above the reserve of the kind.
+ */
+static void test_maxUploadSizeTakesSmallestLimit()
+{
+    const uint64_t KIB    = 1024U;
+    const uint64_t MIB    = 1024U * KIB;
+    const uint64_t PLENTY = 64U * MIB;
+
+    /* Everything plenty: the constant limit of 4 MiB. */
+    TEST_ASSERT_EQUAL_UINT64(4U * MIB, UploadStager::getMaxUploadSize(UploadStager::KIND_FIRMWARE, PLENTY, PLENTY, PLENTY));
+    TEST_ASSERT_EQUAL_UINT64(4U * MIB, UploadStager::getMaxUploadSize(UploadStager::KIND_FILESYSTEM, PLENTY, PLENTY, PLENTY));
+
+    /* The RAM disk is the smallest. */
+    TEST_ASSERT_EQUAL_UINT64(3U * MIB, UploadStager::getMaxUploadSize(UploadStager::KIND_FIRMWARE, 3U * MIB, PLENTY, PLENTY));
+
+    /* The memory above the 8 MiB reserve is the smallest. */
+    TEST_ASSERT_EQUAL_UINT64(2U * MIB, UploadStager::getMaxUploadSize(UploadStager::KIND_FIRMWARE, PLENTY, 10U * MIB, PLENTY));
+    TEST_ASSERT_EQUAL_UINT64(0U, UploadStager::getMaxUploadSize(UploadStager::KIND_FILESYSTEM, PLENTY, 8U * MIB, PLENTY));
+
+    /* /data: the firmware keeps 64 KiB, the archive 512 KiB. */
+    TEST_ASSERT_EQUAL_UINT64((2U * MIB) - (64U * KIB), UploadStager::getMaxUploadSize(UploadStager::KIND_FIRMWARE, PLENTY, PLENTY, 2U * MIB));
+    TEST_ASSERT_EQUAL_UINT64((2U * MIB) - (512U * KIB), UploadStager::getMaxUploadSize(UploadStager::KIND_FILESYSTEM, PLENTY, PLENTY, 2U * MIB));
+    TEST_ASSERT_EQUAL_UINT64(0U, UploadStager::getMaxUploadSize(UploadStager::KIND_FILESYSTEM, PLENTY, PLENTY, 512U * KIB));
+}
+
+/**
+ * An unknown value (0) gives no space at all.
+ */
+static void test_maxUploadSizeUnknownIsZero()
+{
+    const uint64_t PLENTY = 64U * 1024U * 1024U;
+
+    TEST_ASSERT_EQUAL_UINT64(0U, UploadStager::getMaxUploadSize(UploadStager::KIND_FIRMWARE, 0U, PLENTY, PLENTY));
+    TEST_ASSERT_EQUAL_UINT64(0U, UploadStager::getMaxUploadSize(UploadStager::KIND_FIRMWARE, PLENTY, 0U, PLENTY));
+    TEST_ASSERT_EQUAL_UINT64(0U, UploadStager::getMaxUploadSize(UploadStager::KIND_FILESYSTEM, PLENTY, PLENTY, 0U));
+}
+
+/**
+ * MemAvailable is read from the start of a line in KiB; anything else is rejected.
+ */
+static void test_parseMemAvailable()
+{
+    uint64_t bytes = 7U;
+
+    TEST_ASSERT_TRUE(UploadStager::parseMemAvailable("MemTotal:          36000 kB\nMemFree:            2000 kB\nMemAvailable:      12345 kB\nBuffers: 1 kB\n", bytes));
+    TEST_ASSERT_EQUAL_UINT64(12345U * 1024U, bytes);
+
+    TEST_ASSERT_TRUE(UploadStager::parseMemAvailable("MemAvailable: 1 kB", bytes));
+    TEST_ASSERT_EQUAL_UINT64(1024U, bytes);
+
+    /* Not at the start of a line, missing, without digits, too many digits, no text: unchanged. */
+    bytes = 7U;
+    TEST_ASSERT_FALSE(UploadStager::parseMemAvailable("XMemAvailable: 100 kB\n", bytes));
+    TEST_ASSERT_FALSE(UploadStager::parseMemAvailable("MemTotal: 100 kB\n", bytes));
+    TEST_ASSERT_FALSE(UploadStager::parseMemAvailable("MemAvailable: kB\n", bytes));
+    TEST_ASSERT_FALSE(UploadStager::parseMemAvailable("MemAvailable: 1234567890123456 kB\n", bytes));
+    TEST_ASSERT_FALSE(UploadStager::parseMemAvailable(nullptr, bytes));
+    TEST_ASSERT_EQUAL_UINT64(7U, bytes);
+
+    /* A later line start is found after a match inside a line. */
+    TEST_ASSERT_TRUE(UploadStager::parseMemAvailable("Foo: MemAvailable: 1 kB\nMemAvailable: 2 kB\n", bytes));
+    TEST_ASSERT_EQUAL_UINT64(2048U, bytes);
 }

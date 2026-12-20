@@ -34,6 +34,7 @@
  * Includes
  *****************************************************************************/
 #include "UploadStager.h"
+#include "Tc002UpdatePaths.h"
 
 #include <string.h>
 
@@ -53,12 +54,17 @@
  * Prototypes
  *****************************************************************************/
 
+static uint64_t getSpaceAboveReserve(uint64_t space, uint64_t reserve);
+
 /******************************************************************************
  * Local Variables
  *****************************************************************************/
 
-/** Suffix of the part file. */
-static const char* PART_SUFFIX         = ".part";
+/** Key of the available memory in /proc/meminfo. */
+static const char* MEM_AVAILABLE_KEY   = "MemAvailable:";
+
+/** Maximum number of digits of a /proc/meminfo value, which can not overflow in byte. */
+static const size_t MEMINFO_MAX_DIGITS = 15U;
 
 /** Error: the data is no ARM Linux executable. */
 static const char* ERR_NOT_EXECUTABLE  = "The file is not an ARM Linux executable.";
@@ -91,7 +97,7 @@ static const char* ERR_ABORTED         = "The upload was aborted.";
 UploadStager::UploadStager(IFileOps& ops, const std::string& path, Kind kind, uint64_t freeBytes) :
     m_ops(ops),
     m_path(path),
-    m_partPath(path + PART_SUFFIX),
+    m_partPath(path + Tc002UpdatePaths::PART_SUFFIX),
     m_kind(kind),
     m_freeBytes(freeBytes),
     m_received(0U),
@@ -202,6 +208,70 @@ bool UploadStager::onFinal()
     return isSuccessful;
 }
 
+uint64_t UploadStager::getMaxUploadSize(Kind kind, uint64_t tmpFree, uint64_t memAvailable, uint64_t dataFree)
+{
+    const uint64_t dataReserve = (KIND_FIRMWARE == kind) ? Tc002UpdatePaths::PROGRAM_DATA_RESERVE : Tc002UpdatePaths::ARCHIVE_DATA_RESERVE;
+    const uint64_t memSpace    = getSpaceAboveReserve(memAvailable, Tc002UpdatePaths::MEMORY_RESERVE);
+    const uint64_t dataSpace   = getSpaceAboveReserve(dataFree, dataReserve);
+    uint64_t       maxSize     = Tc002UpdatePaths::MAX_UPLOAD_SIZE;
+
+    if (tmpFree < maxSize)
+    {
+        maxSize = tmpFree;
+    }
+
+    if (memSpace < maxSize)
+    {
+        maxSize = memSpace;
+    }
+
+    if (dataSpace < maxSize)
+    {
+        maxSize = dataSpace;
+    }
+
+    return maxSize;
+}
+
+bool UploadStager::parseMemAvailable(const char* text, uint64_t& bytes)
+{
+    bool        isFound = false;
+    const char* key     = (nullptr == text) ? nullptr : strstr(text, MEM_AVAILABLE_KEY);
+
+    /* The key must start a line. Every step moves forward in the text, so the loop ends. */
+    while ((nullptr != key) && (text != key) && ('\n' != key[-1]))
+    {
+        key = strstr(&key[1], MEM_AVAILABLE_KEY);
+    }
+
+    if (nullptr != key)
+    {
+        const char* pos    = &key[strlen(MEM_AVAILABLE_KEY)];
+        uint64_t    kib    = 0U;
+        size_t      digits = 0U;
+
+        while (' ' == *pos)
+        {
+            ++pos;
+        }
+
+        while ((MEMINFO_MAX_DIGITS > digits) && ('0' <= pos[digits]) && ('9' >= pos[digits]))
+        {
+            kib = (kib * 10U) + static_cast<uint64_t>(pos[digits] - '0');
+            ++digits;
+        }
+
+        /* A value with more digits than allowed is rejected, not cut. */
+        if ((0U < digits) && (('0' > pos[digits]) || ('9' < pos[digits])))
+        {
+            bytes   = kib * 1024U;
+            isFound = true;
+        }
+    }
+
+    return isFound;
+}
+
 void UploadStager::abort()
 {
     if (false == m_isFinished)
@@ -308,3 +378,16 @@ void UploadStager::fail(const char* error)
 /******************************************************************************
  * Local Functions
  *****************************************************************************/
+
+/**
+ * Get the part of a space above a reserve.
+ *
+ * @param[in] space     Space in byte
+ * @param[in] reserve   Reserve in byte
+ *
+ * @return Space above the reserve in byte, 0 if the space does not exceed the reserve.
+ */
+static uint64_t getSpaceAboveReserve(uint64_t space, uint64_t reserve)
+{
+    return (reserve < space) ? (space - reserve) : 0U;
+}

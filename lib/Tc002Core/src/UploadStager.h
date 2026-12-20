@@ -86,6 +86,34 @@ public:
     static constexpr uint64_t MIN_FIRMWARE_SIZE = 102400U;
 
     /**
+     * Get the maximum size of an upload. It is the smallest of
+     * Tc002UpdatePaths::MAX_UPLOAD_SIZE, the free space of the RAM disk, the
+     * available memory less Tc002UpdatePaths::MEMORY_RESERVE (the staged file
+     * stays in the RAM disk until the restart) and the free space of the
+     * program filesystem less the reserve of the kind, which the supervisor
+     * keeps when it applies the update. An unknown value must be passed as 0.
+     *
+     * @param[in] kind          Kind of the upload
+     * @param[in] tmpFree       Free space of the staging filesystem in byte
+     * @param[in] memAvailable  Available memory (MemAvailable) in byte
+     * @param[in] dataFree      Free space of the program filesystem in byte
+     *
+     * @return Maximum upload size in byte, 0 if nothing fits.
+     */
+    static uint64_t getMaxUploadSize(Kind kind, uint64_t tmpFree, uint64_t memAvailable, uint64_t dataFree);
+
+    /**
+     * Get the value of MemAvailable from the content of /proc/meminfo. The
+     * key must start a line, the value is in KiB.
+     *
+     * @param[in]  text     Zero terminated content of /proc/meminfo, may be nullptr
+     * @param[out] bytes    Available memory in byte, only written on success
+     *
+     * @return If the value was found, it returns true otherwise false.
+     */
+    static bool parseMemAvailable(const char* text, uint64_t& bytes);
+
+    /**
      * Constructs the stager.
      *
      * @param[in] ops       File operations, which must exist as long as the stager
