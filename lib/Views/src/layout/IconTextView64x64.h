@@ -257,7 +257,21 @@ public:
     {
         const bool isTextVisible = (false == formatText.isEmpty());
 
-        m_textWidget.setFormatStr(formatText);
+        /* Without a visible text the text widget is not painted, see
+         * applyScrollLayout(). A text change to an empty text would therefore
+         * never be processed and the old text would stay the current one. The
+         * next text would then fade the old, invisible text out first, which
+         * shows it again for a moment. Clear the text widget instead, so the
+         * next text fades in directly.
+         */
+        if (false == isTextVisible)
+        {
+            m_textWidget.clear();
+        }
+        else
+        {
+            m_textWidget.setFormatStr(formatText);
+        }
 
         /* Whether a text is shown decides about the layout, therefore it must
          * be tracked like the icon is.
