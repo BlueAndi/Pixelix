@@ -431,20 +431,37 @@ public:
 
     bool exists(const char* path)
     {
-        std::string fullPath = buildPath(path);
+        std::string fullPath         = buildPath(path);
+        bool        hasTrailingSlash = false;
+        bool        itExists         = false;
         struct stat info;
 
-        /* Some hosts don't find a directory with a trailing separator. */
+        /* Some hosts don't find a directory with a trailing separator,
+         * therefore it is removed before.
+         */
         while ((1U < fullPath.length()) &&
                ('/' == fullPath[fullPath.length() - 1U]))
         {
             fullPath.pop_back();
+            hasTrailingSlash = true;
         }
 
         /* stat() covers files and directories on all hosts. Opening the path
          * as file fails for a directory on Windows.
          */
-        return (0 == stat(fullPath.c_str(), &info));
+        if (0 == stat(fullPath.c_str(), &info))
+        {
+            /* A path with a trailing separator exists only as directory,
+             * like it is for a file opened with fopen() before.
+             */
+            if ((false == hasTrailingSlash) ||
+                (0 != (info.st_mode & S_IFDIR)))
+            {
+                itExists = true;
+            }
+        }
+
+        return itExists;
     }
 
     bool exists(const String& path)

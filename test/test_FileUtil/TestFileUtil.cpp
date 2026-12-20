@@ -189,10 +189,20 @@ static void testCreateDirectoriesTwice(void)
     TEST_ASSERT_TRUE(gFs.exists(TEST_SUBSUB_DIR));
     TEST_ASSERT_TRUE(gFs.exists(TEST_DIR));
 
-    /* A trailing separator must not matter. */
+    /* A trailing separator must not matter for a directory. */
     TEST_ASSERT_TRUE(gFs.exists(String(TEST_DIR) + "/"));
 
     TEST_ASSERT_TRUE(FileUtil::createDirectories(path, gFs));
+
+    /* A file exists, but not with a trailing separator. */
+    File fd = gFs.open(path, FILE_WRITE);
+
+    TEST_ASSERT_TRUE(fd);
+    fd.close();
+    TEST_ASSERT_TRUE(gFs.exists(path));
+    TEST_ASSERT_FALSE(gFs.exists(path + "/"));
+    TEST_ASSERT_TRUE(gFs.remove(path));
+
     TEST_ASSERT_TRUE(gFs.rmdir(TEST_SUBSUB_DIR));
     TEST_ASSERT_TRUE(gFs.rmdir(TEST_SUB_DIR));
     TEST_ASSERT_TRUE(gFs.rmdir(TEST_DIR));
