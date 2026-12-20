@@ -73,9 +73,9 @@
 
 bool FileUtil::createDirectories(const String& path, FS& fs)
 {
-    bool    status = true;
-    uint8_t idx    = 0U;
-    String  currentPath;
+    bool   status = true;
+    size_t idx    = 0U; /* Must cover the whole path length, otherwise the loop would not end for long paths. */
+    String currentPath;
 
     while ((true == status) && (path.length() > idx))
     {

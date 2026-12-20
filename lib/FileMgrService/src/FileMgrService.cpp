@@ -226,8 +226,18 @@ bool FileMgrService::isUploadAccepted(const String& topic, const String& srcFile
 
     if (true == topic.equals(TOPIC_UPLOAD))
     {
+        /* The client chooses the filename. Accept only a plain filename,
+         * otherwise the file could be written outside of the working directory.
+         */
+        if ((true == srcFilename.isEmpty()) ||
+            (0 <= srcFilename.indexOf('/')) ||
+            (0 <= srcFilename.indexOf('\\')) ||
+            (0 <= srcFilename.indexOf("..")))
+        {
+            LOG_WARNING("File \"%s\" rejected, invalid filename.", srcFilename.c_str());
+        }
         /* Accept only files with the right file extension. */
-        if (false == BitmapWidget::isImageTypeSupported(srcFilename))
+        else if (false == BitmapWidget::isImageTypeSupported(srcFilename))
         {
             LOG_WARNING("File \"%s\" not supported.", srcFilename.c_str());
         }
