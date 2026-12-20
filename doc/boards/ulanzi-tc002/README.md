@@ -446,12 +446,12 @@ Device MAC `cc:c4:b2:44:26:41`, installed with `python scripts/tc002_install.py 
 
 - `zkdaemon` long run: no reboot or rollback within 10 minutes with Pixelix running.
 
-  Result: open. Not observed beyond the 65 s of the second install.
+  Result: works (2026-12-20). After the reinstall the device ran 33 minutes without a reboot: `res` unchanged (`libzkgui.so` 8287376 bytes, `libpixelix-boot.so` present), `sys.zkapp.state` and `init.svc.zkdaemon` `running`, boot counter `0`.
 
-Owner observations, not handled yet:
+Owner observations:
 
-- The startup logo is the text fallback: there is no animated 52x16 logo in `doc/images/startup`.
-- A short black frame appears during the version display (to be investigated separately).
+- The startup logo is the text fallback: there is no animated 52x16 logo in `doc/images/startup`. Open, it comes with the 52x16 views.
+- A short black frame appeared during the version display. Cause: the empty "clear and wait" message after the text logo was never processed by the hidden text widget, so the version text first faded the old, invisible logo out (it flashed up, then one black frame). Fixed in the icon text views (an empty text clears the text widget); a frame log on the device showed the version display without the black frame afterwards.
 
 ## Consequences for later tasks
 
