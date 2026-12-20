@@ -70,8 +70,10 @@
  */
 typedef struct
 {
-    bool        isStaged; /**< Was the file staged successfully? */
-    const char* error;    /**< Error message with static lifetime or nullptr */
+    UploadStager::Kind kind;        /**< Kind of the upload */
+    bool               isStaged;    /**< Was the file staged successfully? */
+    bool               isResponded; /**< Was the request handler called (response sent)? */
+    const char*        error;       /**< Error message with static lifetime or nullptr */
 
 } UploadResult;
 
@@ -82,6 +84,8 @@ typedef struct
 static void          upload(AsyncWebServerRequest* request, UploadStager::Kind kind, size_t index, const uint8_t* data, size_t len, bool final);
 static UploadResult* startUpload(AsyncWebServerRequest* request, UploadStager::Kind kind);
 static void          releaseSession(const AsyncWebServerRequest* request);
+static void          onRequestDisconnect(const AsyncWebServerRequest* request);
+static bool          isFileField(const AsyncWebServerRequest* request);
 static bool          isAuthorized(const AsyncWebServerRequest* request);
 static const char*   getStagingPath(UploadStager::Kind kind);
 static uint64_t      getFreeSpace(UploadStager::Kind kind);
@@ -105,6 +109,13 @@ static const char* PROGRAM_FILESYSTEM   = "/data";
 
 /** Name of the multipart form field, which contains the file. */
 static const char* FORM_FIELD_FILE      = "file";
+
+/**
+ * Name of the parameter, which the web server provides during the upload of a
+ * file part with the name of its form field. The parameter named after the
+ * form field itself is added only after the last chunk.
+ */
+static const char* PARAM_FIELD_NAME     = "name";
 
 /**
  * Free space in byte, which the supervisor keeps on the program filesystem,
@@ -142,8 +153,19 @@ static LinuxFileOps gFileOps;
 /** Stager of the upload session, empty if no upload is in progress. */
 static std::optional<UploadStager> gStager;
 
-/** Request, which owns the upload session, or nullptr. */
+/**
+ * Request, which owns the upload session, or nullptr. The pointer is only
+ * compared, never dereferenced. The session is released at the end of the
+ * file, on an error, in the request handler and by the disconnect callback of
+ * the request. Note: if the web server destroyed a request without calling its
+ * disconnect callback while it owns the session, all further uploads would be
+ * rejected as busy until the next restart. The web server calls the callback
+ * whenever the client connection ends, which is the only way a request ends.
+ */
 static const AsyncWebServerRequest* gOwner = nullptr;
+
+/** Kind of the upload of the session owner. */
+static UploadStager::Kind gOwnerKind       = UploadStager::KIND_FIRMWARE;
 
 /** Web login user. */
 static String gUser;
@@ -194,12 +216,19 @@ void Tc002Update::handleRequest(AsyncWebServerRequest* request)
     }
     else
     {
-        const char* error    = nullptr;
-        bool        isStaged = false;
+        const char*        error    = nullptr;
+        bool               isStaged = false;
+        UploadStager::Kind kind     = UploadStager::KIND_FIRMWARE;
 
         {
             std::lock_guard<std::mutex> guard(gMutex);
-            const UploadResult*         result = static_cast<const UploadResult*>(request->_tempObject);
+            UploadResult*               result = static_cast<UploadResult*>(request->_tempObject);
+
+            if (nullptr != result)
+            {
+                result->isResponded = true;
+                kind                = result->kind;
+            }
 
             if (gOwner == request)
             {
@@ -233,6 +262,11 @@ void Tc002Update::handleRequest(AsyncWebServerRequest* request)
         }
         else if (RestartMgr::RESTART_REQ_STATUS_OK != RestartMgr::getInstance().reqRestart(RESTART_DELAY, false))
         {
+            std::lock_guard<std::mutex> guard(gMutex);
+
+            /* Do not apply the file by a later restart, the user was told it failed. */
+            (void)gFileOps.remove(getStagingPath(kind));
+
             RestUtil::prepareRspError(jsonDoc, "Restart failed.");
             httpStatusCode = HttpStatus::STATUS_CODE_INTERNAL_SERVER_ERROR;
         }
@@ -360,7 +394,9 @@ static UploadResult* startUpload(AsyncWebServerRequest* request, UploadStager::K
     }
     else
     {
+        result->kind         = kind;
         result->isStaged     = false;
+        result->isResponded  = false;
         result->error        = nullptr;
         request->_tempObject = result;
 
@@ -372,7 +408,7 @@ static UploadResult* startUpload(AsyncWebServerRequest* request, UploadStager::K
         {
             result->error = ERR_BUSY;
         }
-        else if (false == request->hasParam(FORM_FIELD_FILE, true, true))
+        else if (false == isFileField(request))
         {
             result->error = ERR_FORM_FIELD;
         }
@@ -381,13 +417,12 @@ static UploadResult* startUpload(AsyncWebServerRequest* request, UploadStager::K
             const char* path = getStagingPath(kind);
 
             (void)gStager.emplace(gFileOps, path, kind, getFreeSpace(kind));
-            gOwner = request;
+            gOwner     = request;
+            gOwnerKind = kind;
 
             /* An interrupted upload is aborted, when the client disconnects. */
             request->onDisconnect([request]() {
-                std::lock_guard<std::mutex> disconnectGuard(gMutex);
-
-                releaseSession(request);
+                onRequestDisconnect(request);
             });
 
             LOG_INFO("Receiving update file %s.", path);
@@ -410,6 +445,51 @@ static void releaseSession(const AsyncWebServerRequest* request)
         gStager.reset();
         gOwner = nullptr;
     }
+}
+
+/**
+ * Handle the disconnect of a request, which started an upload session: abort an
+ * unfinished upload and remove a staged file, for which no response was sent
+ * (the request handler was not called), so a later restart does not apply it.
+ *
+ * @param[in] request   HTTP request
+ */
+static void onRequestDisconnect(const AsyncWebServerRequest* request)
+{
+    std::lock_guard<std::mutex> guard(gMutex);
+    UploadResult*               result = static_cast<UploadResult*>(request->_tempObject);
+
+    releaseSession(request);
+
+    if ((nullptr == result) || (false == result->isStaged) || (true == result->isResponded))
+    {
+        /* Nothing staged or the response was sent. */
+    }
+    else if ((nullptr != gOwner) && (gOwnerKind == result->kind))
+    {
+        /* Another upload of the same kind replaces the staged file anyway. */
+    }
+    else
+    {
+        LOG_WARNING("Client disconnected before the response, staged update removed.");
+        (void)gFileOps.remove(getStagingPath(result->kind));
+        result->isStaged = false;
+    }
+}
+
+/**
+ * Is the file part of the upload sent in the expected form field? During the
+ * upload the web server provides the name of the form field as parameter.
+ *
+ * @param[in] request   HTTP request
+ *
+ * @return If it is the expected form field, it returns true otherwise false.
+ */
+static bool isFileField(const AsyncWebServerRequest* request)
+{
+    const AsyncWebParameter* param = request->getParam(PARAM_FIELD_NAME, true, true);
+
+    return ((nullptr != param) && (param->value() == FORM_FIELD_FILE));
 }
 
 /**

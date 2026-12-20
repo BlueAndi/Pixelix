@@ -524,7 +524,7 @@
                 disableUI();
 
                 try {
-                    await dialog.show(title, "<p>Please wait, the upload is in progress.</p>", true);
+                    await dialog.show(title, "<p>Please wait, the upload is in progress.</p>");
 
                     await uploadFile(restClient.getBaseUri() + endpoint, file, (progress) => {
                         updateProgressBar(progressBarId, progress);
@@ -532,9 +532,13 @@
 
                     updateProgressBar(progressBarId, 100);
 
+                    /* The modal is shown already: it must be hidden first, otherwise the
+                     * next dialog never gets its "shown" event and would wait forever. */
+                    await dialog.hide();
                     await dialog.showCountdownAndReload("<p>Upload successful. The system restarts to apply the update.</p>", 20);
                 } catch (err) {
-                    await dialog.showError("<p>Update failed: " + escapeHtml(utils.getErrorMsg(err)) + "</p>");
+                    await dialog.hide();
+                    dialog.showError("<p>Update failed: " + escapeHtml(utils.getErrorMsg(err)) + "</p>");
                     enableUI();
                 }
             }
