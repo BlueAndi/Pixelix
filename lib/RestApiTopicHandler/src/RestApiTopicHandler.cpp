@@ -45,6 +45,7 @@
 #include <SettingsService.h>
 #include <PsramJsonDocument.hpp>
 #include <Json.hpp>
+#include <new>
 
 /******************************************************************************
  * Compiler Switches
@@ -314,7 +315,18 @@ void RestApiTopicHandler::webReqHandler(AsyncWebServerRequest* request, TopicMet
             (false == uploadState->isUploadError) &&
             ('\0' != uploadState->fullPath[0]))
         {
-            jsonDocPar["fullPath"] = static_cast<const char*>(uploadState->fullPath);
+            /* A file which is still open was not received completely,
+             * because the upload handler closes it with the final part.
+             */
+            if (true == request->_tempFile)
+            {
+                LOG_WARNING("Upload of %s incomplete, discarded.", uploadState->fullPath);
+                discardUpload(request);
+            }
+            else
+            {
+                jsonDocPar["fullPath"] = static_cast<const char*>(uploadState->fullPath);
+            }
         }
 
         if (true == jsonDocPar.overflowed())
@@ -375,7 +387,7 @@ void RestApiTopicHandler::webReqHandler(AsyncWebServerRequest* request, TopicMet
         httpStatusCode = HttpStatus::STATUS_CODE_NOT_FOUND;
     }
 
-    /* A uploaded file, which the topic didn't consume, is removed. This covers
+    /* An uploaded file, which the topic didn't consume, is removed. This covers
      * a failed request as well as a request, which is no POST.
      */
     if (false == isFileConsumed)
@@ -428,18 +440,20 @@ void RestApiTopicHandler::uploadHandler(AsyncWebServerRequest* request, const St
         {
             /* Allocated with malloc(), because the web server releases the
              * temporary object with free(), if the request handler is not called.
+             * The upload state is trivially destructible, therefore free() is
+             * sufficient to release it.
              */
-            uploadState = static_cast<UploadState*>(malloc(sizeof(UploadState)));
+            void* mem = malloc(sizeof(UploadState));
 
-            if (nullptr == uploadState)
+            if (nullptr == mem)
             {
                 LOG_ERROR("Upload of %s aborted. Out of memory.", filename.c_str());
             }
             else
             {
-                uploadState->isUploadError = false;
-                uploadState->fullPath[0]   = '\0';
-                request->_tempObject       = uploadState;
+                /* Value initialization: No error and an empty path. */
+                uploadState          = new (mem) UploadState{};
+                request->_tempObject = uploadState;
 
                 /* If the client disconnects before the request handler runs,
                  * the partial file is removed. After the request handler the
@@ -562,7 +576,7 @@ void RestApiTopicHandler::discardUpload(AsyncWebServerRequest* request)
 
     if (nullptr != uploadState)
     {
-        /* A open file can't be removed on every filesystem. */
+        /* An open file can't be removed on every filesystem. */
         if (true == request->_tempFile)
         {
             request->_tempFile.close();
