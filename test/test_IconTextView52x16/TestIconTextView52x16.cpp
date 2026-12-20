@@ -34,6 +34,9 @@
  * Includes
  *****************************************************************************/
 #include <unity.h>
+#include <chrono>
+#include <thread>
+#include <vector>
 #include <IconTextViewBase.hpp>
 #include <ColorDef.hpp>
 #include <Util.h>
@@ -392,10 +395,16 @@ static void testOversizedIconIsClipped()
  */
 static void testScrollingTextStaysRightOfIcon()
 {
+    const uint32_t                                       ICON_PIXELS = static_cast<uint32_t>(ICON_AREA_WIDTH) * ICON_AREA_HEIGHT;
+    const uint32_t                                       TIMEOUT_MS  = 5000U;
     YAGfxTest                                            gfx;
     TestView                                             view;
     YAGfxStaticBitmap<ICON_AREA_WIDTH, ICON_AREA_HEIGHT> icon;
-    uint32_t                                             updateCnt = 0U;
+    const auto                                           start = std::chrono::steady_clock::now();
+    std::vector<Color>                                   reference;
+    bool                                                 isScrollingActive = false;
+    bool                                                 hasScrolled       = false;
+    bool                                                 isTextShown       = false;
 
     icon.fillScreen(ICON_COLOR);
 
@@ -403,10 +412,64 @@ static void testScrollingTextStaysRightOfIcon()
     view.setIcon(icon);
     view.setFormatText("Queen - Bohemian Rhapsody");
 
-    for (updateCnt = 0U; updateCnt < 50U; ++updateCnt)
+    /* The text fades in first and scrolls after a pause. Real time must pass,
+     * therefore update in steps of wall clock time until the text area changed
+     * after scrolling became active.
+     */
+    while ((false == hasScrolled) && (TIMEOUT_MS > static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count())))
     {
+        bool     isScrollingEnabled = false;
+        uint32_t scrollingCnt       = 0U;
+
         view.update(gfx);
 
-        TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>(ICON_AREA_WIDTH) * ICON_AREA_HEIGHT, countColor(gfx, ICON_COLOR, 0, LAST_ICON_X, 0, LAST_Y));
+        /* The icon is never touched by the scrolling text. */
+        TEST_ASSERT_EQUAL_UINT32(ICON_PIXELS, countColor(gfx, ICON_COLOR, 0, LAST_ICON_X, 0, LAST_Y));
+
+        if (false == isScrollingActive)
+        {
+            if ((true == view.getScrollInfo(isScrollingEnabled, scrollingCnt)) && (true == isScrollingEnabled))
+            {
+                isScrollingActive = true;
+
+                reference.clear();
+
+                for (int16_t y = 0; y <= LAST_Y; ++y)
+                {
+                    for (int16_t x = ICON_AREA_WIDTH; x <= LAST_X; ++x)
+                    {
+                        reference.push_back(gfx.getColor(x, y));
+                    }
+                }
+            }
+        }
+        else
+        {
+            size_t idx = 0U;
+
+            for (int16_t y = 0; y <= LAST_Y; ++y)
+            {
+                for (int16_t x = ICON_AREA_WIDTH; x <= LAST_X; ++x)
+                {
+                    if (reference[idx] != gfx.getColor(x, y))
+                    {
+                        hasScrolled = true;
+                    }
+
+                    ++idx;
+                }
+            }
+        }
+
+        if (0U < countLit(gfx, ICON_AREA_WIDTH, LAST_X, 0, LAST_Y))
+        {
+            isTextShown = true;
+        }
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
+
+    TEST_ASSERT_TRUE(isTextShown);
+    TEST_ASSERT_TRUE(isScrollingActive);
+    TEST_ASSERT_TRUE(hasScrolled);
 }
