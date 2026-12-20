@@ -499,3 +499,66 @@ adb shell cat /proc/meminfo
 ```
 
 Result (2026-12-19): MemTotal 36240 kB; MemAvailable 17.1 MB with the stock app running, 17.7 MB with Pixelix running (stock app stopped).
+
+## Milestone 3 device findings
+
+Device checks before any flash, run on 2026-12-20 over USB adb with Pixelix stopped. Nothing was written outside `/tmp`.
+
+### zkdaemon and sys.zkapp.state
+
+`zkdaemon` (`/bin/zkdaemon`) and `zkdisplay` run all the time (`init.svc.zkdaemon` is `running`). Start state: `init.svc.zkswe` `stopped`, `sys.zkapp.state` `running`, no `/tmp/EasyUI.cfg`.
+
+```sh
+adb shell 'setprop ctl.stop zkswe; setprop sys.zkapp.state stopped'
+# getprop every 30 s plus a PC-side logcat capture for 5 min
+```
+
+Result (2026-12-20): with `sys.zkapp.state=stopped` nothing happened in 300 s. `init.svc.zkswe` stayed `stopped`, `sys.zkapp.state` stayed `stopped`, `/tmp` held only `pixelix` (no `EasyUI.cfg` written), the device did not reboot (uptime 46124 s to 46414 s, continuous) and logcat printed no new line (no `zkdaemon` message at all).
+
+Repeated with `setprop sys.zkapp.state running` (zkswe still stopped): the same for 300 s. `zkswe` was not restarted, no cfg rewrite, no reboot (uptime 46452 s to 46755 s), no log line. So `zkdaemon` does not react to the property within 5 min in either state; Pixelix does not need to set `sys.zkapp.state=running` to prevent a reboot or a cfg switch during a run of up to 5 min. Longer runs were not observed.
+
+```text
+t=0   46124.51  stopped  zkswe=stopped  zkdaemon=running  /tmp: pixelix
+t=300 46414.74  stopped  zkswe=stopped  zkdaemon=running  /tmp: pixelix
+t=0   46452.09  running  zkswe=stopped  zkdaemon=running  /tmp: pixelix
+t=300 46755.18  running  zkswe=stopped  zkdaemon=running  /tmp: pixelix
+```
+
+### init restart of zkswe
+
+```sh
+adb shell setprop ctl.start zkswe
+adb shell kill -9 <pid of /bin/zkgui>    # three times in a row
+```
+
+Result (2026-12-20): init restarts `zkswe` at once. After each `kill -9` the next poll 2 s later already showed a new `/bin/zkgui` pid (2578 -> 3715 -> 3793 -> 3879), `init.svc.zkswe` `running` all the time (never `restarting` in a 2 s poll), and no back-off between the three kills 12 s apart. `sys.zkapp.state` stayed `running`. Consequence: a Pixelix start must stop the service with `setprop ctl.stop zkswe` (a plain kill is undone within 2 s).
+
+### Flash layout and USB gadget
+
+```sh
+adb shell 'cat /proc/mtd; ls -l /dev/mtd* /dev/block/mtdblock3; cat /sys/class/mtd/mtd3/erasesize; cat /sys/class/udc/soc:Sstar-udc/soft_connect; df /tmp /data'
+```
+
+Result (2026-12-20):
+
+```text
+dev:    size   erasesize  name
+mtd0: 00050000 00010000 "BOOT0"
+mtd1: 001f0000 00010000 "KERNEL"
+mtd2: 00450000 00010000 "rootfs"
+mtd3: 00800000 00010000 "res"
+mtd4: 000b0000 00010000 "config"
+mtd5: 00040000 00010000 "MISC"
+mtd6: 00800000 00010000 "data"
+mtd7: 00880000 00010000 "UDISK"
+brw-------  1 0 0  31, 3 /dev/block/mtdblock3
+crw-------  1 0 0  90, 0..15 /dev/mtd/mtd0 mtd0ro ... mtd7 mtd7ro   (only mtdblock3 exists as block device)
+/sys/class/mtd/mtd3/erasesize: 65536
+/sys/class/udc: soc:Sstar-udc
+/sys/class/udc/soc:Sstar-udc/soft_connect: Permission denied
+Filesystem           1024-blocks Used Available Use% Mounted on
+tmpfs                    16504   1176  15328   7% /tmp
+mtd:data                  8192    848   7344  10% /data
+```
+
+The erase size is 64 KiB on every partition (mtd3 `res` is 8 MiB = 128 erase blocks). `/dev/mtd/` holds the character devices (`mtdN`, `mtdNro`); the paths `/dev/mtd*` expand to the directory only. `soft_connect` of the UDC cannot be read, even as root (Permission denied), so the USB gadget cannot be toggled through it. `/tmp` is a tmpfs of 16504 KiB (15328 KiB free); the stock app writes no `/tmp/EasyUI.cfg` when it is running.
