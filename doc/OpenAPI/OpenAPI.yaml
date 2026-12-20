@@ -3382,6 +3382,121 @@ paths:
                 $ref: "#/components/schemas/Error"
       security:
         - pixelixAuth: []
+  /update/firmware:
+    post:
+      tags:
+        - Common
+      summary: Update the firmware (Ulanzi TC002 only)
+      description: |
+        Ulanzi TC002 only, the endpoint is not available on other targets.
+
+        Upload the program (32 bit ARM Linux executable, at least 100 KiB) as
+        multipart form field `file`. It is checked while it is received and
+        staged. Afterwards the device restarts and the supervisor installs it,
+        the previous program is kept for a rollback.
+
+        Response on success:
+        ```json
+        {
+          "status": "ok",
+          "data": {}
+        }
+        ```
+
+        Note: Device will restart after successful execution.
+      operationId: updateFirmware
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: Program file
+      responses:
+        "200":
+          description: Firmware staged, device restarting
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ok"
+        "400":
+          description: Invalid file, no file uploaded, not enough space or another update is in progress
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Restart request failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - pixelixAuth: []
+  /update/filesystem:
+    post:
+      tags:
+        - Common
+      summary: Update the filesystem (Ulanzi TC002 only)
+      description: |
+        Ulanzi TC002 only, the endpoint is not available on other targets.
+
+        Upload the filesystem archive (uncompressed ustar archive of `data/`
+        with its `data.manifest`) as multipart form field `file`. Its
+        structure is checked while it is received and it is staged.
+        Afterwards the device restarts and the supervisor merges it into the
+        filesystem; slot and plugin configurations are kept.
+
+        Response on success:
+        ```json
+        {
+          "status": "ok",
+          "data": {}
+        }
+        ```
+
+        Note: Device will restart after successful execution.
+      operationId: updateFilesystem
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: Filesystem archive (.tar)
+      responses:
+        "200":
+          description: Filesystem archive staged, device restarting
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ok"
+        "400":
+          description: Invalid archive, no file uploaded, not enough space or another update is in progress
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Restart request failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - pixelixAuth: []
   /homeAssistant/automaticDiscovery/disable:
     post:
       tags:

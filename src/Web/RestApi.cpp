@@ -45,6 +45,7 @@
 #include "SlotList.h"
 #include "RestartMgr.h"
 #include "CoredumpDecoder.h"
+#include "Tc002Update.h"
 
 #include <Util.h>
 #include <WiFi.h>
@@ -176,6 +177,11 @@ static const RestApiRoute gRestApiRoutes[] = {
     { "/homeAssistant/automaticDiscovery/status", HTTP_GET, handleHomeAssistantAutomaticDiscoveryStatus, nullptr, nullptr },
     { "/coredump/download", HTTP_GET, handleCoredumpDownload, nullptr, nullptr },
     { "/coredump", HTTP_GET | HTTP_DELETE, handleCoredump, nullptr, nullptr }
+#if (0 != CONFIG_TC002_UPDATE)
+    ,
+    { "/update/firmware", HTTP_POST, Tc002Update::handleRequest, Tc002Update::uploadFirmware, nullptr },
+    { "/update/filesystem", HTTP_POST, Tc002Update::handleRequest, Tc002Update::uploadFilesystem, nullptr }
+#endif /* (0 != CONFIG_TC002_UPDATE) */
 };
 
 /******************************************************************************
@@ -202,6 +208,10 @@ void RestApi::init(AsyncWebServer& srv)
 
     webLoginUser              = settings.getWebLoginUser().getValueFromRam();
     webLoginPassword          = settings.getWebLoginPassword().getValueFromRam();
+
+#if (0 != CONFIG_TC002_UPDATE)
+    Tc002Update::init(webLoginUser, webLoginPassword);
+#endif /* (0 != CONFIG_TC002_UPDATE) */
 
     /* Register all REST API routes. */
     for (size_t idx = 0; idx < UTIL_ARRAY_NUM(gRestApiRoutes); ++idx)

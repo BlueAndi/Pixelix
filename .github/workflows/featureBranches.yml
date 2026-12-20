@@ -760,7 +760,9 @@ jobs:
             --exclude-operation-id writeFile \
             --exclude-operation-id deleteFile \
             --exclude-operation-id setSetting \
-            --exclude-operation-id clearCoredump
+            --exclude-operation-id clearCoredump \
+            --exclude-operation-id updateFirmware \
+            --exclude-operation-id updateFilesystem
 
       - name: Stop the native application
         if: always()
