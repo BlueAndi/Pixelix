@@ -73,8 +73,17 @@ _RES_MOUNT: str = "/res"
 # Number of polls (1 s apart) until the zkswe service is stopped.
 _STOP_POLLS: int = 10
 
-# Commands, which start the stopped services again (zkdisp is started before the stock app, which uses it).
-_START_COMMANDS: tuple[str, ...] = ("setprop ctl.start zkdisp", "setprop ctl.start hciattach", "setprop ctl.start zkswe")
+# Services, which are always stopped: the stock app (or an installed Pixelix) and the Bluetooth attach.
+_APP_SERVICES: tuple[str, ...] = ("zkswe", "hciattach")
+
+# Services, which are stopped in addition to free RAM: for the image build and for a restore.
+BUILD_SERVICES: tuple[str, ...] = ("zkdisp", "zkdaemon", "logd")
+RESTORE_SERVICES: tuple[str, ...] = ("zkdisp",)
+
+# Commands, which start the stopped services again (the stock app last, it uses the others).
+_START_COMMANDS: tuple[str, ...] = tuple(
+    f"setprop ctl.start {name}" for name in ("logd", "zkdaemon", "zkdisp", "hciattach", "zkswe")
+)
 
 # Attempts and their distance in seconds of a recovery step.
 _RECOVER_ATTEMPTS: int = 3
@@ -432,36 +441,37 @@ def check_device(device: Device) -> str:
     return mac
 
 
-def stop_apps(device: Device, stop_display: bool = False) -> None:
-    """Stop the zkswe service (stock app or installed Pixelix), Pixelix instances of the run script and hciattach.
+def stop_apps(device: Device, extra_services: tuple[str, ...] = ()) -> None:
+    """Stop the zkswe service (stock app or installed Pixelix), hciattach, further services and Pixelix instances of the run script.
 
     wpa_supplicant keeps running, so Wi-Fi adb stays available as a second channel.
 
     Args:
         device: The device.
-        stop_display: Also stop the zkdisp service, which frees RAM for the image build.
+        extra_services: Further init services to stop, which frees RAM (see BUILD_SERVICES, RESTORE_SERVICES).
 
     Returns:
         None.
 
     Raises:
-        InstallError: The service did not stop.
+        InstallError: A service did not stop.
     """
-    device.shell("setprop ctl.stop zkswe")
-    device.shell("setprop ctl.stop hciattach")
+    services = _APP_SERVICES + extra_services
 
-    if stop_display:
-        device.shell("setprop ctl.stop zkdisp")
+    for name in services:
+        device.shell(f"setprop ctl.stop {name}")
 
-    polls = 0
+    for name in services:
+        polls = 0
 
-    while device.shell("getprop init.svc.zkswe").strip() not in ("stopped", ""):
-        polls += 1
+        # An empty state means, that the device has no such service.
+        while device.shell(f"getprop init.svc.{name}").strip() not in ("stopped", ""):
+            polls += 1
 
-        if polls >= _STOP_POLLS:
-            raise InstallError("The zkswe service did not stop.")
+            if polls >= _STOP_POLLS:
+                raise InstallError(f"The {name} service did not stop.")
 
-        time.sleep(1)
+            time.sleep(1)
 
     pids = parse_program_pids(device.shell("ps"))
 
@@ -470,7 +480,7 @@ def stop_apps(device: Device, stop_display: bool = False) -> None:
 
 
 def start_apps(device: Device) -> None:
-    """Start zkdisp, hciattach and the zkswe service (stock app or installed Pixelix) again.
+    """Start logd, zkdaemon, zkdisp, hciattach and the zkswe service (stock app or installed Pixelix) again.
 
     Args:
         device: The device.

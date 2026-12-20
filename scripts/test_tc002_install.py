@@ -69,7 +69,7 @@ NEW_LISTING = STOCK_LISTING + (
 
 # Commands of the recovery after a dry run or a failure before the flash.
 RECOVERY = ["rm -rf /tmp/pixelix/install /data/pixelix/install"] + [
-    f"setprop ctl.start {name}" for name in ("zkdisp", "hciattach", "zkswe")
+    f"setprop ctl.start {name}" for name in ("logd", "zkdaemon", "zkdisp", "hciattach", "zkswe")
 ]
 
 ###############################################################################
@@ -416,7 +416,7 @@ def test_install_dry_run_never_writes(tmp_path: Path) -> None:
     assert not any(target.startswith("/tmp/pixelix/install/tree") for target in pushes)
     assert texts.index("setprop ctl.stop zkswe") < texts.index("setprop ctl.start zkswe")
     assert "setprop ctl.start hciattach" in texts
-    assert any(text.startswith("rm -rf /tmp/pixelix/install /data/pixelix/install") for text in texts[-4:])
+    assert any(text.startswith("rm -rf /tmp/pixelix/install /data/pixelix/install") for text in texts[-6:])
     assert len(backups) == 1
     assert backups[0].name == "tc002-res-ccc4b2442641-" + backups[0].name.rsplit("-", 1)[1]
     meta = json.loads(backups[0].with_suffix(".json").read_text(encoding="utf-8"))
@@ -498,7 +498,7 @@ def test_restore_writes_and_verifies(tmp_path: Path) -> None:
 
 
 def test_failed_build_still_recovers(tmp_path: Path) -> None:
-    """A failing step removes the install folder and starts hciattach and the stock app again."""
+    """A failing step removes the install folders and starts the stopped services again."""
     responses = {"mksquashfs /res": (1, "out of memory")}
     responses = with_overrides(responses)
     fake = FakeAdb(make_image(), responses, {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
@@ -507,7 +507,7 @@ def test_failed_build_still_recovers(tmp_path: Path) -> None:
         tc002_install.install(tc002_install.Device(None, fake), make_paths(tmp_path), tmp_path / "b", True)
 
     texts = fake.shell_commands()
-    assert texts[-4:] == RECOVERY
+    assert texts[-6:] == RECOVERY
 
 
 def test_recover_retries_failed_steps(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -533,6 +533,8 @@ def test_recover_retries_failed_steps(monkeypatch: pytest.MonkeyPatch) -> None:
     assert [cmd[-1].split(";")[0] for cmd in cmds] == [
         "rm -rf /tmp/pixelix/install",
         "rm -rf /tmp/pixelix/install",
+        "setprop ctl.start logd",
+        "setprop ctl.start zkdaemon",
         "setprop ctl.start zkdisp",
         "setprop ctl.start hciattach",
         "setprop ctl.start zkswe",
@@ -546,8 +548,8 @@ def test_recover_reports_lost_device(monkeypatch: pytest.MonkeyPatch) -> None:
 
     failed = tc002_install_device.recover_device(tc002_install.Device(None, lambda cmd: calls.append(cmd) or (1, "error: closed")), "/x")
 
-    assert len(failed) == 4
-    assert len(calls) == 12
+    assert len(failed) == 6
+    assert len(calls) == 18
 
 
 def test_low_memory_kills_the_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -890,7 +892,7 @@ def test_image_is_built_in_data(tmp_path: Path) -> None:
     build = next(i for i, text in enumerate(texts) if "mksquashfs /res" in text)
     assert "/res /data/pixelix/install/new.bin " in texts[build]
     assert texts.index("mkdir -p /data/pixelix/install") < build
-    assert texts[-4] == "rm -rf /tmp/pixelix/install /data/pixelix/install"
+    assert texts[-6] == "rm -rf /tmp/pixelix/install /data/pixelix/install"
 
 
 def test_build_needs_space_in_data(tmp_path: Path) -> None:
@@ -903,12 +905,12 @@ def test_build_needs_space_in_data(tmp_path: Path) -> None:
 
     texts = fake.shell_commands()
     assert not any("mksquashfs /res" in text for text in texts)
-    assert texts[-4:] == RECOVERY
+    assert texts[-6:] == RECOVERY
 
 
-def test_build_refused_below_8_mib(tmp_path: Path) -> None:
-    """The memory limit of the build is 8 MiB: 8000 KiB before the build refuse it."""
-    fake = FakeAdb(make_image(), device_responses(mem_available_kib=8000), {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
+def test_build_refused_below_7_mib(tmp_path: Path) -> None:
+    """The memory limit of the build is 7 MiB: 7100 KiB before the build refuse it."""
+    fake = FakeAdb(make_image(), device_responses(mem_available_kib=7100), {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
 
     with pytest.raises(tc002_install.InstallError, match="MemAvailable"):
         tc002_install.install(tc002_install.Device(None, fake), make_paths(tmp_path), tmp_path / "b", True)
@@ -928,3 +930,35 @@ def test_restore_needs_memory(tmp_path: Path) -> None:
     assert not any(cmd[-1].endswith("res.bin") for cmd in fake.cmds if "push" in cmd)
     assert not any("flash-write" in text for text in texts)
     assert texts[-1] == "setprop ctl.start zkswe"
+
+
+def test_build_stops_memory_services(tmp_path: Path) -> None:
+    """The image build stops zkdisp, zkdaemon and logd (checked with getprop), but never wpa_supplicant."""
+    fake = FakeAdb(make_image(), device_responses(), {"/res/etc/EasyUI.cfg": STOCK_CFG.encode("utf-8")})
+
+    assert tc002_install.install(tc002_install.Device(None, fake), make_paths(tmp_path), tmp_path / "b", True) == 0
+
+    texts = fake.shell_commands()
+    build = next(i for i, text in enumerate(texts) if "mksquashfs /res" in text)
+
+    for name in ("zkswe", "hciattach", "zkdisp", "zkdaemon", "logd"):
+        assert texts.index(f"setprop ctl.stop {name}") < texts.index(f"getprop init.svc.{name}") < build
+
+    assert not any("wpa_supplicant" in text for text in texts)
+
+
+def test_stop_waits_for_services(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A service, which does not stop, aborts with its name."""
+    monkeypatch.setattr(tc002_install_device.time, "sleep", lambda _seconds: None)
+    fake = FakeAdb(make_image(), {"getprop init.svc.logd": (0, "running\r\n")})
+
+    with pytest.raises(tc002_install.InstallError, match="logd"):
+        tc002_install_device.stop_apps(tc002_install.Device(None, fake), tc002_install_device.BUILD_SERVICES)
+
+
+def test_failed_flash_leaves_memory_services_stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """After a failed flash neither zkdaemon nor logd nor any other service is started."""
+    fake, error = real_install(tmp_path, monkeypatch, with_overrides({"flash-write": (1, "failed"), "flash-verify": (1, "differs")}))
+
+    assert error is not None
+    assert not any(text.startswith("setprop ctl.start") for text in fake.shell_commands())

@@ -32,7 +32,7 @@ EasyUI.cfg (and an old bootstrap library) and adds the changed files as pseudo
 files from small staged copies, with the owner and permissions of the stock
 files, and writes the image to /data/pixelix/install (flash), because adbd
 needs about 8 MiB of free RAM to open a shell. The stock app, zkdisp and
-hciattach are stopped meanwhile. A memory watch over a second adb shell kills
+hciattach, zkdaemon and logd are stopped meanwhile. A memory watch over a second adb shell kills
 mksquashfs if MemAvailable drops below 8 MiB or can not be read. Before a
 flash, whatever fails, the install folders are removed and the services are
 started again; after a flash started, the services stay stopped and the
@@ -80,6 +80,7 @@ from pathlib import Path
 
 from tc002_backup import Backup, sha256_file, take_backup
 from tc002_device import (
+    BUILD_SERVICES,
     DEVICE_MKSQUASHFS,
     DEVICE_SUPERVISOR,
     DEVICE_UNSQUASHFS,
@@ -87,6 +88,7 @@ from tc002_device import (
     TMP_RESERVE_KIB,
     Device,
     InstallError,
+    RESTORE_SERVICES,
     MemoryWatch,
     check_device,
     mtd_device,
@@ -193,8 +195,8 @@ _REQUIRED_ENTRIES: tuple[str, ...] = (STOCK_LIB_ENTRY, BOOT_LIB_ENTRY, FALLBACK_
 # Options of mksquashfs, sized for the 36 MB RAM of the TC002 (4M is the smallest -mem).
 _MKSQUASHFS_OPTIONS: str = "-comp xz -b 128K -noappend -processors 1 -mem 4M -no-progress"
 
-# mksquashfs is killed if MemAvailable drops below this value in KiB; adbd needs about 8 MiB to open a shell.
-_MEM_AVAILABLE_LIMIT_KIB: int = 8192
+# mksquashfs is killed if MemAvailable drops below this value in KiB; adbd failed to open shells at about 6.5 MB.
+_MEM_AVAILABLE_LIMIT_KIB: int = 7168
 
 # Exit codes.
 _EXIT_OK: int = 0
@@ -579,7 +581,7 @@ def install(device: Device, files: LocalFiles, backup_dir: Path, dry_run: bool) 
     flash = FlashState()
 
     try:
-        stop_apps(device, True)
+        stop_apps(device, BUILD_SERVICES)
         prepare_install_dir(device, files, True)
         mtd = mtd_device(device)
         backup_info = take_backup(device, mtd, mac, backup_dir)
@@ -770,7 +772,7 @@ def restore(device: Device, files: LocalFiles, backup_file: Path, force: bool, w
     flash = FlashState(hint=_restore_command(backup_file, force))
 
     try:
-        stop_apps(device, True)
+        stop_apps(device, RESTORE_SERVICES)
         prepare_install_dir(device, files, False)
         _flash_backup(device, backup_file, sha256, flash)
 
