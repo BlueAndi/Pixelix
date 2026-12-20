@@ -546,9 +546,16 @@ def parse_meminfo_kib(text: str, key: str) -> int | None:
 def flash_writer_pids(ps_output: str) -> list[int] | None:
     """Find the supervisor processes, which write res, in the output of the busybox ps of the device.
 
-    The device has no grep, so the process list is parsed on the PC. The
-    shell, which runs the command ("sh -c .../supervisor flash-write ..."),
-    is not counted.
+    The device has no grep, so the process list is parsed on the PC. The ps
+    of the TC002 prints no header line (columns PID, UID, VSZ, STAT, COMMAND)
+    and cuts the command line at about 50 characters. The supervisor path
+    ("/tmp/pixelix/install/supervisor", 31 characters) and "flash-write"
+    always survive the cut, the arguments after it may not. To stay safe with
+    a narrower width, a cut last token, which is a prefix of "flash-write",
+    counts too (a cut "flash-read" can look the same; waiting for it is
+    harmless). A supervisor without arguments (the running Pixelix
+    supervisor) never counts. The shell, which runs the command
+    ("sh -c .../supervisor flash-write ..."), is not counted.
 
     Args:
         ps_output: Output of ps.
@@ -556,22 +563,39 @@ def flash_writer_pids(ps_output: str) -> list[int] | None:
     Returns:
         list[int] | None: PIDs of the flash-write processes, None if the output is no process list (e.g. adb failed).
     """
-    lines = ps_output.splitlines()
+    rows = [line.split() for line in ps_output.replace("\r", "").splitlines()]
+    rows = [tokens for tokens in rows if tokens]
     pids: list[int] | None = None
 
-    if any(line.split()[:1] == ["PID"] for line in lines):
-        pids = []
-
-        for line in lines:
-            tokens = line.split()
-
-            if (FLASH_WRITE in tokens) and tokens[0].isdigit():
-                idx = tokens.index(FLASH_WRITE)
-
-                if (idx >= 2) and tokens[idx - 1].endswith("supervisor") and (tokens[idx - 2] != "-c"):
-                    pids.append(int(tokens[0]))
+    # A process list has at least one process row (PID 1 always exists) or, with another ps, a header.
+    if any(tokens[0].isdigit() or (tokens[0] == "PID") for tokens in rows):
+        pids = [int(tokens[0]) for tokens in rows if tokens[0].isdigit() and _is_flash_writer(tokens)]
 
     return pids
+
+
+def _is_flash_writer(tokens: list[str]) -> bool:
+    """Decide if a row of ps is a supervisor, which writes res.
+
+    Args:
+        tokens: Columns of the row, the command line split into its arguments.
+
+    Returns:
+        bool: True if a supervisor path, which is not run by "sh -c", is followed by "flash-write" or by a cut of it
+            as last token.
+    """
+    found = False
+
+    for idx in range(1, len(tokens) - 1):
+        argument = tokens[idx + 1]
+        is_last = (idx + 2) == len(tokens)
+        is_flash_write = (argument == FLASH_WRITE) or (is_last and FLASH_WRITE.startswith(argument))
+
+        if tokens[idx].endswith("supervisor") and (tokens[idx - 1] != "-c") and is_flash_write:
+            found = True
+            break
+
+    return found
 
 
 def _query_flash_writers(device: Device) -> list[int] | None:

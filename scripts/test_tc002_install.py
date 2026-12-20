@@ -211,7 +211,7 @@ def device_responses(unsquashfs_rc: int = 0, mem_available_kib: int = 20000) -> 
         "cat /proc/meminfo": (0, f"MemAvailable: {mem_available_kib} kB\r\n"),
         "-lln /dev/block/mtdblock3": (unsquashfs_rc, STOCK_LISTING if unsquashfs_rc == 0 else "listing failed"),
         "-lln /data/pixelix/install/new.bin": (0, NEW_LISTING),
-        "ps": (0, "  PID USER  VSZ STAT COMMAND\r\n 2001 0  9000 R  /tmp/pixelix/install/mksquashfs /res\r\n"),
+        "ps": (0, "    1 0         1944 S    /sbin/init\r\r\n 2001 0         9000 R    /tmp/pixelix/install/mksquashfs /res\r\r\n"),
         "ls -l /data/pixelix/install/new.bin": (0, "-rw-r--r--    1 0        0          3158016 Dec 20 10:59 x\r\n"),
     }
 

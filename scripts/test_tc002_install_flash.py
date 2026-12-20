@@ -37,10 +37,18 @@ from test_tc002_install import STOCK_CFG, FakeAdb, device_responses, make_backup
 # Variables
 ###############################################################################
 
-# Process list of the busybox ps: header, the shell of an adb command, which runs a flash-write, and the flash-write.
-PS_HEADER = "  PID USER       VSZ STAT COMMAND\n"
-PS_FLASH_SHELL = " 2001 0          900 S    sh -c /tmp/pixelix/install/supervisor flash-write /data/pixelix/install/new.bin /dev/mtd/mtd3\n"
-PS_FLASH_WRITER = " 2002 0         1200 D    /tmp/pixelix/install/supervisor flash-write /data/pixelix/install/new.bin /dev/mtd/mtd3\n"
+# Process list of the ps of the TC002 (no header, "\r\r\n" line ends, command lines cut at about 50 characters): the
+# first processes, the running Pixelix supervisor, the shell of an adb command, which runs a flash-write, and the
+# flash-write. PS_HEADER is the header of other busybox builds.
+PS_HEADER = "  PID USER       VSZ STAT COMMAND\r\r\n"
+PS_BASE = (
+    "    1 0         1944 S    /sbin/init\r\r\n"
+    "    2 0            0 SW   [kthreadd]\r\r\n"
+    "    3 0            0 SW   [ksoftirqd/0]\r\r\n"
+    "  845 1000       780 S    /data/pixelix/bin/supervisor\r\r\n"
+)
+PS_FLASH_SHELL = " 2001 0          900 S    /bin/sh -c /tmp/pixelix/install/supervisor flash-wr\r\r\n"
+PS_FLASH_WRITER = " 2002 0         1200 D    /tmp/pixelix/install/supervisor flash-write /data/pi\r\r\n"
 
 ###############################################################################
 # Classes
@@ -87,7 +95,7 @@ def interrupted_install(
             state["polls"] += 1
 
             if state["polls"] <= writer_polls:
-                result = (0, PS_HEADER + PS_FLASH_SHELL + PS_FLASH_WRITER)
+                result = (0, PS_BASE + PS_FLASH_SHELL + PS_FLASH_WRITER)
 
         return result
 
@@ -131,16 +139,29 @@ def test_interrupted_flash_wait_is_bounded(tmp_path: Path, monkeypatch: pytest.M
 
 
 def test_flash_writer_pids() -> None:
-    """Only the supervisor process counts, not the shell running it; an output without process list is unknown."""
-    assert tc002_device.flash_writer_pids(PS_HEADER + PS_FLASH_SHELL + PS_FLASH_WRITER) == [2002]
-    assert tc002_device.flash_writer_pids(PS_HEADER + " 2003 0 900 S /tmp/pixelix/install/supervisor flash-read x -\n") == []
-    assert tc002_device.flash_writer_pids("error: device offline\n") is None
+    """Only the flash-write supervisor counts, not the shell running it nor the running supervisor; without process list unknown."""
+    # The header-less ps of the TC002, with and without a flash-write.
+    assert tc002_device.flash_writer_pids(PS_BASE + PS_FLASH_SHELL + PS_FLASH_WRITER) == [2002]
+    assert tc002_device.flash_writer_pids(PS_BASE) == []
+
+    # A command line cut inside "flash-write" still counts, other arguments do not.
+    assert tc002_device.flash_writer_pids(PS_BASE + " 2004 0 1200 D /tmp/pixelix/install/supervisor flash-wr\r\r\n") == [2004]
+    assert tc002_device.flash_writer_pids(PS_BASE + " 2003 0 900 S /tmp/pixelix/install/supervisor flash-read x -\r\r\n") == []
+    assert tc002_device.flash_writer_pids(PS_BASE + " 2005 0 900 S /tmp/pixelix/install/supervisor flash-verify /x\r\r\n") == []
+
+    # The variant with a header.
+    assert tc002_device.flash_writer_pids(PS_HEADER + PS_FLASH_WRITER) == [2002]
+    assert tc002_device.flash_writer_pids(PS_HEADER) == []
+
+    # No process list.
+    assert tc002_device.flash_writer_pids("error: device offline\r\n") is None
+    assert tc002_device.flash_writer_pids("") is None
 
 
 @pytest.mark.parametrize("command", ["install", "restore"])
 def test_running_flash_writer_refuses_to_start(tmp_path: Path, command: str) -> None:
     """install and restore refuse to start, while a flash-write of an earlier run still writes res; nothing is stopped."""
-    fake = FakeAdb(make_image(), with_overrides({"ps": (0, PS_HEADER + PS_FLASH_WRITER)}))
+    fake = FakeAdb(make_image(), with_overrides({"ps": (0, PS_BASE + PS_FLASH_WRITER)}))
     device = tc002_install.Device(None, fake)
 
     with pytest.raises(tc002_install.InstallError, match="still writes res"):
