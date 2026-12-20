@@ -562,3 +562,45 @@ mtd:data                  8192    848   7344  10% /data
 ```
 
 The erase size is 64 KiB on every partition (mtd3 `res` is 8 MiB = 128 erase blocks). `/dev/mtd/` holds the character devices (`mtdN`, `mtdNro`); the paths `/dev/mtd*` expand to the directory only. `soft_connect` of the UDC cannot be read, even as root (Permission denied), so the USB gadget cannot be toggled through it. `/tmp` is a tmpfs of 16504 KiB (15328 KiB free); the stock app writes no `/tmp/EasyUI.cfg` when it is running.
+
+### Supervisor without autostart
+
+`supervisor` and `program` pushed to `/data/pixelix/bin`, `res` untouched, stock app stopped, supervisor started over adb in the foreground:
+
+```sh
+adb shell setprop ctl.stop zkswe
+adb shell "cd /data/pixelix && ./bin/supervisor"
+```
+
+Result (2026-12-20): Pixelix started 4 ms after the supervisor (supervisor RSS 512 KiB, binary 161244 bytes). The USB reconnect 5 s after the start worked (`USB reconnected.`): writing to `soft_connect` is possible, only reading it is denied. It ends the running adb session; the supervisor ignores `SIGHUP` and Pixelix runs in its own session, so both kept running and adb was back at once.
+
+```text
+[ 49718.930] Started /data/pixelix/bin/program (pid 3996).
+[ 49724.064] USB reconnected.
+[ 49733.575] Process 3996 exited with 0.                    <- web restart (REST /restart)
+[ 49733.576] Started /data/pixelix/bin/program (pid 4025).  <- web interface answers again about 10 s later
+[ 49750.495] Process 4025 terminated by signal 9.           <- kill -9
+[ 49750.495] Restart in 1000 ms.
+[ 49751.497] Started /data/pixelix/bin/program (pid 4051).
+[ 49811.562] Pixelix is healthy.                           <- 60 s: state/boot-attempts = "0\n"
+[ 49811.727] Property sys.zkapp.state set to running.
+```
+
+Rollback: a copy of `supervisor` (a valid ARM ELF, which exits with 2 when it is started with the Pixelix arguments) was staged as `/tmp/pixelix/update/program`, then a restart was requested over the web interface. The supervisor installed it (`program` -> `program.prev`, `state/update-pending`), and after three failed starts (back-off 1 s, 2 s) it rolled back; `program.failed` existed, `program.prev` and `update-pending` were gone, Pixelix ran again.
+
+```text
+[ 49820.937] Process 4051 exited with 0.
+[ 49820.937] Firmware update /tmp/pixelix/update/program found.
+[ 49821.094] Firmware update installed.
+[ 49821.095] Update pending: yes, previous program: yes.
+[ 49821.197] Process 380 exited with 2.
+[ 49822.299] Process 385 exited with 2.
+[ 49824.403] Process 394 exited with 2.
+[ 49824.403] The update failed 3 times.
+[ 49824.403] Roll back to program.prev.
+[ 49824.406] Started /data/pixelix/bin/program (pid 395).
+```
+
+`kill -TERM <supervisor>`: Pixelix ended with signal 15 within 0.2 s, the supervisor exited (`Supervisor stopped.`).
+
+MTD commands (read only, nothing was written to flash): `supervisor flash-read /dev/mtd/mtd3 /tmp/res.bin` read 8388608 bytes (size and erase size 65536 from `MEMGETINFO`), `flash-verify /tmp/res.bin /dev/mtd/mtd3` reported identical (exit 0), `flash-verify` against the smaller mtd4 was rejected (exit 1), `flash-read /dev/null` was rejected as no MTD device (exit 1). `apply-data` merged a test archive into a work directory in `/tmp`, removed a file which a second archive no longer listed, and rejected a truncated archive without changing anything (exit 1).

@@ -33,7 +33,14 @@
 /******************************************************************************
  * Includes
  *****************************************************************************/
-#include <cstdio>
+#include "MtdFlash.h"
+#include "Supervisor.h"
+#include "SupervisorLog.h"
+
+#include <fcntl.h>
+#include <string.h>
+#include <string>
+#include <unistd.h>
 
 /******************************************************************************
  * Compiler Switches
@@ -51,9 +58,34 @@
  * Prototypes
  *****************************************************************************/
 
+static void        ensureStandardFds();
+static int         runCommand(int argc, char* argv[]);
+static std::string stripTrailingSlash(const char* path);
+
 /******************************************************************************
  * Local Variables
  *****************************************************************************/
+
+/** Work directory of Pixelix. */
+static const char* WORK_DIR      = "/data/pixelix";
+
+/** Exit code: successful. */
+static const int EXIT_CODE_OK    = 0;
+
+/** Exit code: the command failed. */
+static const int EXIT_CODE_ERROR = 1;
+
+/** Exit code: invalid command line. */
+static const int EXIT_CODE_USAGE = 2;
+
+/** Usage text. */
+static const char* USAGE =
+    "Usage:\n"
+    "  supervisor                                   Supervise Pixelix in /data/pixelix\n"
+    "  supervisor flash-read <mtd-dev> <out-file>   Read a MTD partition into a file\n"
+    "  supervisor flash-write <image> <mtd-dev>     Erase, write and verify a MTD partition\n"
+    "  supervisor flash-verify <image> <mtd-dev>    Compare a MTD partition with an image\n"
+    "  supervisor apply-data <tar> <work-dir>       Merge a filesystem archive\n";
 
 /******************************************************************************
  * External Functions
@@ -62,15 +94,129 @@
 /**
  * Program entry point.
  *
- * @return Exit code
+ * @param[in] argc  Number of arguments
+ * @param[in] argv  Arguments
+ *
+ * @return Exit code: 0 ok, 1 failure, 2 usage
  */
-int main()
+int main(int argc, char* argv[])
 {
-    (void)std::fputs("Usage: supervisor\n", stderr);
+    int exitCode = EXIT_CODE_USAGE;
 
-    return 2;
+    ensureStandardFds();
+
+    if (1 == argc)
+    {
+        Supervisor supervisor(WORK_DIR);
+
+        supervisor.run();
+        exitCode = EXIT_CODE_OK;
+    }
+    else
+    {
+        exitCode = runCommand(argc, argv);
+    }
+
+    return exitCode;
 }
 
 /******************************************************************************
  * Local Functions
  *****************************************************************************/
+
+/**
+ * Make sure, that stdin, stdout and stderr are open, so no file of the
+ * supervisor gets one of their numbers.
+ */
+static void ensureStandardFds()
+{
+    int fd = open("/dev/null", O_RDWR);
+
+    /* Bounded: at most the three standard file descriptors are taken. */
+    while ((0 <= fd) && (STDERR_FILENO >= fd))
+    {
+        fd = open("/dev/null", O_RDWR);
+    }
+
+    if (STDERR_FILENO < fd)
+    {
+        (void)close(fd);
+    }
+}
+
+/**
+ * Run a command of the command line.
+ *
+ * @param[in] argc  Number of arguments
+ * @param[in] argv  Arguments
+ *
+ * @return Exit code: 0 ok, 1 failure, 2 usage
+ */
+static int runCommand(int argc, char* argv[])
+{
+    int  exitCode = EXIT_CODE_USAGE;
+    bool isOk     = false;
+
+    if (4 != argc)
+    {
+        /* Usage error. */
+    }
+    else if (0 == strcmp(argv[1], "flash-read"))
+    {
+        isOk     = MtdFlash::read(argv[2], argv[3]);
+        exitCode = EXIT_CODE_ERROR;
+    }
+    else if (0 == strcmp(argv[1], "flash-write"))
+    {
+        isOk     = MtdFlash::write(argv[2], argv[3]);
+        exitCode = EXIT_CODE_ERROR;
+    }
+    else if (0 == strcmp(argv[1], "flash-verify"))
+    {
+        isOk     = MtdFlash::verify(argv[2], argv[3]);
+        exitCode = EXIT_CODE_ERROR;
+    }
+    else if (0 == strcmp(argv[1], "apply-data"))
+    {
+        isOk     = Supervisor::applyDataArchive(argv[2], stripTrailingSlash(argv[3]));
+        exitCode = EXIT_CODE_ERROR;
+    }
+    else
+    {
+        /* Usage error. */
+    }
+
+    if (true == isOk)
+    {
+        exitCode = EXIT_CODE_OK;
+    }
+    else if (EXIT_CODE_USAGE == exitCode)
+    {
+        (void)write(STDERR_FILENO, USAGE, strlen(USAGE));
+    }
+    else
+    {
+        /* The failure is logged. */
+    }
+
+    return exitCode;
+}
+
+/**
+ * Remove trailing slashes of a path, the root directory stays "/".
+ *
+ * @param[in] path  Path
+ *
+ * @return Path without trailing slash
+ */
+static std::string stripTrailingSlash(const char* path)
+{
+    std::string result(path);
+
+    while ((1U < result.size()) && ('/' == result[result.size() - 1U]))
+    {
+        result.pop_back();
+    }
+
+    return result;
+}
