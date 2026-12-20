@@ -434,7 +434,7 @@ Device MAC `cc:c4:b2:44:26:41`, installed with `python scripts/tc002_install.py 
 
 - Reinstall with `install` over an existing installation: the Ulanzi fallback still loads the stock app.
 
-  Result: pending. To be run after the final fix wave of milestone 3.
+  Result: works (2026-12-20). `install --dry-run` and then `install` on the installed device: the existing `EasyUI-ulanzi.cfg` was kept (still `/res/lib/libzkgui.so`), only `EasyUI.cfg` and `libpixelix-boot.so` were replaced, MemAvailable before/lowest during/after the build 18952/8496/18924 KiB (device-side `memwatch`). After the reboot: `sys.zkapp.state` set at 4.8 s, Pixelix started at 4.9 s, USB reconnected at 10.0 s, healthy at 65 s; a following web firmware update was accepted and installed. Note: the first dry runs on the installed device failed because the earlier adb-side memory watch could not open shells below about 8 MB (ruling R26 moved the watch onto the device).
 
 - Supervisor removed: the Ulanzi app starts, adb reachable; `install` brings Pixelix back.
 
