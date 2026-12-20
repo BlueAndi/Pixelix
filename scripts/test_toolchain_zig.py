@@ -28,7 +28,7 @@
 import subprocess
 from unittest import mock
 
-from toolchain_zig import ZIG_VERSION, ensure_zig, link_flags, optimization_flags, target_flags, zig_command
+from toolchain_zig import ZIG_VERSION, ensure_zig, link_flags, optimization_flags, setup_toolchain, target_flags, zig_command
 
 ###############################################################################
 # Variables
@@ -120,3 +120,27 @@ def test_ensure_zig_installs_if_missing() -> None:
         ensure_zig("py")
 
     assert ["py", "-m", "pip", "install", "ziglang==0.17.1"] == run.call_args_list[1].args[0]
+
+
+def test_assembler_gets_the_target() -> None:
+    """Check assembler sources are built for the target too, not for the host.
+
+    A host object in a library archive breaks the link (e.g. PNGdec's
+    s3_simd_rgb565.S, whose content is excluded on non-ESP32 targets).
+
+    Returns:
+        None.
+    """
+    build_env = mock.MagicMock()
+
+    setup_toolchain(build_env, "py")
+
+    appended: dict[str, list[str]] = {}
+
+    for call in build_env.Append.call_args_list:
+        for key, value in call.kwargs.items():
+            appended.setdefault(key, []).extend(value)
+
+    for key in ("CCFLAGS", "ASFLAGS", "ASPPFLAGS"):
+        flags = appended.get(key, [])
+        assert target_flags() == flags[:3], key

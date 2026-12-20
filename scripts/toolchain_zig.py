@@ -193,6 +193,11 @@ def setup_toolchain(build_env: Any, python_exe: str) -> None:
 
     build_env.Append(CCFLAGS=target_flags() + optimization_flags(), LINKFLAGS=link_flags())
 
+    # Assembler sources are built with "zig cc" too, which targets the host
+    # without the target flags. A host object in a library archive (e.g.
+    # PNGdec's s3_simd_rgb565.S, whose content is ESP32 only) breaks the link.
+    build_env.Append(ASFLAGS=target_flags(), ASPPFLAGS=target_flags())
+
     # On a Windows host SCons appends ".exe" to the program, which a Linux
     # executable does not have.
     build_env.Replace(PROGSUFFIX="")
