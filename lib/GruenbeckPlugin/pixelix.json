@@ -23,6 +23,11 @@
                     "./web/icon8x8/gruenbeck.gif"
                 ]
             }, {
+                "name": "LAYOUT_52X16",
+                "files": [
+                    "./web/icon16x16/gruenbeck.gif"
+                ]
+            }, {
                 "name": "LAYOUT_64X64",
                 "files": [
                     "./web/icon16x16/gruenbeck.gif"
