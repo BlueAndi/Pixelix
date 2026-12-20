@@ -34,6 +34,8 @@
  * Includes
  *****************************************************************************/
 #include "LinuxFileOps.h"
+#include "MemWatch.h"
+#include "MemWatchPolicy.h"
 #include "MtdFlash.h"
 #include "Supervisor.h"
 #include "SupervisorLog.h"
@@ -61,6 +63,7 @@
 
 static void        ensureStandardFds();
 static int         runCommand(int argc, char* argv[]);
+static int         runMemWatch(int argc, char* argv[]);
 static std::string stripTrailingSlash(const char* path);
 static void        logFileOpsLine(const char* line);
 
@@ -69,16 +72,19 @@ static void        logFileOpsLine(const char* line);
  *****************************************************************************/
 
 /** Work directory of Pixelix. */
-static const char* WORK_DIR      = "/data/pixelix";
+static const char* WORK_DIR        = "/data/pixelix";
 
 /** Exit code: successful. */
-static const int EXIT_CODE_OK    = 0;
+static const int EXIT_CODE_OK      = 0;
 
 /** Exit code: the command failed. */
-static const int EXIT_CODE_ERROR = 1;
+static const int EXIT_CODE_ERROR   = 1;
 
 /** Exit code: invalid command line. */
-static const int EXIT_CODE_USAGE = 2;
+static const int EXIT_CODE_USAGE   = 2;
+
+/** Minimum number of arguments of memwatch: program, "memwatch", limit, "--" and the command. */
+static const int MEMWATCH_MIN_ARGC = 5;
 
 /** Usage text. */
 static const char* USAGE =
@@ -87,7 +93,10 @@ static const char* USAGE =
     "  supervisor flash-read <mtd-dev> <out-file>   Read a MTD partition into a file\n"
     "  supervisor flash-write <image> <mtd-dev>     Erase, write and verify a MTD partition\n"
     "  supervisor flash-verify <image> <mtd-dev>    Compare a MTD partition with an image\n"
-    "  supervisor apply-data <tar> <work-dir>       Merge a filesystem archive\n";
+    "  supervisor apply-data <tar> <work-dir>       Merge a filesystem archive\n"
+    "  supervisor memwatch <limit-KiB> -- <path> [args...]\n"
+    "                                               Run a command, kill it if MemAvailable drops below the limit\n"
+    "                                               Exit code: the one of the command, 125 killed, 126/127 not started\n";
 
 /******************************************************************************
  * External Functions
@@ -99,7 +108,7 @@ static const char* USAGE =
  * @param[in] argc  Number of arguments
  * @param[in] argv  Arguments
  *
- * @return Exit code: 0 ok, 1 failure, 2 usage
+ * @return Exit code: 0 ok, 1 failure, 2 usage; memwatch see MemWatchPolicy
  */
 int main(int argc, char* argv[])
 {
@@ -114,6 +123,10 @@ int main(int argc, char* argv[])
 
         supervisor.run();
         exitCode = EXIT_CODE_OK;
+    }
+    else if (0 == strcmp(argv[1], "memwatch"))
+    {
+        exitCode = runMemWatch(argc, argv);
     }
     else
     {
@@ -200,6 +213,36 @@ static int runCommand(int argc, char* argv[])
     else
     {
         /* The failure is logged. */
+    }
+
+    return exitCode;
+}
+
+/**
+ * Run the memwatch command: "memwatch <limit-KiB> -- <path> [args...]".
+ *
+ * @param[in] argc  Number of arguments
+ * @param[in] argv  Arguments, argv[argc] is nullptr
+ *
+ * @return Exit code of the memory watch (see MemWatchPolicy), 2 usage
+ */
+static int runMemWatch(int argc, char* argv[])
+{
+    int      exitCode = EXIT_CODE_USAGE;
+    uint64_t limitKib = 0U;
+
+    if ((MEMWATCH_MIN_ARGC > argc) || (0 != strcmp(argv[3], "--")))
+    {
+        (void)write(STDERR_FILENO, USAGE, strlen(USAGE));
+    }
+    else if (false == MemWatchPolicy::parseLimitKib(argv[2], limitKib))
+    {
+        (void)write(STDERR_FILENO, USAGE, strlen(USAGE));
+    }
+    else
+    {
+        /* The argument vector of main() is null-terminated, the command takes its tail. */
+        exitCode = MemWatch::run(limitKib, &argv[4]);
     }
 
     return exitCode;

@@ -78,6 +78,9 @@ public:
     /** Exit code of the child, if the program cannot be executed (like the shell uses it). */
     static constexpr int EXEC_FAILED_EXIT_CODE = 127;
 
+    /** Result of a child, whose end could not be determined (see getResult()). */
+    static constexpr int RESULT_UNKNOWN        = -255;
+
     /**
      * Constructs the instance without a child.
      */
@@ -127,6 +130,22 @@ public:
     void stop(uint32_t graceMs);
 
     /**
+     * Kill the child at once: SIGKILL to its process group, without a grace
+     * time. It blocks until the child is reaped.
+     */
+    void killGroup();
+
+    /**
+     * Get the result of the last child, which ended.
+     *
+     * @return Exit code (>= 0), the negative number of the signal, which ended it, or RESULT_UNKNOWN.
+     */
+    int getResult() const
+    {
+        return m_result;
+    }
+
+    /**
      * Is there a child, which was not reaped yet?
      *
      * @return If there is one, it returns true otherwise false.
@@ -151,7 +170,8 @@ private:
     /** Poll period while waiting for the end of the child in ms. */
     static constexpr uint32_t WAIT_POLL_PERIOD_MS = 10U;
 
-    pid_t                     m_pid; /**< Process id of the child, -1 if none */
+    pid_t                     m_pid;    /**< Process id of the child, -1 if none */
+    int                       m_result; /**< Result of the last child, which ended, see getResult() */
 
     /**
      * Reap the child without blocking.

@@ -108,7 +108,8 @@ def test_supervisor_sources_exclude_arduino_units() -> None:
     names = [source.replace("\\", "/").rsplit("/", 1)[-1] for source in supervisor_sources(".")]
 
     assert "main.cpp" in names
-    for core in ("SupervisorPolicy.cpp", "TarReader.cpp", "ManifestKeys.cpp", "DataMerger.cpp", "ElfCheck.cpp"):
+    core_units = ("SupervisorPolicy.cpp", "TarReader.cpp", "ManifestKeys.cpp", "DataMerger.cpp", "ElfCheck.cpp")
+    for core in core_units + ("MemWatchPolicy.cpp", "UploadStager.cpp"):
         assert core in names
     assert "LinuxFileOps.cpp" in names
     assert "NetConfigText.cpp" not in names

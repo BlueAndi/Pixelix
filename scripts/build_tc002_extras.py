@@ -67,7 +67,15 @@ _HAL_DIR: str = "lib/HalTc002/src"
 _BOOT_SOURCE: str = "lib/Tc002Boot/src/PixelixBoot.c"
 
 # Tc002Core units, which the supervisor uses. They need only the C++ standard library.
-_CORE_SOURCES: tuple[str, ...] = ("SupervisorPolicy.cpp", "TarReader.cpp", "ManifestKeys.cpp", "DataMerger.cpp", "ElfCheck.cpp")
+_CORE_SOURCES: tuple[str, ...] = (
+    "SupervisorPolicy.cpp",
+    "TarReader.cpp",
+    "ManifestKeys.cpp",
+    "DataMerger.cpp",
+    "ElfCheck.cpp",
+    "MemWatchPolicy.cpp",
+    "UploadStager.cpp",
+)
 
 # HalTc002 units, which the supervisor uses. They need only the C++ standard library and POSIX.
 _HAL_SOURCES: tuple[str, ...] = ("LinuxFileOps.cpp",)

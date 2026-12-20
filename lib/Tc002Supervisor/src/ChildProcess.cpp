@@ -75,6 +75,7 @@ typedef struct
 static void runChild(const ChildSetup& setup);
 static void reportError(int fd, int error);
 static void reapBlocking(pid_t pid, int* status);
+static int  toResult(int status);
 
 /******************************************************************************
  * Local Variables
@@ -94,7 +95,8 @@ static const int CHILD_DEFAULT_SIGNALS[] = { SIGTERM, SIGINT, SIGHUP, SIGPIPE, S
  *****************************************************************************/
 
 ChildProcess::ChildProcess() :
-    m_pid(-1)
+    m_pid(-1),
+    m_result(RESULT_UNKNOWN)
 {
 }
 
@@ -247,10 +249,28 @@ void ChildProcess::stop(uint32_t graceMs)
             (void)kill(-m_pid, SIGKILL);
             reapBlocking(m_pid, nullptr);
             SupervisorLog::write("Process %d killed.", static_cast<int>(m_pid));
+            m_result = -SIGKILL;
         }
     }
 
     m_pid = -1;
+}
+
+void ChildProcess::killGroup()
+{
+    bool isExitCodeZero = false;
+
+    if ((0 < m_pid) && (false == tryReap(isExitCodeZero)))
+    {
+        int status = 0;
+
+        /* The group exists, see stop(). */
+        (void)kill(-m_pid, SIGKILL);
+        reapBlocking(m_pid, &status);
+        m_result = toResult(status);
+        SupervisorLog::write("Process %d killed.", static_cast<int>(m_pid));
+        m_pid = -1;
+    }
 }
 
 /******************************************************************************
@@ -284,6 +304,7 @@ bool ChildProcess::tryReap(bool& isExitCodeZero)
         else
         {
             isExitCodeZero = false;
+            m_result       = RESULT_UNKNOWN;
 
             if (m_pid != result)
             {
@@ -294,10 +315,12 @@ bool ChildProcess::tryReap(bool& isExitCodeZero)
             {
                 SupervisorLog::write("Process %d exited with %d.", static_cast<int>(m_pid), WEXITSTATUS(status));
                 isExitCodeZero = (0 == WEXITSTATUS(status));
+                m_result       = toResult(status);
             }
             else if (WIFSIGNALED(status))
             {
                 SupervisorLog::write("Process %d terminated by signal %d.", static_cast<int>(m_pid), WTERMSIG(status));
+                m_result = toResult(status);
             }
             else
             {
@@ -428,4 +451,31 @@ static void reapBlocking(pid_t pid, int* status)
         result = waitpid(pid, status, 0);
     }
     while ((0 > result) && (EINTR == errno));
+}
+
+/**
+ * Convert a wait status into a result.
+ *
+ * @param[in] status    Wait status of waitpid()
+ *
+ * @return Exit code (>= 0), the negative signal number or ChildProcess::RESULT_UNKNOWN.
+ */
+static int toResult(int status)
+{
+    int result = ChildProcess::RESULT_UNKNOWN;
+
+    if (WIFEXITED(status))
+    {
+        result = WEXITSTATUS(status);
+    }
+    else if (WIFSIGNALED(status))
+    {
+        result = -WTERMSIG(status);
+    }
+    else
+    {
+        /* Unknown end. */
+    }
+
+    return result;
 }

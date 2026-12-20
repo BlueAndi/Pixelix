@@ -36,6 +36,7 @@
 #include <string.h>
 #include <SupervisorPolicy.h>
 #include <BootPolicy.h>
+#include <MemWatchPolicy.h>
 
 /******************************************************************************
  * Compiler Switches
@@ -67,6 +68,12 @@ static void testCheckHealthyBeforeStartIsFalse();
 static void testCheckHealthyAfterExitIsFalse();
 static void testCheckHealthyWrapAround();
 static void testBootPolicy();
+static void testMemWatchKeepsChildAboveLimit();
+static void testMemWatchKillsBelowLimit();
+static void testMemWatchKillsUnreadableSample();
+static void testMemWatchExitCodes();
+static void testMemWatchSummary();
+static void testMemWatchParseLimit();
 
 /******************************************************************************
  * Local Variables
@@ -118,6 +125,12 @@ int main(int argc, char** argv)
     RUN_TEST(testCheckHealthyAfterExitIsFalse);
     RUN_TEST(testCheckHealthyWrapAround);
     RUN_TEST(testBootPolicy);
+    RUN_TEST(testMemWatchKeepsChildAboveLimit);
+    RUN_TEST(testMemWatchKillsBelowLimit);
+    RUN_TEST(testMemWatchKillsUnreadableSample);
+    RUN_TEST(testMemWatchExitCodes);
+    RUN_TEST(testMemWatchSummary);
+    RUN_TEST(testMemWatchParseLimit);
 
     return UNITY_END();
 }
@@ -431,4 +444,115 @@ static void testCheckHealthyWrapAround()
     policy.onStarted(startMs);
     TEST_ASSERT_FALSE(policy.checkHealthy(static_cast<uint32_t>(startMs + 59999U)));
     TEST_ASSERT_TRUE(policy.checkHealthy(static_cast<uint32_t>(startMs + 60000U)));
+}
+
+/**
+ * Samples at or above the limit keep the child and track the lowest value.
+ */
+static void testMemWatchKeepsChildAboveLimit()
+{
+    MemWatchPolicy policy(4096U);
+
+    TEST_ASSERT_FALSE(policy.hasMinAvailable());
+    TEST_ASSERT_FALSE(policy.onSample(true, 16832U));
+    TEST_ASSERT_FALSE(policy.onSample(true, 7648U));
+    TEST_ASSERT_FALSE(policy.onSample(true, 4096U));
+    TEST_ASSERT_FALSE(policy.onSample(true, 9000U));
+    TEST_ASSERT_TRUE(policy.hasMinAvailable());
+    TEST_ASSERT_EQUAL_UINT64(4096U, policy.getMinAvailableKib());
+    TEST_ASSERT_FALSE(policy.isKilled());
+    TEST_ASSERT_EQUAL_INT(0, policy.getExitCode(0));
+}
+
+/**
+ * A sample below the limit kills the child, the lowest value includes it.
+ */
+static void testMemWatchKillsBelowLimit()
+{
+    MemWatchPolicy policy(4096U);
+
+    TEST_ASSERT_FALSE(policy.onSample(true, 8000U));
+    TEST_ASSERT_TRUE(policy.onSample(true, 4095U));
+    TEST_ASSERT_TRUE(policy.isKilled());
+    TEST_ASSERT_EQUAL_UINT64(4095U, policy.getMinAvailableKib());
+    TEST_ASSERT_EQUAL_INT(MemWatchPolicy::EXIT_CODE_KILLED, policy.getExitCode(-9));
+}
+
+/**
+ * A sample, which could not be read, kills the child and does not change the lowest value.
+ */
+static void testMemWatchKillsUnreadableSample()
+{
+    MemWatchPolicy policy(4096U);
+
+    TEST_ASSERT_TRUE(policy.onSample(false, 0U));
+    TEST_ASSERT_TRUE(policy.isKilled());
+    TEST_ASSERT_FALSE(policy.hasMinAvailable());
+    TEST_ASSERT_EQUAL_INT(125, policy.getExitCode(0));
+}
+
+/**
+ * Without a kill the exit code is the one of the child, a signal is reported like the shell does it.
+ */
+static void testMemWatchExitCodes()
+{
+    MemWatchPolicy policy(4096U);
+
+    TEST_ASSERT_EQUAL_INT(125, MemWatchPolicy::EXIT_CODE_KILLED);
+    TEST_ASSERT_EQUAL_INT(126, MemWatchPolicy::EXIT_CODE_FORK_FAILED);
+    TEST_ASSERT_EQUAL_INT(127, MemWatchPolicy::EXIT_CODE_EXEC_FAILED);
+    TEST_ASSERT_EQUAL_INT(0, policy.getExitCode(0));
+    TEST_ASSERT_EQUAL_INT(1, policy.getExitCode(1));
+    TEST_ASSERT_EQUAL_INT(125, policy.getExitCode(125));
+    TEST_ASSERT_EQUAL_INT(127, policy.getExitCode(MemWatchPolicy::EXIT_CODE_EXEC_FAILED));
+    TEST_ASSERT_EQUAL_INT(137, policy.getExitCode(-9));
+    TEST_ASSERT_EQUAL_INT(143, policy.getExitCode(-15));
+    TEST_ASSERT_EQUAL_INT(255, policy.getExitCode(-255));
+    TEST_ASSERT_EQUAL_INT(255, policy.getExitCode(300));
+}
+
+/**
+ * The summary line has a stable form, -1 stands for no valid sample.
+ */
+static void testMemWatchSummary()
+{
+    MemWatchPolicy policy(4096U);
+    char           buffer[MemWatchPolicy::SUMMARY_SIZE];
+    char           small[8U];
+
+    TEST_ASSERT_EQUAL_UINT32(49U, policy.formatSummary(buffer, sizeof(buffer), 127));
+    TEST_ASSERT_EQUAL_STRING("memwatch: min-available-kib=-1 killed=0 exit=127\n", buffer);
+
+    (void)policy.onSample(true, 9112U);
+    (void)policy.onSample(true, 3000U);
+    TEST_ASSERT_TRUE(0U < policy.formatSummary(buffer, sizeof(buffer), -9));
+    TEST_ASSERT_EQUAL_STRING("memwatch: min-available-kib=3000 killed=1 exit=-9\n", buffer);
+
+    TEST_ASSERT_EQUAL_UINT32(0U, policy.formatSummary(small, sizeof(small), 0));
+    TEST_ASSERT_EQUAL_STRING("", small);
+    TEST_ASSERT_EQUAL_UINT32(0U, policy.formatSummary(nullptr, sizeof(buffer), 0));
+}
+
+/**
+ * The limit is a positive decimal number up to 1 GiB.
+ */
+static void testMemWatchParseLimit()
+{
+    uint64_t limitKib = 7U;
+
+    TEST_ASSERT_TRUE(MemWatchPolicy::parseLimitKib("4096", limitKib));
+    TEST_ASSERT_EQUAL_UINT64(4096U, limitKib);
+    TEST_ASSERT_TRUE(MemWatchPolicy::parseLimitKib("1048576", limitKib));
+    TEST_ASSERT_EQUAL_UINT64(1048576U, limitKib);
+
+    limitKib = 7U;
+    TEST_ASSERT_FALSE(MemWatchPolicy::parseLimitKib(nullptr, limitKib));
+    TEST_ASSERT_FALSE(MemWatchPolicy::parseLimitKib("", limitKib));
+    TEST_ASSERT_FALSE(MemWatchPolicy::parseLimitKib("0", limitKib));
+    TEST_ASSERT_FALSE(MemWatchPolicy::parseLimitKib("-1", limitKib));
+    TEST_ASSERT_FALSE(MemWatchPolicy::parseLimitKib("4096k", limitKib));
+    TEST_ASSERT_FALSE(MemWatchPolicy::parseLimitKib(" 4096", limitKib));
+    TEST_ASSERT_FALSE(MemWatchPolicy::parseLimitKib("1048577", limitKib));
+    TEST_ASSERT_FALSE(MemWatchPolicy::parseLimitKib("10485760", limitKib));
+    TEST_ASSERT_EQUAL_UINT64(7U, limitKib);
 }
