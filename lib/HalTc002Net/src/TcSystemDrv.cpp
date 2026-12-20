@@ -40,8 +40,10 @@
  * Includes
  *****************************************************************************/
 #include <SystemDrv.h>
+#include "NetBringUp.h"
 
 #include <fcntl.h>
+#include <mutex>
 #include <stdio.h>
 #include <unistd.h>
 
@@ -66,6 +68,7 @@
  *****************************************************************************/
 
 static bool readMacAddress(uint8_t mac[6]);
+static bool getMacAddress(uint8_t mac[6]);
 static bool parseHexByte(const char* text, uint8_t& value);
 
 /******************************************************************************
@@ -76,10 +79,19 @@ static bool parseHexByte(const char* text, uint8_t& value);
  * MAC address of the Wi-Fi interface. The interface exists after the Wi-Fi
  * driver is loaded, independent of the interface state.
  */
-static const char* MAC_ADDRESS_PATH = "/sys/class/net/wlan0/address";
+static const char* MAC_ADDRESS_PATH    = "/sys/class/net/wlan0/address";
 
 /** Number of bytes of a MAC address. */
-static const size_t MAC_SIZE        = 6U;
+static const size_t MAC_SIZE           = 6U;
+
+/** Name of the Wi-Fi interface. */
+static const char* IFACE               = "wlan0";
+
+/**
+ * Max. time in ms to wait for the Wi-Fi interface. It is the same as the one of
+ * the network worker.
+ */
+static const uint32_t IFACE_TIMEOUT_MS = 10000U;
 
 /******************************************************************************
  * Public Methods
@@ -89,7 +101,7 @@ void SystemDrv::getEFuseMAC(String& macAddr) const
 {
     uint8_t mac[MAC_SIZE];
 
-    if (false == readMacAddress(mac))
+    if (false == getMacAddress(mac))
     {
         macAddr = VIRTUAL_MAC_ADDRESS;
     }
@@ -106,7 +118,7 @@ void SystemDrv::getChipId(String& chipId) const
 {
     uint8_t mac[MAC_SIZE];
 
-    if (false == readMacAddress(mac))
+    if (false == getMacAddress(mac))
     {
         chipId = VIRTUAL_CHIP_ID;
     }
@@ -134,6 +146,48 @@ void SystemDrv::getChipId(String& chipId) const
 /******************************************************************************
  * Local Functions
  *****************************************************************************/
+
+/**
+ * Get the MAC address of the Wi-Fi interface.
+ *
+ * On a cold boot without the stock app, the Wi-Fi driver is not loaded yet, when
+ * Pixelix starts. Therefore the interface is brought up first (ruling R24). The
+ * address is read once and cached, if it was read successfully. Otherwise the
+ * next call tries again. The mutex protects the cache against concurrent calls
+ * of different threads.
+ *
+ * @param[out] mac  MAC address
+ *
+ * @return If successful, it will return true otherwise false.
+ */
+static bool getMacAddress(uint8_t mac[6])
+{
+    static std::mutex s_mutex;
+    static uint8_t    s_mac[MAC_SIZE];
+    static bool       s_isValid = false;
+    bool              isValid   = false;
+
+    {
+        const std::lock_guard<std::mutex> guard(s_mutex);
+
+        if ((false == s_isValid) && (true == NetBringUp::ensureInterface(IFACE, IFACE_TIMEOUT_MS)))
+        {
+            s_isValid = readMacAddress(s_mac);
+        }
+
+        isValid = s_isValid;
+
+        if (true == isValid)
+        {
+            for (size_t idx = 0U; idx < MAC_SIZE; ++idx)
+            {
+                mac[idx] = s_mac[idx];
+            }
+        }
+    }
+
+    return isValid;
+}
 
 /**
  * Read the MAC address of the Wi-Fi interface from sysfs.
