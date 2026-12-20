@@ -53,11 +53,20 @@ _SUPERVISOR_DIR: str = "lib/Tc002Supervisor/src"
 # Directory of the Tc002Core sources.
 _CORE_DIR: str = "lib/Tc002Core/src"
 
+# Directory of the HalTc002 sources. Only the units in _HAL_SOURCES are used, the others need Arduino.
+_HAL_DIR: str = "lib/HalTc002/src"
+
 # Source of the bootstrap library.
 _BOOT_SOURCE: str = "lib/Tc002Boot/src/PixelixBoot.c"
 
 # Tc002Core units, which the supervisor uses. They need only the C++ standard library.
 _CORE_SOURCES: tuple[str, ...] = ("SupervisorPolicy.cpp", "TarReader.cpp", "ManifestKeys.cpp", "DataMerger.cpp", "ElfCheck.cpp")
+
+# HalTc002 units, which the supervisor uses. They need only the C++ standard library and POSIX.
+_HAL_SOURCES: tuple[str, ...] = ("LinuxFileOps.cpp",)
+
+# Headers of the HalTc002 units, which the supervisor uses.
+_HAL_HEADERS: tuple[str, ...] = ("LinuxFileOps.h",)
 
 # Target of the bootstrap library: it is loaded by the glibc based host process of the device.
 _BOOT_TARGET: str = "arm-linux-gnueabihf"
@@ -84,12 +93,13 @@ def supervisor_sources(project_dir: str) -> list[str]:
         project_dir: Project root directory.
 
     Returns:
-        list[str]: Sources of the supervisor and the Tc002Core units it uses.
+        list[str]: Sources of the supervisor and the Tc002Core and HalTc002 units it uses.
     """
     own_sources = sorted(glob.glob(os.path.join(project_dir, _SUPERVISOR_DIR, "*.cpp")))
     core_sources = [os.path.join(project_dir, _CORE_DIR, name) for name in _CORE_SOURCES]
+    hal_sources = [os.path.join(project_dir, _HAL_DIR, name) for name in _HAL_SOURCES]
 
-    return own_sources + core_sources
+    return own_sources + core_sources + hal_sources
 
 
 def supervisor_command(python_exe: str, sources: list[str], includes: list[str], output: str) -> list[str]:
@@ -166,7 +176,7 @@ def build_supervisor(python_exe: str, project_dir: str, output: str) -> None:
     """
     sources = [os.path.relpath(source, project_dir) for source in supervisor_sources(project_dir)]
 
-    _run(supervisor_command(python_exe, sources, [_CORE_DIR], output), project_dir)
+    _run(supervisor_command(python_exe, sources, [_CORE_DIR, _HAL_DIR], output), project_dir)
 
 
 def build_boot_library(python_exe: str, project_dir: str, output: str) -> None:
@@ -190,9 +200,10 @@ def supervisor_dependencies(project_dir: str) -> list[str]:
         project_dir: Project root directory.
 
     Returns:
-        list[str]: Sources and headers of the supervisor and the Tc002Core units it uses.
+        list[str]: Sources and headers of the supervisor and the Tc002Core and HalTc002 units it uses.
     """
     headers = glob.glob(os.path.join(project_dir, _SUPERVISOR_DIR, "*.h")) + glob.glob(os.path.join(project_dir, _CORE_DIR, "*.h"))
+    headers += [os.path.join(project_dir, _HAL_DIR, name) for name in _HAL_HEADERS]
 
     return supervisor_sources(project_dir) + sorted(headers)
 

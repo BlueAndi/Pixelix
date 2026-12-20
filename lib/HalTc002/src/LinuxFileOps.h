@@ -26,7 +26,7 @@
 *******************************************************************************/
 /**
  * @file   LinuxFileOps.h
- * @brief  File operations of the supervisor on Linux
+ * @brief  File operations on Linux, used by the supervisor and by Pixelix on the TC002
  * @author Andreas Merkle <web@blue-andi.de>
  *
  * @addtogroup HAL
@@ -62,10 +62,22 @@
  * File operations with POSIX calls. The instance methods implement the
  * interface of the data merger (one open file at a time), the static methods
  * are helpers of the supervisor.
+ *
+ * It needs only the C++ standard library and POSIX, because the supervisor
+ * compiles it without Arduino. Failures are reported through the log
+ * function, see setLogFunc().
+ *
+ * Note: copyFile() and readText() share one copy buffer and must not run
+ * concurrently in different threads.
  */
 class LinuxFileOps : public IFileOps
 {
 public:
+
+    /**
+     * Log function, which receives one formatted log line without line feed.
+     */
+    typedef void (*LogFunc)(const char* line);
 
     /**
      * Constructs the file operations.
@@ -260,13 +272,32 @@ public:
      */
     static ssize_t readSome(int fd, uint8_t* buffer, size_t size);
 
+    /**
+     * Set the log function, which receives the failures. Without one, failures
+     * are not logged. Set it once at startup, before any file operation.
+     *
+     * @param[in] logFunc   Log function, may be nullptr
+     */
+    static void setLogFunc(LogFunc logFunc);
+
 private:
 
+    /** Maximum length of a log line in byte, including the string termination. */
+    static constexpr size_t MAX_LOG_LINE_SIZE = 256U;
+
     /** Maximum size of a text file, which readText() accepts in byte. */
-    static constexpr size_t MAX_TEXT_SIZE = 1024U * 1024U;
+    static constexpr size_t MAX_TEXT_SIZE     = 1024U * 1024U;
 
     int                     m_fd;   /**< File descriptor of the open file, negative if none */
     std::string             m_path; /**< Path of the open file */
+
+    /**
+     * Log a failure (printf like format) through the log function.
+     *
+     * @param[in] format    Format string
+     * @param[in] ...       Arguments
+     */
+    static void logFailure(const char* format, ...) __attribute__((format(printf, 1, 2)));
 
     LinuxFileOps(const LinuxFileOps& ops);
     LinuxFileOps& operator=(const LinuxFileOps& ops);

@@ -25,7 +25,7 @@
 ###############################################################################
 # Imports
 ###############################################################################
-from build_tc002_extras import boot_library_command, supervisor_command, supervisor_sources
+from build_tc002_extras import boot_library_command, supervisor_command, supervisor_dependencies, supervisor_sources
 
 ###############################################################################
 # Variables
@@ -108,6 +108,22 @@ def test_supervisor_sources_exclude_arduino_units() -> None:
     assert "main.cpp" in names
     for core in ("SupervisorPolicy.cpp", "TarReader.cpp", "ManifestKeys.cpp", "DataMerger.cpp", "ElfCheck.cpp"):
         assert core in names
+    assert "LinuxFileOps.cpp" in names
     assert "NetConfigText.cpp" not in names
+    assert "Board.cpp" not in names
+    assert "DisplayDrv.cpp" not in names
     assert "WpaCtrlProtocol.cpp" not in names
     assert "McuSession.cpp" not in names
+
+
+def test_supervisor_dependencies_contain_only_used_hal_headers() -> None:
+    """Check the supervisor depends on the HalTc002 header it uses, but not on the Arduino based ones.
+
+    Returns:
+        None.
+    """
+    paths = [path.replace("\\", "/") for path in supervisor_dependencies(".")]
+
+    assert any(path.endswith("lib/HalTc002/src/LinuxFileOps.h") for path in paths)
+    assert any(path.endswith("lib/HalTc002/src/LinuxFileOps.cpp") for path in paths)
+    assert not any(path.endswith("lib/HalTc002/src/Board.h") for path in paths)

@@ -26,7 +26,7 @@
 *******************************************************************************/
 /**
  * @file   LinuxFileOps.cpp
- * @brief  File operations of the supervisor on Linux
+ * @brief  File operations on Linux, used by the supervisor and by Pixelix on the TC002
  * @author Andreas Merkle <web@blue-andi.de>
  */
 
@@ -34,10 +34,11 @@
  * Includes
  *****************************************************************************/
 #include "LinuxFileOps.h"
-#include "SupervisorLog.h"
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -68,11 +69,14 @@ static bool syncAndClose(int fd);
 /** Size of the copy buffer in byte. */
 static const size_t COPY_BUFFER_SIZE = 16U * 1024U;
 
-/** Copy buffer, the supervisor is single threaded. */
+/** Copy buffer of copyFile() and readText(), see the class note about threads. */
 static uint8_t gCopyBuffer[COPY_BUFFER_SIZE];
 
 /** Suffix of a temporary file. */
-static const char* TMP_SUFFIX = ".tmp";
+static const char* TMP_SUFFIX         = ".tmp";
+
+/** Log function, which receives the failures. */
+static LinuxFileOps::LogFunc gLogFunc = nullptr;
 
 /******************************************************************************
  * Public Methods
@@ -112,7 +116,7 @@ bool LinuxFileOps::openWrite(const std::string& path)
 
     if (0 > m_fd)
     {
-        SupervisorLog::write("Failed to create %s: %s", path.c_str(), strerror(errno));
+        logFailure("Failed to create %s: %s", path.c_str(), strerror(errno));
     }
     else
     {
@@ -133,7 +137,7 @@ bool LinuxFileOps::write(const uint8_t* data, size_t size)
     }
     else if (false == writeAll(m_fd, data, size))
     {
-        SupervisorLog::write("Failed to write %s: %s", m_path.c_str(), strerror(errno));
+        logFailure("Failed to write %s: %s", m_path.c_str(), strerror(errno));
     }
     else
     {
@@ -154,7 +158,7 @@ bool LinuxFileOps::closeWrite()
 
         if (false == isSuccessful)
         {
-            SupervisorLog::write("Failed to sync %s: %s", m_path.c_str(), strerror(errno));
+            logFailure("Failed to sync %s: %s", m_path.c_str(), strerror(errno));
         }
     }
 
@@ -234,7 +238,7 @@ bool LinuxFileOps::makeDirectories(const std::string& path)
 
             if ((0 != mkdir(part.c_str(), 0755)) && (EEXIST != errno))
             {
-                SupervisorLog::write("Failed to create %s: %s", part.c_str(), strerror(errno));
+                logFailure("Failed to create %s: %s", part.c_str(), strerror(errno));
                 isSuccessful = false;
             }
         }
@@ -251,7 +255,7 @@ bool LinuxFileOps::removeFile(const std::string& path)
 
     if ((0 != unlink(path.c_str())) && (ENOENT != errno))
     {
-        SupervisorLog::write("Failed to remove %s: %s", path.c_str(), strerror(errno));
+        logFailure("Failed to remove %s: %s", path.c_str(), strerror(errno));
         isSuccessful = false;
     }
 
@@ -264,7 +268,7 @@ bool LinuxFileOps::renameFile(const std::string& from, const std::string& to)
 
     if (0 != ::rename(from.c_str(), to.c_str()))
     {
-        SupervisorLog::write("Failed to rename %s to %s: %s", from.c_str(), to.c_str(), strerror(errno));
+        logFailure("Failed to rename %s to %s: %s", from.c_str(), to.c_str(), strerror(errno));
         isSuccessful = false;
     }
 
@@ -278,7 +282,7 @@ bool LinuxFileOps::copyFile(const std::string& from, const std::string& to, mode
 
     if (0 > fdIn)
     {
-        SupervisorLog::write("Failed to open %s: %s", from.c_str(), strerror(errno));
+        logFailure("Failed to open %s: %s", from.c_str(), strerror(errno));
     }
     else
     {
@@ -286,7 +290,7 @@ bool LinuxFileOps::copyFile(const std::string& from, const std::string& to, mode
 
         if (0 > fdOut)
         {
-            SupervisorLog::write("Failed to create %s: %s", to.c_str(), strerror(errno));
+            logFailure("Failed to create %s: %s", to.c_str(), strerror(errno));
         }
         else
         {
@@ -318,7 +322,7 @@ bool LinuxFileOps::copyFile(const std::string& from, const std::string& to, mode
 
             if (false == isOk)
             {
-                SupervisorLog::write("Failed to copy %s to %s: %s", from.c_str(), to.c_str(), strerror(errno));
+                logFailure("Failed to copy %s to %s: %s", from.c_str(), to.c_str(), strerror(errno));
                 (void)removeFile(to);
             }
             else
@@ -341,7 +345,7 @@ bool LinuxFileOps::writeFileSafe(const std::string& path, const char* text, size
 
     if (0 > fd)
     {
-        SupervisorLog::write("Failed to create %s: %s", tmpPath.c_str(), strerror(errno));
+        logFailure("Failed to create %s: %s", tmpPath.c_str(), strerror(errno));
     }
     else
     {
@@ -359,7 +363,7 @@ bool LinuxFileOps::writeFileSafe(const std::string& path, const char* text, size
 
         if (false == isOk)
         {
-            SupervisorLog::write("Failed to write %s: %s", tmpPath.c_str(), strerror(errno));
+            logFailure("Failed to write %s: %s", tmpPath.c_str(), strerror(errno));
             (void)removeFile(tmpPath);
         }
         else
@@ -484,6 +488,11 @@ ssize_t LinuxFileOps::readSome(int fd, uint8_t* buffer, size_t size)
     return count;
 }
 
+void LinuxFileOps::setLogFunc(LogFunc logFunc)
+{
+    gLogFunc = logFunc;
+}
+
 /******************************************************************************
  * Protected Methods
  *****************************************************************************/
@@ -491,6 +500,23 @@ ssize_t LinuxFileOps::readSome(int fd, uint8_t* buffer, size_t size)
 /******************************************************************************
  * Private Methods
  *****************************************************************************/
+
+void LinuxFileOps::logFailure(const char* format, ...)
+{
+    const LogFunc logFunc = gLogFunc;
+
+    if ((nullptr != logFunc) && (nullptr != format))
+    {
+        char    line[MAX_LOG_LINE_SIZE];
+        va_list args;
+
+        va_start(args, format);
+        (void)vsnprintf(line, sizeof(line), format, args);
+        va_end(args);
+
+        logFunc(line);
+    }
+}
 
 /******************************************************************************
  * External Functions

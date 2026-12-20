@@ -33,6 +33,7 @@
 /******************************************************************************
  * Includes
  *****************************************************************************/
+#include "LinuxFileOps.h"
 #include "MtdFlash.h"
 #include "Supervisor.h"
 #include "SupervisorLog.h"
@@ -61,6 +62,7 @@
 static void        ensureStandardFds();
 static int         runCommand(int argc, char* argv[]);
 static std::string stripTrailingSlash(const char* path);
+static void        logFileOpsLine(const char* line);
 
 /******************************************************************************
  * Local Variables
@@ -104,6 +106,7 @@ int main(int argc, char* argv[])
     int exitCode = EXIT_CODE_USAGE;
 
     ensureStandardFds();
+    LinuxFileOps::setLogFunc(logFileOpsLine);
 
     if (1 == argc)
     {
@@ -219,4 +222,14 @@ static std::string stripTrailingSlash(const char* path)
     }
 
     return result;
+}
+
+/**
+ * Write a failure of the file operations to the supervisor log.
+ *
+ * @param[in] line  Log line without line feed
+ */
+static void logFileOpsLine(const char* line)
+{
+    SupervisorLog::write("%s", line);
 }
