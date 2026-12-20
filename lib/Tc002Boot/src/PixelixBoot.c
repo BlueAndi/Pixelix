@@ -95,6 +95,7 @@
 #define SYS_FSYNC 118      /**< fsync */
 #define SYS_EXIT_GROUP 248 /**< exit_group */
 #define SYS_OPENAT 322     /**< openat */
+#define SYS_UNLINKAT 328   /**< unlinkat */
 
 /** Open relative to the current work directory. */
 #define AT_FDCWD (-100)
@@ -115,6 +116,12 @@
 
 /** Maximum size of the boot attempt counter file in bytes. */
 #define ATTEMPTS_MAX_SIZE 16
+
+/** Error number "I/O error", used if a write writes nothing. */
+#define ERRNO_EIO 5
+
+/** Error number "invalid argument". */
+#define ERRNO_EINVAL 22
 
 /** Size of a trace line buffer in bytes. */
 #define TRACE_LINE_SIZE 64
@@ -142,6 +149,7 @@ static int  sysFsync(int fd);
 static int  sysChdir(const char* path);
 static int  sysExecve(const char* path, char* const* argv, char* const* envp);
 static void sysExitGroup(int code);
+static void sysUnlink(const char* path);
 static int  stringLength(const char* text);
 static int  writeAll(int fd, const char* buf, int size);
 static void trace(const char* step, int value);
@@ -330,6 +338,16 @@ static void sysExitGroup(int code)
 }
 
 /**
+ * Remove a file relative to the current work directory. Failures are ignored.
+ *
+ * @param[in] path  Path of the file
+ */
+static void sysUnlink(const char* path)
+{
+    (void)sysCall3(SYS_UNLINKAT, AT_FDCWD, (long)(intptr_t)path, 0L);
+}
+
+/**
  * Get the length of a zero terminated text.
  *
  * @param[in] text  Text
@@ -355,20 +373,24 @@ static int stringLength(const char* text)
  * @param[in] buf   Data
  * @param[in] size  Data size in bytes
  *
- * @return 1 if all data was written, otherwise 0.
+ * @return 0 if all data was written, otherwise a negative errno.
  */
 static int writeAll(int fd, const char* buf, int size)
 {
-    int written   = 0;
-    int isFailure = 0;
+    int written = 0;
+    int error   = 0;
 
-    while ((0 == isFailure) && (written < size))
+    while ((0 == error) && (written < size))
     {
         int result = sysWrite(fd, &buf[written], size - written);
 
-        if (0 >= result)
+        if (0 > result)
         {
-            isFailure = 1;
+            error = result;
+        }
+        else if (0 == result)
+        {
+            error = -ERRNO_EIO;
         }
         else
         {
@@ -376,7 +398,7 @@ static int writeAll(int fd, const char* buf, int size)
         }
     }
 
-    return (0 == isFailure) ? 1 : 0;
+    return error;
 }
 
 /**
@@ -512,28 +534,46 @@ static int readAttempts(void)
 static int writeAttempts(int attempts)
 {
     char buf[ATTEMPTS_MAX_SIZE];
-    int  isSuccessful = 0;
-    int  length       = bootPolicyFormatAttempts(attempts, buf, (int)sizeof(buf));
-    int  fd           = -1;
+    int  error  = 0;
+    int  length = bootPolicyFormatAttempts(attempts, buf, (int)sizeof(buf));
+    int  fd     = -1;
 
-    if (0 < length)
+    if (0 >= length)
+    {
+        error = -ERRNO_EINVAL;
+    }
+    else
     {
         fd = sysOpen(PIXELIX_BOOT_ATTEMPTS, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, FILE_MODE);
+
+        if (0 > fd)
+        {
+            error = fd;
+        }
     }
 
     if (0 <= fd)
     {
-        if ((1 == writeAll(fd, buf, length)) && (0 == sysFsync(fd)))
+        error = writeAll(fd, buf, length);
+
+        if (0 == error)
         {
-            isSuccessful = 1;
+            error = sysFsync(fd);
         }
 
         sysClose(fd);
     }
 
-    trace("write-attempts", (0 != isSuccessful) ? attempts : fd);
+    if (0 == error)
+    {
+        trace("write-attempts", attempts);
+    }
+    else
+    {
+        trace("write-attempts-error", error);
+    }
 
-    return isSuccessful;
+    return (0 == error) ? 1 : 0;
 }
 
 /**
@@ -603,7 +643,7 @@ static int copyFallbackCfg(void)
         {
             isEnd = 1;
         }
-        else if (0 == writeAll(dstFd, buf, result))
+        else if (0 != writeAll(dstFd, buf, result))
         {
             isFailure = 1;
         }
@@ -623,6 +663,12 @@ static int copyFallbackCfg(void)
         sysClose(srcFd);
     }
 
+    /* A truncated runtime configuration would be preferred by zkgui over the one in /res. */
+    if ((0 != isFailure) && (0 <= dstFd))
+    {
+        sysUnlink(PIXELIX_BOOT_RUNTIME_CFG);
+    }
+
     return (0 == isFailure) ? 1 : 0;
 }
 
@@ -631,7 +677,9 @@ static int copyFallbackCfg(void)
  * configuration cannot be copied.
  *
  * If the copy failed, zkgui is not started again, because it would load this
- * library again and loop. Then the constructor just returns. If the copy succeeded, zkgui loads the stock
+ * library again and loop. Then the constructor just returns into zkgui, which
+ * has this library as startup library, so there is no user interface until
+ * the configuration is fixed. If the copy succeeded, zkgui loads the stock
  * library at its next start; therefore the process exits if the execve fails
  * and init restarts the service.
  *

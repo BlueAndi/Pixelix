@@ -208,9 +208,7 @@ adb -s <device-ip>:5555 shell 'echo disconnect > /sys/class/udc/soc:Sstar-udc/so
 adb devices                         # now also lists 0123456789ABCDEF (USB)
 ```
 
-Toggling `/sys/class/zkswe_usb/zkswe0/enable` does not help. For milestone 3 (Pixelix in the boot path) the reconnect has to be done by Pixelix or its bootstrap at start.
-
-Milestone 3 update: a soft reconnect while the PC is connected can lose USB for good (see "Bootstrap library dry run" below). The supervisor therefore reconnects only if `/sys/class/udc/soc:Sstar-udc/current_speed` reads `UNKNOWN`.
+Toggling `/sys/class/zkswe_usb/zkswe0/enable` does not help. ~~For milestone 3 (Pixelix in the boot path) the reconnect has to be done by Pixelix or its bootstrap at start.~~ Superseded by ruling R13: a soft reconnect while the PC is connected can lose USB for good (see "Bootstrap library dry run" below). The bootstrap library does not touch USB; only the supervisor reconnects, and only if `/sys/class/udc/soc:Sstar-udc/current_speed` reads `UNKNOWN`. In the Ulanzi fallback nothing restores USB after a cold boot (see the recovery notes below).
 
 ## Known limitations
 
@@ -574,7 +572,7 @@ adb shell setprop ctl.stop zkswe
 adb shell "cd /data/pixelix && ./bin/supervisor"
 ```
 
-Result (2026-12-20): Pixelix started 4 ms after the supervisor (supervisor RSS 512 KiB, binary 161244 bytes). The USB reconnect 5 s after the start worked (`USB reconnected.`): writing to `soft_connect` is possible, only reading it is denied. It ends the running adb session; the supervisor ignores `SIGHUP` and Pixelix runs in its own session, so both kept running and adb was back at once.
+Result (2026-12-20): Pixelix started 4 ms after the supervisor (supervisor RSS 512 KiB, binary 161244 bytes). The unconditional USB reconnect 5 s after the start (superseded by ruling R13: the supervisor now reconnects only if the host lost USB, see "Bootstrap library dry run") worked (`USB reconnected.`): writing to `soft_connect` is possible, only reading it is denied. It ends the running adb session; the supervisor ignores `SIGHUP` and Pixelix runs in its own session, so both kept running and adb was back at once.
 
 ```text
 [ 49718.930] Started /data/pixelix/bin/program (pid 3996).
@@ -623,7 +621,7 @@ Result (2026-12-20), configuration lookup: after a cold boot `/tmp` is empty and
 
 Result (2026-12-20), first attempt with a USB reconnect in the library constructor (disconnect, 100 ms, connect, as planned): USB was lost for good and the device was unreachable (USB and Wi-Fi) until a power cycle. The panel kept the last frame of the stock app, the counter stayed `0`, so the constructor never got past the reconnect. The same happened with the supervisor's unconditional reconnect 5 s after its start. Both times a PC with an adb session was connected. Findings of the controller afterwards: `/sys/class/udc/soc:Sstar-udc/current_speed` reads `UNKNOWN` while the PC has lost USB and `high-speed` while it is connected; `state` stays `configured` in both cases. Restarting the stock app (`ctl.stop`/`ctl.start zkswe`) does not drop USB; the 2.5 s drop at power-on comes from somewhere else in the boot.
 
-Consequence (ruling R13, deviates from the design "bootstrap reconnects USB"): the library does not touch USB at all and never blocks. The supervisor checks `current_speed` 5 s, 15 s and 30 s after its start and reconnects only if it reads `UNKNOWN`, in a detached child (own session, no inherited file descriptors) which it polls with `waitpid(WNOHANG)` and kills with `SIGKILL` after 2 s. The supervisor never waits on the sysfs write itself.
+Consequence (ruling R13, deviates from the design "bootstrap reconnects USB"): the library does not touch USB at all and never blocks. The supervisor checks `current_speed` 5 s, 15 s and 30 s after its start and reconnects only if it reads `UNKNOWN`, in a detached child (own session, no inherited file descriptors) which it polls with `waitpid(WNOHANG)` and kills with `SIGKILL` after 2 s. The supervisor never waits on the sysfs write itself. If a reconnect child stays stuck in the sysfs write even after `SIGKILL`, the supervisor keeps polling it and skips the later checks (no second child is started).
 
 Result (2026-12-20), library loaded with `LD_PRELOAD` into the glibc `/bin/ls` (stock app stopped): the constructor ran and exec'd the supervisor in place of `ls`. Trace: `constructor 2`, `read-attempts 0`, `supervisor-present 1`, `write-attempts 1`, `exec-supervisor 0`. Note: `LD_PRELOAD` is inherited, so the children of Pixelix (its `wpa_supplicant`) ran the constructor as well and were replaced; this test is only useful for the first process. The real start through `zkgui` has no `LD_PRELOAD`.
 
@@ -641,5 +639,9 @@ constructor 1 / read-attempts 0 / supervisor-present 1 / write-attempts 1 / exec
 ```
 
 Result (2026-12-20), Ulanzi fallback: with `boot-attempts` `3`, `setprop ctl.stop zkswe; setprop ctl.start zkswe` started the stock app. `/tmp/EasyUI.cfg` then pointed to `/res/lib/libzkgui.so` (copied from the fallback configuration), `zkgui` (pid stable for 10 s) mapped `/res/lib/libzkgui.so` and not the bootstrap library, and the counter stayed `3`. USB stayed connected.
+
+If the copy of the fallback configuration fails, the library removes a partly written `/tmp/EasyUI.cfg` (otherwise `zkgui` would prefer the truncated one) and returns into `zkgui`, which then has the bootstrap library as startup library: no user interface until the configuration in `res` is fixed. It does not exec `zkgui` again, because that would loop.
+
+Recovery notes (ruling R14): in the Ulanzi fallback the supervisor does not run, so nothing restores USB after a cold boot (the PC loses the device about 2.5 s after power-on, see "USB adb after boot"). Accepted; the device is reached either over the stock app's Wi-Fi adb (`adb connect <device-ip>:5555`, then the `soft_connect` disconnect/connect from there brings USB back) or by catching the about 2.5 s USB window after power-on with a waiting adb command (e.g. `adb wait-for-device shell ...`).
 
 Restored afterwards: zkswe stopped, `/tmp/EasyUI.cfg`, the libraries, `EasyUI-ulanzi.cfg`, the trace and `/tmp/pixelix` removed, `boot-attempts` `0`, zkswe started. The stock app runs with `libzkgui.so` and USB adb is present.
