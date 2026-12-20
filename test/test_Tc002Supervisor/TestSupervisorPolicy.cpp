@@ -60,6 +60,9 @@ static void testRollbackAfterThreeEarlyFailures();
 static void testNoRollbackWithoutPrevious();
 static void testNoRollbackAfterHealthy();
 static void testExitZeroIsNeverAFailedStart();
+static void testCheckHealthyBeforeStartIsFalse();
+static void testCheckHealthyAfterExitIsFalse();
+static void testCheckHealthyWrapAround();
 static void testBootPolicy();
 
 /******************************************************************************
@@ -105,6 +108,9 @@ int main(int argc, char** argv)
     RUN_TEST(testNoRollbackWithoutPrevious);
     RUN_TEST(testNoRollbackAfterHealthy);
     RUN_TEST(testExitZeroIsNeverAFailedStart);
+    RUN_TEST(testCheckHealthyBeforeStartIsFalse);
+    RUN_TEST(testCheckHealthyAfterExitIsFalse);
+    RUN_TEST(testCheckHealthyWrapAround);
     RUN_TEST(testBootPolicy);
 
     return UNITY_END();
@@ -285,4 +291,46 @@ static void testBootPolicy()
     TEST_ASSERT_EQUAL_INT(2, bootPolicyFormatAttempts(3, buf, (int)sizeof(buf)));
     TEST_ASSERT_EQUAL_STRING("3\n", buf);
     TEST_ASSERT_EQUAL_INT(0, bootPolicyFormatAttempts(3, buf, 1));
+}
+
+/**
+ * Before the first start the policy is never healthy and keeps the pending update.
+ */
+static void testCheckHealthyBeforeStartIsFalse()
+{
+    SupervisorPolicy policy;
+
+    policy.begin(true, true);
+    TEST_ASSERT_FALSE(policy.checkHealthy(100000U));
+    TEST_ASSERT_TRUE(policy.isUpdatePending());
+}
+
+/**
+ * While waiting for the restart, the policy is never healthy.
+ */
+static void testCheckHealthyAfterExitIsFalse()
+{
+    SupervisorPolicy policy;
+    uint32_t         backoffMs = 0U;
+
+    policy.begin(true, true);
+    policy.onStarted(0U);
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_AFTER_BACKOFF, policy.onExit(false, 45000U, backoffMs));
+    TEST_ASSERT_FALSE(policy.checkHealthy(60000U));
+    TEST_ASSERT_FALSE(policy.checkHealthy(75000U));
+    TEST_ASSERT_TRUE(policy.isUpdatePending());
+}
+
+/**
+ * The healthy uptime is wrap-safe.
+ */
+static void testCheckHealthyWrapAround()
+{
+    SupervisorPolicy policy;
+    uint32_t         startMs = 0xFFFFFFF0U;
+
+    policy.begin(true, true);
+    policy.onStarted(startMs);
+    TEST_ASSERT_FALSE(policy.checkHealthy(static_cast<uint32_t>(startMs + 59999U)));
+    TEST_ASSERT_TRUE(policy.checkHealthy(static_cast<uint32_t>(startMs + 60000U)));
 }

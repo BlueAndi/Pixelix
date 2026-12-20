@@ -63,6 +63,7 @@ SupervisorPolicy::SupervisorPolicy() :
     m_isUpdatePending(false),
     m_hasPrevious(false),
     m_isHealthy(false),
+    m_isRunning(false),
     m_failedStarts(0U),
     m_backoffMs(BACKOFF_INITIAL_MS),
     m_startMs(0U)
@@ -74,6 +75,7 @@ void SupervisorPolicy::begin(bool isUpdatePending, bool hasPrevious)
     m_isUpdatePending = isUpdatePending;
     m_hasPrevious     = hasPrevious;
     m_isHealthy       = false;
+    m_isRunning       = false;
     m_failedStarts    = 0U;
     m_backoffMs       = BACKOFF_INITIAL_MS;
     m_startMs         = 0U;
@@ -83,13 +85,14 @@ void SupervisorPolicy::onStarted(uint32_t nowMs)
 {
     m_startMs   = nowMs;
     m_isHealthy = false;
+    m_isRunning = true;
 }
 
 bool SupervisorPolicy::checkHealthy(uint32_t nowMs)
 {
     bool isNowHealthy = false;
 
-    if ((false == m_isHealthy) && (HEALTHY_MS <= static_cast<uint32_t>(nowMs - m_startMs)))
+    if ((true == m_isRunning) && (false == m_isHealthy) && (HEALTHY_MS <= static_cast<uint32_t>(nowMs - m_startMs)))
     {
         m_isHealthy       = true;
         m_isUpdatePending = false;
@@ -106,6 +109,8 @@ SupervisorPolicy::Decision SupervisorPolicy::onExit(bool isExitCodeZero, uint32_
     Decision decision = DECISION_RESTART_NOW;
 
     (void)nowMs;
+
+    m_isRunning = false;
 
     if (false == isExitCodeZero)
     {

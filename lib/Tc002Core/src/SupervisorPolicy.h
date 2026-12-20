@@ -112,7 +112,9 @@ public:
     /**
      * Check whether the running process reached the healthy uptime. It returns true
      * exactly once per start. Then the pending update is cleared and the failed
-     * count and the back-off are reset.
+     * count and the back-off are reset. It is only true while the process runs
+     * (between onStarted() and onExit()). The caller must poll it regularly while the
+     * program runs.
      *
      * @param[in] nowMs Current time in milliseconds
      *
@@ -153,6 +155,7 @@ private:
 
     bool                      m_isUpdatePending; /**< Is there an update which was not yet healthy? */
     bool                      m_hasPrevious;     /**< Is there a previous version? */
+    bool                      m_isRunning;       /**< Is the process running? */
     bool                      m_isHealthy;       /**< Was the current start already reported healthy? */
     uint32_t                  m_failedStarts;    /**< Number of failed starts of the pending update */
     uint32_t                  m_backoffMs;       /**< Back-off of the next crash */
