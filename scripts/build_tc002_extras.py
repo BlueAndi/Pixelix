@@ -1,9 +1,13 @@
-"""Build the supervisor and the bootstrap library for the Ulanzi TC002.
+"""Build the supervisor, the bootstrap library and the filesystem archive for the Ulanzi TC002.
 
 Besides Pixelix the device needs two small artifacts, which are built with the
 same Zig as Pixelix after the program was linked: the static supervisor
 executable and the freestanding bootstrap shared library, which has no
 dependency to any other library.
+
+The filesystem archive data.tar is the content of the data folder for the web
+filesystem update. It is built from the final data folder, after the configure
+pre script copied the plugin and service web files into it.
 
 Author: Andreas Merkle <web@blue-andi.de>
 """
@@ -41,6 +45,9 @@ import subprocess
 import sys
 from typing import Any
 
+from pathlib import Path
+
+from tc002_fsarchive import build_archive
 from toolchain_zig import ZIG_CPU, ensure_zig, link_flags
 
 ################################################################################
@@ -76,6 +83,15 @@ SUPERVISOR_NAME: str = "supervisor"
 
 # File name of the bootstrap library.
 BOOT_LIBRARY_NAME: str = "libpixelix-boot.so"
+
+# File name of the filesystem archive.
+FSARCHIVE_NAME: str = "data.tar"
+
+# Filesystem content folder.
+_DATA_DIR: str = "data"
+
+# Scripts, which build the filesystem archive and its manifest.
+_FSARCHIVE_SCRIPTS: tuple[str, ...] = ("scripts/tc002_fsarchive.py", "scripts/tc002_run.py")
 
 ################################################################################
 # Classes
@@ -220,6 +236,21 @@ def boot_library_dependencies(project_dir: str) -> list[str]:
     return [os.path.join(project_dir, _BOOT_SOURCE)] + sorted(glob.glob(os.path.join(project_dir, _CORE_DIR, "*.h")))
 
 
+def fsarchive_dependencies(project_dir: str) -> list[str]:
+    """Get all files, which the filesystem archive depends on.
+
+    Args:
+        project_dir: Project root directory.
+
+    Returns:
+        list[str]: Files of the data folder and the scripts, which build the archive.
+    """
+    data_dir = Path(project_dir) / _DATA_DIR
+    files = sorted(str(path) for path in data_dir.rglob("*") if path.is_file())
+
+    return files + [os.path.join(project_dir, script) for script in _FSARCHIVE_SCRIPTS]
+
+
 def _supervisor_action(target: Any, source: Any, env: Any) -> None:  # pylint: disable=unused-argument
     """SCons action, which builds the supervisor.
 
@@ -248,6 +279,23 @@ def _boot_library_action(target: Any, source: Any, env: Any) -> None:  # pylint:
     build_boot_library(sys.executable, env.subst("$PROJECT_DIR"), str(target[0].abspath))
 
 
+def _fsarchive_action(target: Any, source: Any, env: Any) -> None:  # pylint: disable=unused-argument
+    """SCons action, which builds the filesystem archive.
+
+    Args:
+        target: Targets of the action.
+        source: Sources of the action.
+        env: SCons build environment.
+
+    Returns:
+        None.
+    """
+    output = str(target[0].abspath)
+
+    print(f"Build the filesystem archive {output}")
+    build_archive(Path(env.subst("$PROJECT_DIR")) / _DATA_DIR, Path(output))
+
+
 def _quiet(target: Any, source: Any, env: Any) -> str:  # pylint: disable=unused-argument
     """Get the SCons output of an action, which prints its commands itself.
 
@@ -264,6 +312,13 @@ def _quiet(target: Any, source: Any, env: Any) -> str:  # pylint: disable=unused
 
 def setup_extras(build_env: Any) -> None:
     """Declare the supervisor and the bootstrap library as targets, which the program depends on.
+
+    The filesystem archive is a default target of its own: the program does
+    not depend on it, so a change in the data folder does not relink the
+    program. Its sources are the files of the data folder, therefore SCons
+    rebuilds it when the content of a file changes or a file is added or
+    removed, and it builds it after the configure pre script completed the
+    data folder.
 
     Args:
         build_env: SCons build environment.
@@ -282,6 +337,11 @@ def setup_extras(build_env: Any) -> None:
     )
 
     build_env.Depends(program, supervisor + boot_library)
+
+    fsarchive = build_env.Command(
+        f"$BUILD_DIR/{FSARCHIVE_NAME}", fsarchive_dependencies(project_dir), build_env.Action(_fsarchive_action, _quiet)
+    )
+    build_env.Default(fsarchive)
 
 ################################################################################
 # Main

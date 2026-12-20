@@ -25,7 +25,9 @@
 ###############################################################################
 # Imports
 ###############################################################################
-from build_tc002_extras import boot_library_command, supervisor_command, supervisor_dependencies, supervisor_sources
+from pathlib import Path
+
+from build_tc002_extras import boot_library_command, fsarchive_dependencies, supervisor_command, supervisor_dependencies, supervisor_sources
 
 ###############################################################################
 # Variables
@@ -127,3 +129,25 @@ def test_supervisor_dependencies_contain_only_used_hal_headers() -> None:
     assert any(path.endswith("lib/HalTc002/src/LinuxFileOps.h") for path in paths)
     assert any(path.endswith("lib/HalTc002/src/LinuxFileOps.cpp") for path in paths)
     assert not any(path.endswith("lib/HalTc002/src/Board.h") for path in paths)
+
+
+def test_fsarchive_depends_on_data_files(tmp_path: Path) -> None:
+    """Check the filesystem archive depends on every file of the data folder and on its scripts.
+
+    Args:
+        tmp_path: Temporary project folder.
+
+    Returns:
+        None.
+    """
+    (tmp_path / "data" / "js").mkdir(parents=True)
+    (tmp_path / "data" / "index.html").write_text("x", encoding="utf-8")
+    (tmp_path / "data" / "js" / "app.js").write_text("y", encoding="utf-8")
+
+    dependencies = [Path(path) for path in fsarchive_dependencies(str(tmp_path))]
+
+    assert tmp_path / "data" / "index.html" in dependencies
+    assert tmp_path / "data" / "js" / "app.js" in dependencies
+    assert tmp_path / "data" / "js" not in dependencies
+    assert tmp_path / "scripts" / "tc002_fsarchive.py" in dependencies
+    assert tmp_path / "scripts" / "tc002_run.py" in dependencies
