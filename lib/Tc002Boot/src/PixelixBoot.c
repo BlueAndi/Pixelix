@@ -56,6 +56,9 @@ static void pixelixBoot(void);
  * Local Variables
  *****************************************************************************/
 
+/** Number of constructor calls. It keeps the constructor from being optimized away. */
+static volatile unsigned int gLoadCount = 0U;
+
 /******************************************************************************
  * External Functions
  *****************************************************************************/
@@ -67,6 +70,7 @@ static void pixelixBoot(void);
 /**
  * Library constructor, which runs when the library is loaded.
  */
-__attribute__((constructor)) static void pixelixBoot(void)
+__attribute__((used, constructor)) static void pixelixBoot(void)
 {
+    gLoadCount = gLoadCount + 1U;
 }

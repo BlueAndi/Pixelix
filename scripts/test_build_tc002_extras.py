@@ -73,6 +73,11 @@ def test_boot_library_is_freestanding() -> None:
     assert "-nostdlib" in command
     assert "-shared" in command
     assert "-ffreestanding" in command
+    assert "-fPIC" in command
+    assert "-fno-stack-protector" in command
+    assert "-Wl,--hash-style=both" in command
+    assert "-Wl,-z,defs" in command
+    assert "-fvisibility=hidden" in command
     assert "arm-linux-gnueabihf" in command
     assert "-static" not in command
     assert "boot.c" in command
@@ -100,7 +105,8 @@ def test_supervisor_sources_exclude_arduino_units() -> None:
     names = [source.replace("\\", "/").rsplit("/", 1)[-1] for source in supervisor_sources(".")]
 
     assert "main.cpp" in names
-    assert "TarReader.cpp" in names
+    for core in ("SupervisorPolicy.cpp", "TarReader.cpp", "ManifestKeys.cpp", "DataMerger.cpp", "ElfCheck.cpp"):
+        assert core in names
     assert "NetConfigText.cpp" not in names
     assert "WpaCtrlProtocol.cpp" not in names
     assert "McuSession.cpp" not in names

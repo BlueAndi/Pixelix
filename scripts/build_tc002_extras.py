@@ -128,7 +128,8 @@ def boot_library_command(python_exe: str, source: str, output: str, defines: lis
     """
     command = [python_exe, "-m", "ziglang", "cc", "-target", _BOOT_TARGET, f"-mcpu={ZIG_CPU}"]
 
-    command += ["-shared", "-fPIC", "-nostdlib", "-ffreestanding", "-fno-stack-protector", "-Os", "-s", "-Wl,--hash-style=both"]
+    command += ["-shared", "-fPIC", "-nostdlib", "-ffreestanding", "-fno-stack-protector", "-fvisibility=hidden", "-Os", "-s"]
+    command += ["-Wl,--hash-style=both", "-Wl,-z,defs"]
     command += [f"-I{_CORE_DIR}"]
     command += [f"-D{define}" for define in (defines or [])]
     command += [source, "-o", output]
@@ -146,29 +147,68 @@ def _run(command: list[str], project_dir: str) -> None:
     Returns:
         None.
     """
-    print(" ".join(command))
+    print(subprocess.list2cmdline(command))
     subprocess.run(command, cwd=project_dir, check=True)
 
 
-def build_extras(python_exe: str, project_dir: str, build_dir: str) -> None:
-    """Build the supervisor and the bootstrap library.
+def build_supervisor(python_exe: str, project_dir: str, output: str) -> None:
+    """Build the static supervisor.
 
     Args:
         python_exe: Path to the Python interpreter, which has Zig installed.
         project_dir: Project root directory.
-        build_dir: Build directory of the environment.
+        output: Path of the executable.
 
     Returns:
         None.
     """
     sources = [os.path.relpath(source, project_dir) for source in supervisor_sources(project_dir)]
 
-    _run(supervisor_command(python_exe, sources, [_CORE_DIR], os.path.join(build_dir, SUPERVISOR_NAME)), project_dir)
-    _run(boot_library_command(python_exe, _BOOT_SOURCE, os.path.join(build_dir, BOOT_LIBRARY_NAME)), project_dir)
+    _run(supervisor_command(python_exe, sources, [_CORE_DIR], output), project_dir)
 
 
-def _post_program(target: Any, source: Any, env: Any) -> None:  # pylint: disable=unused-argument
-    """SCons post action of the program target.
+def build_boot_library(python_exe: str, project_dir: str, output: str) -> None:
+    """Build the bootstrap library.
+
+    Args:
+        python_exe: Path to the Python interpreter, which has Zig installed.
+        project_dir: Project root directory.
+        output: Path of the shared library.
+
+    Returns:
+        None.
+    """
+    _run(boot_library_command(python_exe, _BOOT_SOURCE, output), project_dir)
+
+
+def supervisor_dependencies(project_dir: str) -> list[str]:
+    """Get all files, which the supervisor depends on.
+
+    Args:
+        project_dir: Project root directory.
+
+    Returns:
+        list[str]: Sources and headers of the supervisor and the Tc002Core units it uses.
+    """
+    headers = glob.glob(os.path.join(project_dir, _SUPERVISOR_DIR, "*.h")) + glob.glob(os.path.join(project_dir, _CORE_DIR, "*.h"))
+
+    return supervisor_sources(project_dir) + sorted(headers)
+
+
+def boot_library_dependencies(project_dir: str) -> list[str]:
+    """Get all files, which the bootstrap library depends on.
+
+    Args:
+        project_dir: Project root directory.
+
+    Returns:
+        list[str]: Source and the headers of Tc002Core, e.g. BootPolicy.h.
+    """
+    return [os.path.join(project_dir, _BOOT_SOURCE)] + sorted(glob.glob(os.path.join(project_dir, _CORE_DIR, "*.h")))
+
+
+def _supervisor_action(target: Any, source: Any, env: Any) -> None:  # pylint: disable=unused-argument
+    """SCons action, which builds the supervisor.
 
     Args:
         target: Targets of the action.
@@ -178,7 +218,57 @@ def _post_program(target: Any, source: Any, env: Any) -> None:  # pylint: disabl
     Returns:
         None.
     """
-    build_extras(sys.executable, env.subst("$PROJECT_DIR"), env.subst("$BUILD_DIR"))
+    build_supervisor(sys.executable, env.subst("$PROJECT_DIR"), str(target[0].abspath))
+
+
+def _boot_library_action(target: Any, source: Any, env: Any) -> None:  # pylint: disable=unused-argument
+    """SCons action, which builds the bootstrap library.
+
+    Args:
+        target: Targets of the action.
+        source: Sources of the action.
+        env: SCons build environment.
+
+    Returns:
+        None.
+    """
+    build_boot_library(sys.executable, env.subst("$PROJECT_DIR"), str(target[0].abspath))
+
+
+def _quiet(target: Any, source: Any, env: Any) -> str:  # pylint: disable=unused-argument
+    """Get the SCons output of an action, which prints its commands itself.
+
+    Args:
+        target: Targets of the action.
+        source: Sources of the action.
+        env: SCons build environment.
+
+    Returns:
+        str: Empty string.
+    """
+    return ""
+
+
+def setup_extras(build_env: Any) -> None:
+    """Declare the supervisor and the bootstrap library as targets, which the program depends on.
+
+    Args:
+        build_env: SCons build environment.
+
+    Returns:
+        None.
+    """
+    project_dir = build_env.subst("$PROJECT_DIR")
+    program = build_env.File("$BUILD_DIR/${PROGNAME}$PROGSUFFIX")
+
+    supervisor = build_env.Command(
+        f"$BUILD_DIR/{SUPERVISOR_NAME}", supervisor_dependencies(project_dir), build_env.Action(_supervisor_action, _quiet)
+    )
+    boot_library = build_env.Command(
+        f"$BUILD_DIR/{BOOT_LIBRARY_NAME}", boot_library_dependencies(project_dir), build_env.Action(_boot_library_action, _quiet)
+    )
+
+    build_env.Depends(program, supervisor + boot_library)
 
 ################################################################################
 # Main
@@ -191,5 +281,4 @@ if "SCons" in sys.modules:
     Import("env")  # type: ignore
 
     ensure_zig(sys.executable)
-    # pylint: disable=undefined-variable
-    env.AddPostAction("$BUILD_DIR/${PROGNAME}$PROGSUFFIX", _post_program)  # type: ignore
+    setup_extras(env)  # type: ignore
