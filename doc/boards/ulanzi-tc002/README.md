@@ -274,7 +274,7 @@ Run over USB adb with `python scripts/tc002_run.py` and record the results. Cold
 
 - DNS lookup: a plugin which needs a name lookup works, e.g. OpenWeather, and the MQTT service connects to a broker given by its host name.
 
-  Result: name lookup works (`pool.ntp.org` resolved for NTP). OpenWeather and MQTT not tested yet.
+  Result: name lookup works (`pool.ntp.org` resolved for NTP). The OpenMeteo plugin resolves `api.open-meteo.com` and shows weather icon and temperature on the panel (the icons needed the generic layout fallback of the build script, because 52x16 has no own layout). MQTT not tested yet.
 
 - NTP time after start: the clock is set shortly after the station connection (`adb shell date`), and the local time shown by Pixelix is correct for the configured timezone.
 
