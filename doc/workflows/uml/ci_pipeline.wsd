@@ -9,6 +9,8 @@ fork
   :Build firmware and filesystem\nif applicable and checks passed;
   :Report sizes if built;
 fork again
+  :Cross compile Ulanzi TC002 and\nsquashfs tools if applicable\nand checks passed;
+fork again
   :Build native application\nif applicable and checks passed;
 end fork
 :build_gate;

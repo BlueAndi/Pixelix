@@ -31,7 +31,10 @@ in parallel, but applicable later work waits for the preceding gate:
    Manual dispatch bypasses filtering and enables all applicable jobs; a
    published release also bypasses filtering in Main CI.
 2. **Check:** `check` runs PlatformIO static analysis for nine representative
-   environments and fails on medium or high defects. `check_format` runs
+   environments and fails on medium or high defects. `check_tc002` checks the
+   TC002 specific libraries of the Ulanzi TC002 environment with
+   `scripts/check_clangtidy.py`, which passes the Zig target headers to
+   clang-tidy and also fails if a file can't be parsed. `check_format` runs
    clang-format on C/C++ files under `src`, `lib` and `include`, excluding
    bundled imgui and libwebp. `check_python` runs full Pylint on tracked Python
    files, except the two context-dependent skill templates. `openapi_lint`
@@ -42,9 +45,14 @@ in parallel, but applicable later work waits for the preceding gate:
 3. **Build:** `build` compiles firmware and builds filesystem images for 16
    environments. It uploads per-environment size metrics; `size_report`
    compares them with available previous runs and writes a workflow summary.
-   In parallel, `build_native` builds the Linux native application, bundles its
-   non-system runtime libraries and uploads a short-lived artifact.
-   `build_gate` waits for both builds and the size report.
+   In parallel, `build_tc002` cross compiles the Ulanzi TC002 environment with
+   Zig, verifies its `program`, `supervisor`, `libpixelix-boot.so` and
+   `data.tar` outputs, builds the static squashfs tools with
+   `scripts/build_tc002_tools.py` and uploads all of them as the 7-day
+   artifact `tc002-<commit>`. It has no filesystem image, no size metrics and
+   no release assets. `build_native` builds the Linux native application,
+   bundles its non-system runtime libraries and uploads a short-lived
+   artifact. `build_gate` waits for these builds and the size report.
 4. **Test:** `test` runs the PlatformIO `test` environment. In parallel,
    `native_api_test` downloads the native artifact, exercises the captive
    portal and web server, and uses Schemathesis to check selected positive
@@ -68,6 +76,8 @@ the workflow definitions. A single change can enable several categories.
 | --- | --- | --- |
 | `firmware` | Firmware sources, headers, configuration, web data, partition tables, `platformio.ini` and selected build scripts | `build`, then `size_report` |
 | `static` | Sources, headers, configuration and `platformio.ini` | `check` |
+| `tc002` | The `firmware` paths except partition tables, plus `scripts/toolchain_zig.py` and `scripts/*tc002*` | `build_tc002` |
+| `tc002_static` | The `static` paths, plus the configure, Zig, TC002 and `check_clangtidy.py` scripts | `check_tc002` |
 | `format` | Sources, headers and `.clang-format` | `check_format` |
 | `python` | Python files and `.pylintrc` | `check_python` |
 | `openapi` | `doc/OpenAPI` | `openapi_lint` |
@@ -95,8 +105,11 @@ not infer dependencies from arbitrary file contents.
   group. Push and manual runs are not cancelled by that rule.
 - PlatformIO packages and pip downloads are cached using the PlatformIO
   version, cache epoch and configuration hash. Firmware build folders are
-  restored per environment and saved on push runs. The native build tries
-  the runner's SDL3 package first; otherwise it builds and caches SDL3.
+  restored per environment and saved on push runs; this includes the TC002
+  build folder. The TC002 squashfs tools and their verified source tarballs
+  are cached by the hash of their build script and the Zig toolchain script.
+  The native build tries the runner's SDL3 package first; otherwise it
+  builds and caches SDL3.
 - Size reports use current metrics artifacts and attempt to retrieve previous
   successful run artifacts. Feature pull requests can compare both the source
   and target branch; missing or unavailable baseline artifacts do not prevent
