@@ -1,0 +1,288 @@
+/* MIT License
+ *
+ * Copyright (c) 2019 - 2026 Andreas Merkle <web@blue-andi.de>
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+/*******************************************************************************
+    DESCRIPTION
+*******************************************************************************/
+/**
+ * @brief  Test the supervisor policy and the boot policy.
+ * @author Andreas Merkle <web@blue-andi.de>
+ */
+
+/******************************************************************************
+ * Includes
+ *****************************************************************************/
+#include <unity.h>
+#include <string.h>
+#include <SupervisorPolicy.h>
+#include <BootPolicy.h>
+
+/******************************************************************************
+ * Compiler Switches
+ *****************************************************************************/
+
+/******************************************************************************
+ * Macros
+ *****************************************************************************/
+
+/******************************************************************************
+ * Types and classes
+ *****************************************************************************/
+
+/******************************************************************************
+ * Prototypes
+ *****************************************************************************/
+
+static void testExitZeroRestartsNow();
+static void testCrashBackoffSequence();
+static void testHealthyResetsBackoff();
+static void testRollbackAfterThreeEarlyFailures();
+static void testNoRollbackWithoutPrevious();
+static void testNoRollbackAfterHealthy();
+static void testExitZeroIsNeverAFailedStart();
+static void testBootPolicy();
+
+/******************************************************************************
+ * Local Variables
+ *****************************************************************************/
+
+/******************************************************************************
+ * External functions
+ *****************************************************************************/
+
+/**
+ * Set up a test. This function will be called before every test by unity.
+ */
+extern void setUp(void)
+{
+    /* Not used. */
+}
+
+/**
+ * Clean up test. This function will be called after every test by unity.
+ */
+extern void tearDown(void)
+{
+    /* Not used. */
+}
+
+/**
+ * Main entry point
+ *
+ * @param[in] argc  Number of arguments
+ * @param[in] argv  Arguments
+ *
+ * @return Test result
+ */
+int main(int argc, char** argv)
+{
+    UNITY_BEGIN();
+
+    RUN_TEST(testExitZeroRestartsNow);
+    RUN_TEST(testCrashBackoffSequence);
+    RUN_TEST(testHealthyResetsBackoff);
+    RUN_TEST(testRollbackAfterThreeEarlyFailures);
+    RUN_TEST(testNoRollbackWithoutPrevious);
+    RUN_TEST(testNoRollbackAfterHealthy);
+    RUN_TEST(testExitZeroIsNeverAFailedStart);
+    RUN_TEST(testBootPolicy);
+
+    return UNITY_END();
+}
+
+/******************************************************************************
+ * Local Functions
+ *****************************************************************************/
+
+/**
+ * A regular exit restarts at once.
+ */
+static void testExitZeroRestartsNow()
+{
+    SupervisorPolicy policy;
+    uint32_t         backoffMs = 123U;
+
+    policy.begin(false, false);
+    policy.onStarted(0U);
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_NOW, policy.onExit(true, 5000U, backoffMs));
+}
+
+/**
+ * Consecutive crashes double the back-off up to the maximum.
+ */
+static void testCrashBackoffSequence()
+{
+    static const uint32_t EXPECTED[] = { 1000U, 2000U, 4000U, 8000U, 16000U, 30000U, 30000U };
+    SupervisorPolicy      policy;
+    uint32_t              nowMs = 0U;
+    size_t                idx   = 0U;
+
+    policy.begin(false, false);
+
+    for (idx = 0U; idx < (sizeof(EXPECTED) / sizeof(EXPECTED[0])); ++idx)
+    {
+        uint32_t backoffMs = 0U;
+
+        policy.onStarted(nowMs);
+        nowMs += 1000U;
+        TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_AFTER_BACKOFF, policy.onExit(false, nowMs, backoffMs));
+        TEST_ASSERT_EQUAL_UINT32(EXPECTED[idx], backoffMs);
+        nowMs += backoffMs;
+    }
+}
+
+/**
+ * A healthy start resets the back-off and is reported once.
+ */
+static void testHealthyResetsBackoff()
+{
+    SupervisorPolicy policy;
+    uint32_t         backoffMs = 0U;
+
+    policy.begin(false, false);
+    policy.onStarted(0U);
+    TEST_ASSERT_FALSE(policy.checkHealthy(59999U));
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_AFTER_BACKOFF, policy.onExit(false, 1000U, backoffMs));
+    TEST_ASSERT_EQUAL_UINT32(1000U, backoffMs);
+
+    policy.onStarted(2000U);
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_AFTER_BACKOFF, policy.onExit(false, 3000U, backoffMs));
+    TEST_ASSERT_EQUAL_UINT32(2000U, backoffMs);
+
+    policy.onStarted(5000U);
+    TEST_ASSERT_TRUE(policy.checkHealthy(65000U));
+    TEST_ASSERT_FALSE(policy.checkHealthy(70000U));
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_AFTER_BACKOFF, policy.onExit(false, 71000U, backoffMs));
+    TEST_ASSERT_EQUAL_UINT32(1000U, backoffMs);
+}
+
+/**
+ * Three failed starts of a pending update with a previous one trigger the rollback.
+ */
+static void testRollbackAfterThreeEarlyFailures()
+{
+    SupervisorPolicy policy;
+    uint32_t         backoffMs = 0U;
+
+    policy.begin(true, true);
+
+    policy.onStarted(0U);
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_AFTER_BACKOFF, policy.onExit(false, 2000U, backoffMs));
+    policy.onStarted(3000U);
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_AFTER_BACKOFF, policy.onExit(false, 5000U, backoffMs));
+    policy.onStarted(7000U);
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_ROLLBACK, policy.onExit(false, 9000U, backoffMs));
+
+    policy.onRolledBack();
+    TEST_ASSERT_FALSE(policy.isUpdatePending());
+    policy.onStarted(9000U);
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_AFTER_BACKOFF, policy.onExit(false, 11000U, backoffMs));
+    TEST_ASSERT_EQUAL_UINT32(1000U, backoffMs);
+}
+
+/**
+ * Without a previous version there is nothing to roll back to.
+ */
+static void testNoRollbackWithoutPrevious()
+{
+    SupervisorPolicy policy;
+    uint32_t         nowMs = 0U;
+    uint32_t         idx   = 0U;
+
+    policy.begin(true, false);
+
+    for (idx = 0U; idx < 10U; ++idx)
+    {
+        uint32_t backoffMs = 0U;
+
+        policy.onStarted(nowMs);
+        nowMs += 2000U;
+        TEST_ASSERT_NOT_EQUAL(SupervisorPolicy::DECISION_ROLLBACK, policy.onExit(false, nowMs, backoffMs));
+    }
+}
+
+/**
+ * Once the update was healthy, it is never rolled back.
+ */
+static void testNoRollbackAfterHealthy()
+{
+    SupervisorPolicy policy;
+    uint32_t         nowMs = 0U;
+    uint32_t         idx   = 0U;
+
+    policy.begin(true, true);
+    policy.onStarted(nowMs);
+    TEST_ASSERT_TRUE(policy.checkHealthy(60000U));
+    TEST_ASSERT_FALSE(policy.isUpdatePending());
+    nowMs = 60000U;
+
+    for (idx = 0U; idx < 10U; ++idx)
+    {
+        uint32_t backoffMs = 0U;
+
+        policy.onStarted(nowMs);
+        nowMs += 2000U;
+        TEST_ASSERT_NOT_EQUAL(SupervisorPolicy::DECISION_ROLLBACK, policy.onExit(false, nowMs, backoffMs));
+    }
+}
+
+/**
+ * A regular exit is not a failed start, but it does not reset the failed count either.
+ */
+static void testExitZeroIsNeverAFailedStart()
+{
+    SupervisorPolicy policy;
+    uint32_t         backoffMs = 0U;
+
+    policy.begin(true, true);
+
+    policy.onStarted(0U);
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_AFTER_BACKOFF, policy.onExit(false, 2000U, backoffMs));
+    policy.onStarted(3000U);
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_NOW, policy.onExit(true, 8000U, backoffMs));
+    policy.onStarted(8000U);
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_RESTART_AFTER_BACKOFF, policy.onExit(false, 10000U, backoffMs));
+    policy.onStarted(11000U);
+    TEST_ASSERT_EQUAL(SupervisorPolicy::DECISION_ROLLBACK, policy.onExit(false, 13000U, backoffMs));
+}
+
+/**
+ * Boot policy: parsing, decision and formatting of the attempt counter.
+ */
+static void testBootPolicy()
+{
+    char buf[8];
+
+    TEST_ASSERT_EQUAL_INT(2, bootPolicyParseAttempts("2\n", 2));
+    TEST_ASSERT_EQUAL_INT(3, bootPolicyParseAttempts("", 0));
+    TEST_ASSERT_EQUAL_INT(3, bootPolicyParseAttempts("x", 1));
+    TEST_ASSERT_EQUAL_INT(12, bootPolicyParseAttempts("12", 2));
+
+    TEST_ASSERT_EQUAL_INT(1, bootPolicyStartPixelix(1, 2));
+    TEST_ASSERT_EQUAL_INT(0, bootPolicyStartPixelix(1, 3));
+    TEST_ASSERT_EQUAL_INT(0, bootPolicyStartPixelix(0, 0));
+
+    TEST_ASSERT_EQUAL_INT(2, bootPolicyFormatAttempts(3, buf, (int)sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("3\n", buf);
+    TEST_ASSERT_EQUAL_INT(0, bootPolicyFormatAttempts(3, buf, 1));
+}
