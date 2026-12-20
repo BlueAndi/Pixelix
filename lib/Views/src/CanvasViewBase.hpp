@@ -44,7 +44,7 @@
  * Includes
  *****************************************************************************/
 #include "Layouts.h"
-#include "./layout/CanvasViewGeneric.h"
+#include "./layout/generic/CanvasViewGeneric.h"
 
 /******************************************************************************
  * Macros

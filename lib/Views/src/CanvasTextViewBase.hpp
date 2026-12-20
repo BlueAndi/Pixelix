@@ -44,10 +44,10 @@
  * Includes
  *****************************************************************************/
 #include "Layouts.h"
-#include "./layout/CanvasTextViewGeneric.h"
-#include "./layout/CanvasTextView32x8.h"
-#include "./layout/CanvasTextView32x16.h"
-#include "./layout/CanvasTextView64x64.h"
+#include "./layout/generic/CanvasTextViewGeneric.h"
+#include "./layout/32x8/CanvasTextView32x8.h"
+#include "./layout/32x16/CanvasTextView32x16.h"
+#include "./layout/64x64/CanvasTextView64x64.h"
 
 /******************************************************************************
  * Macros

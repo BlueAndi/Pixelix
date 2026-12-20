@@ -44,10 +44,10 @@
  * Includes
  *****************************************************************************/
 #include "Layouts.h"
-#include "./layout/IconTextLampViewGeneric.h"
-#include "./layout/IconTextLampView32x8.h"
-#include "./layout/IconTextLampView32x16.h"
-#include "./layout/IconTextLampView64x64.h"
+#include "./layout/generic/IconTextLampViewGeneric.h"
+#include "./layout/32x8/IconTextLampView32x8.h"
+#include "./layout/32x16/IconTextLampView32x16.h"
+#include "./layout/64x64/IconTextLampView64x64.h"
 
 /******************************************************************************
  * Macros

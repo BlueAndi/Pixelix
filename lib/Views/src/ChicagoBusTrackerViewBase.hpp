@@ -45,10 +45,10 @@
  * Includes
  *****************************************************************************/
 #include "Layouts.h"
-#include "./layout/ChicagoBusTrackerViewGeneric.h"
-#include "./layout/ChicagoBusTrackerView32x8.h"
-#include "./layout/ChicagoBusTrackerView32x16.h"
-#include "./layout/ChicagoBusTrackerView64x64.h"
+#include "./layout/generic/ChicagoBusTrackerViewGeneric.h"
+#include "./layout/32x8/ChicagoBusTrackerView32x8.h"
+#include "./layout/32x16/ChicagoBusTrackerView32x16.h"
+#include "./layout/64x64/ChicagoBusTrackerView64x64.h"
 
 /******************************************************************************
  * Macros

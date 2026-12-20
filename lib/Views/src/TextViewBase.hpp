@@ -44,7 +44,7 @@
  * Includes
  *****************************************************************************/
 #include "Layouts.h"
-#include "./layout/TextViewGeneric.h"
+#include "./layout/generic/TextViewGeneric.h"
 
 /******************************************************************************
  * Macros

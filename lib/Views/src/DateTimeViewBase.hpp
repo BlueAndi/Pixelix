@@ -44,10 +44,10 @@
  * Includes
  *****************************************************************************/
 #include "Layouts.h"
-#include "./layout/DateTimeViewGeneric.h"
-#include "./layout/DateTimeView32x8.h"
-#include "./layout/DateTimeView32x16.h"
-#include "./layout/DateTimeView64x64.h"
+#include "./layout/generic/DateTimeViewGeneric.h"
+#include "./layout/32x8/DateTimeView32x8.h"
+#include "./layout/32x16/DateTimeView32x16.h"
+#include "./layout/64x64/DateTimeView64x64.h"
 
 /******************************************************************************
  * Macros

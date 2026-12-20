@@ -44,10 +44,10 @@
  * Includes
  *****************************************************************************/
 #include "Layouts.h"
-#include "./layout/PlayerViewGeneric.h"
-#include "./layout/PlayerView32x8.h"
-#include "./layout/PlayerView32x16.h"
-#include "./layout/PlayerView64x64.h"
+#include "./layout/generic/PlayerViewGeneric.h"
+#include "./layout/32x8/PlayerView32x8.h"
+#include "./layout/32x16/PlayerView32x16.h"
+#include "./layout/64x64/PlayerView64x64.h"
 
 /******************************************************************************
  * Macros

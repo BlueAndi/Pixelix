@@ -44,10 +44,10 @@
  * Includes
  *****************************************************************************/
 #include "Layouts.h"
-// #include "./layout/OpenWeatherViewGeneric.h"
-#include "./layout/OpenWeatherView32x8.h"
-#include "./layout/OpenWeatherView32x16.h"
-#include "./layout/OpenWeatherView64x64.h"
+// #include "./layout/generic/OpenWeatherViewGeneric.h"
+#include "./layout/32x8/OpenWeatherView32x8.h"
+#include "./layout/32x16/OpenWeatherView32x16.h"
+#include "./layout/64x64/OpenWeatherView64x64.h"
 
 /******************************************************************************
  * Macros
