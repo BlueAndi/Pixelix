@@ -80,6 +80,7 @@ DisplayDrv::DisplayDrv() :
     m_isFramePending(false),
     m_isBlackPending(false),
     m_isRunning(false),
+    m_isTransmitting(false),
     m_worker(),
     m_frame{ 0U }
 {
@@ -141,6 +142,14 @@ void DisplayDrv::show(const YAGfxBitmap& bitmap)
         m_isFramePending = true;
         m_condition.notify_one();
     }
+}
+
+bool DisplayDrv::isReady() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+
+    return (false == m_isRunning) ||
+           ((false == m_isFramePending) && (false == m_isBlackPending) && (false == m_isTransmitting));
 }
 
 void DisplayDrv::setBrightness(uint8_t brightness)
@@ -251,11 +260,10 @@ void DisplayDrv::run()
 
     while (true == isRunning)
     {
-        uint8_t transmissions = 0U;
-        uint8_t idx           = 0U;
-
         {
             std::unique_lock<std::mutex> lock(m_mutex);
+
+            m_isTransmitting = false;
 
             m_condition.wait(lock, [this]() {
                 return (false == m_isRunning) || (true == m_isFramePending) || (true == m_isBlackPending);
@@ -267,24 +275,27 @@ void DisplayDrv::run()
             }
             else if (true == m_isBlackPending)
             {
-                /* A frame, which was shown before the power off, is dropped. */
+                /* A frame, which was shown before the power off, is dropped.
+                 * The panel shows a frame immediately (measured on a TC002),
+                 * therefore it is transmitted once.
+                 */
                 (void)memset(m_frame, 0, sizeof(m_frame));
                 m_isBlackPending = false;
                 m_isFramePending = false;
-                transmissions    = BLACK_FRAME_REPEATS;
+                m_isTransmitting = true;
             }
             else
             {
                 FrameEncoder::encode(m_backBuffer, m_brightness, m_frame);
                 m_isFramePending = false;
-                transmissions    = 1U;
+                m_isTransmitting = true;
             }
         }
 
         /* The transmission blocks for the frame pacing, therefore it is done
          * without holding the mutex.
          */
-        for (idx = 0U; idx < transmissions; ++idx)
+        if (true == isRunning)
         {
             const bool isTransmitted = m_transmitter.transmit(m_frame);
 

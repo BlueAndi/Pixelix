@@ -116,15 +116,13 @@ public:
     void show(const YAGfxBitmap& bitmap) final;
 
     /**
-     * The display is ready for the next show(). A pending frame is replaced
-     * by the next one, therefore it is always ready.
+     * The display is ready for the next show(), if the previous frame is
+     * transmitted. Without a running worker thread it is always ready, so
+     * nobody waits forever.
      *
-     * @return Always true.
+     * @return If ready, it will return true otherwise false.
      */
-    bool isReady() const final
-    {
-        return true;
-    }
+    bool isReady() const final;
 
     /**
      * Set the brightness, which is used for the next transmitted frame.
@@ -159,13 +157,7 @@ public:
 private:
 
     /** Back buffer type. */
-    using BackBuffer                            = YAGfxStaticBitmap<Tc002Frame::WIDTH, Tc002Frame::HEIGHT>;
-
-    /**
-     * Number of transmissions of a black frame, after the display is powered
-     * off. The panel shows a frame only when the next one arrives.
-     */
-    static const uint8_t    BLACK_FRAME_REPEATS = 2U;
+    using BackBuffer = YAGfxStaticBitmap<Tc002Frame::WIDTH, Tc002Frame::HEIGHT>;
 
     SysfsGpio               m_latch;                         /**< Latch GPIO. */
     SpiDev                  m_spi;                           /**< SPI to the pixel MCU. */
@@ -182,6 +174,7 @@ private:
     bool                    m_isFramePending;                /**< Shall the back buffer be transmitted? Protected by mutex. */
     bool                    m_isBlackPending;                /**< Shall a black frame be transmitted? Protected by mutex. */
     bool                    m_isRunning;                     /**< Shall the worker run? Protected by mutex. */
+    bool                    m_isTransmitting;                /**< Is the worker transmitting a frame? Protected by mutex. */
     std::thread             m_worker;                        /**< Worker thread, which transmits the frames. */
     uint8_t                 m_frame[Tc002Frame::FRAME_SIZE]; /**< Encoded frame, used by the worker only. */
 

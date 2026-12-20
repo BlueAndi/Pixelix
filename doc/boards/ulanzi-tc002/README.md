@@ -89,7 +89,7 @@ Open question: whether the init is needed once per power-up or before each SPI s
 | Per frame | gpio35 = 0, wait 1 ms, `write()` 3072 bytes, wait 1 ms, gpio35 = 1. The falling edge appears to reset the MCU receive pointer, the rising edge latches the frame. | stated in docs |
 | Frame | 3072 bytes = 16 rows x 192 bytes; row = 52 px x 3 bytes (R, G, B) + 36 zero bytes; rows top to bottom, pixels left to right | stated in docs |
 | Frame rate | Stock app: at least 15 ms between frames. The whole latch sequence measured 5 ms. | stated in docs |
-| Double buffering | The panel shows a frame when the next pulsed frame arrives (one frame of lag); write the final frame twice to leave an image | stated in docs |
+| Double buffering | The panel shows a frame when the next pulsed frame arrives (one frame of lag); write the final frame twice to leave an image. Not confirmed: on the tested TC002 a single frame is shown at once, see the acceptance results | stated in docs, measured |
 | Level curve | 0 -> 0, else `50 + (v-1) * 205 / 254`; brightness is applied before: `byte * brightness / 100` | stated in docs |
 | Pulse required | A plain write without the latch pulse never changes the panel | stated in docs |
 | Serial link and pixels | One implementation: the `/dev/ttyS1` link "is not needed for pixels". Vendor demo: MCU init is required or the panel does not work. | stated in docs (contradiction) |
@@ -242,7 +242,7 @@ Run the script and record the results.
 
 - Does the panel show a frame one frame late (static image lag), and is the "black frame sent twice" in DisplayDrv needed?
 
-  Result: open.
+  Result (2026-12-20): no lag. With the black frame sent only once, the panel turned dark at every display power off, so DisplayDrv sends it once. A restart (Home Assistant) left the panel dark after the program ended, because `isReady()` now waits until the last frame is transmitted. The FPS log value drops from 125 to 76, because the update duration now includes the transmission; the refresh period of at least 20 ms is unchanged.
 
 - Does `/dev/ttyS1` accept 1 500 000 baud and does the MCU answer the version query (log line "Pixel MCU did not answer" absent)?
 
