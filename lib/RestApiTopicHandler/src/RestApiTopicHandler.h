@@ -211,8 +211,9 @@ private:
      * Ownership of the request temporary object:
      * - Multipart request: Upload state, allocated by the upload handler.
      * - Any other request: Body buffer, allocated by the body handler.
-     * The web server calls the body handler never for a multipart request,
-     * therefore both are mutually exclusive.
+     * The web server calls the body handler for a chunked multipart request
+     * too, therefore the body handler must ignore a multipart request. Then
+     * both are mutually exclusive.
      */
     struct UploadState
     {

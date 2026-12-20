@@ -253,7 +253,8 @@ void RestApiTopicHandler::webReqHandler(AsyncWebServerRequest* request, TopicMet
     }
     /* Check for body length indirectly if the content type is JSON.
      * In this case the bodyHandler() method was called before and if the body length
-     * exceeds the maximum allowed, the temporary object will be nullptr.
+     * exceeds the maximum allowed or is unknown (chunked transfer), the
+     * temporary object will be nullptr.
      */
     else if ((true == request->contentType().startsWith("application/json")) &&
              (nullptr == body))
@@ -583,14 +584,24 @@ void RestApiTopicHandler::discardUpload(AsyncWebServerRequest* request)
 
 void RestApiTopicHandler::bodyHandler(AsyncWebServerRequest* request, uint8_t* data, size_t len, size_t index, size_t total, TopicMetaData* topicMetaData)
 {
-    /* The temporary object of a multipart request is the upload state, see
-     * UploadState. The web server doesn't call the body handler for it, but
-     * the ownership is checked to be on the safe side.
+    /* The body is ignored, if
+     * - it is a multipart request: Its temporary object is the upload state,
+     *   see UploadState. The web server calls the body handler for a chunked
+     *   multipart request too, therefore this check is required.
+     * - the total body length is unknown: A chunked request has no content
+     *   length and the web server reports a total of 0.
+     * - it exceeds the maximum body length.
+     * - the data part doesn't fit into the total body length.
+     * The body buffer is allocated with the total length, therefore any other
+     * case would write beyond it. This runs before the authentication.
      */
     if ((nullptr == request) ||
         (nullptr == topicMetaData) ||
         (true == request->multipart()) ||
-        (MAX_BODY_LENGTH < total)) /* Ignore incoming data if it exceeds the maximum body length. */
+        (0U == total) ||
+        (MAX_BODY_LENGTH < total) ||
+        (total < index) ||
+        ((total - index) < len))
     {
         return;
     }
