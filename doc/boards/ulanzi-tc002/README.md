@@ -310,7 +310,7 @@ Run over USB adb with `python scripts/tc002_run.py` and record the results. Cold
 
 - AP start recovers: start Pixelix in AP mode with `wlan0` down (`adb shell ifconfig wlan0 down` before the start) or with `dnsmasq` failing (e.g. port 53 taken); after `wlan0` is up again or the cause is gone, the access point comes up without a restart.
 
-  Result:
+  Result: works (2026-12-20). With `wlan0` down before the start, Pixelix sets it up itself and the access point is enabled at the first attempt. `dnsmasq` was made to fail by a directory in place of its lease file (`cannot open or create lease file ... Is a directory`, exit code 3): it was restarted every 10 s and kept running after the directory was removed. A killed `hostapd` was restarted at once (`AP-DISABLED`, then `AP-ENABLED`).
 
 ## Consequences for later tasks
 
