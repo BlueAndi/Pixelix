@@ -177,7 +177,7 @@ Boot chain:
 
 Protections:
 
-- **Boot counter:** `boot-attempts` is incremented at every start of the bootstrap library. If it reaches 3 (three boots without a healthy Pixelix), the bootstrap library starts the stock Ulanzi app instead: it copies the stock configuration to `/tmp/EasyUI.cfg`, so `zkgui` loads `/res/lib/libzkgui.so`. The Ulanzi clock is shown and the counter is not reset.
+- **Boot counter:** the bootstrap library reads `boot-attempts` at every start. While it is below 3, it is incremented (written to a temporary file and renamed, so a power loss never leaves a broken counter) before Pixelix is started; the healthy mark resets it to 0. Every start counts, also a restart of the `zkswe` service by `init`. So after three starts without reaching the healthy mark the fourth start finds 3 and starts the stock Ulanzi app instead: it copies the stock configuration to `/tmp/EasyUI.cfg`, so `zkgui` loads `/res/lib/libzkgui.so`. The Ulanzi clock is shown and the counter is not reset.
 - **Firmware rollback:** a firmware update installed through the web interface keeps the old program as `program.prev`. If the new program fails 3 times in a row at start, the supervisor rolls back to `program.prev` and keeps the bad one as `program.failed`.
 - **Backup:** `install` does not flash without a verified backup of `res`.
 
@@ -207,12 +207,12 @@ python scripts/tc002_install.py [--serial <adb-serial>] <command>
 ```
 
 - `backup [--backup-dir <dir>]`: back up `res` to the PC only. The partition is read twice from the MTD device and both SHA-256 values must match; the image must also list with `unsquashfs`. Then the backup `tc002-res-<mac>-<date>.bin` and its JSON side file (MAC, SHA-256, pristine flag) are written to `~/pixelix-tc002-backups`. A backup is pristine if `res` has the stock startup library and no bootstrap library.
-- `install [--dry-run] [--backup-dir <dir>]`: backup, push Pixelix to `/data/pixelix`, rebuild `res`, flash and verify it, reboot. The device comes up in Pixelix without the PC. `--dry-run` stops after the new image was built and checked: nothing is flashed, nothing is pushed to `/data/pixelix`, and the stock app runs again afterwards. Use it first on a new device.
-- `update`: push `program`, `supervisor` and `data/` only, no flash. For the development cycle after the first install. The plugin slots and runtime files in `/data/pixelix/data` are kept.
+- `install [--dry-run] [--backup-dir <dir>]`: backup, push Pixelix to `/data/pixelix`, rebuild `res`, flash and verify it, reboot. The device comes up in Pixelix without the PC. `--dry-run` stops after the new image was built and checked: nothing is flashed, nothing is pushed to `/data/pixelix/bin` or `/data/pixelix/data`, and the stock app runs again afterwards. Only the temporary image `/data/pixelix/install/new.bin` (about 3 MB, needs 4.5 MiB free on `/data`) is written to the flash and removed again. Use it first on a new device.
+- `update`: push `program`, `supervisor` and `data/` only, no flash. For the development cycle after the first install. The plugin slots and runtime files in `/data/pixelix/data` are kept. Like `install`, it removes the web update state of the replaced program (`program.prev`, `program.failed`, `state/update-pending`), so the supervisor neither rolls the pushed program back nor starts an older one instead.
 - `restore <backup> [--force] [--wipe-data]`: write a backup back to `res`, verify it and reboot into the stock app. A foreign (other MAC) or non-pristine backup is refused without `--force`; `--wipe-data` also removes `/data/pixelix`.
 - `status`: show the installation state of the device.
 
-RAM is tight (36 MB): during `install` the stock app, `zkdisplay`, `hciattach`, `zkdaemon` and `logd` are stopped, the new image is written to `/data/pixelix/install` (flash) and a memory watch kills `mksquashfs` if `MemAvailable` drops below 8 MiB. If something fails before the flash, the install folders are removed and the services are started again. If it fails after the flash was started, the services stay stopped and the script prints the `restore` command.
+RAM is tight (36 MB): during `install` the stock app, `zkdisplay`, `hciattach`, `zkdaemon` and `logd` are stopped, the new image is written to `/data/pixelix/install` (flash) and a memory watch kills `mksquashfs` if `MemAvailable` drops below 7 MiB. If something fails before the flash, the install folders are removed and the services are started again. If it fails after the flash was started, the services stay stopped and the script prints the `restore` command. If the flash command itself was interrupted (Ctrl+C, adb lost), the flash may still run on the device: the script waits up to 120 s until no `supervisor flash-write` process is left (it is never killed) before it prints the command, and `install` and `restore` refuse to start while one runs. If only the clean-up or the reboot failed after a verified flash, the script says so; power-cycle the device then.
 
 ### Web update
 
@@ -220,6 +220,8 @@ The "Update" submenu of the web interface of the installed Pixelix takes the upd
 
 - **Firmware:** upload `program` from `.pio/build/ulanzi-tc002-LED-52x16`. Pixelix restarts and the supervisor installs it. The previous program is kept as `program.prev`; three failed starts roll back to it.
 - **Filesystem:** upload `data.tar` from the same folder. It is merged into `/data/pixelix/data` (about 2 s): files of the build are replaced, files which the build no longer has are removed, the plugin slots and runtime files (plugin configurations, uploaded icons) are kept.
+
+An upload is limited to 4 MiB and to what fits: the free space of `/tmp` (the file stays there until the restart), `MemAvailable` less 8 MiB, and the free space of `/data` less 64 KiB (firmware) or 512 KiB (filesystem). The supervisor checks the space on `/data` again before it applies the update and skips it otherwise (see `/tmp/pixelix/supervisor.log`); it also removes part files of interrupted uploads at its start.
 
 The supervisor and the bootstrap library are not updated this way; use `update` or `install` for them.
 
@@ -394,7 +396,7 @@ Run over USB adb with `python scripts/tc002_run.py` and record the results. Cold
 
   Result: works (2026-12-20). With `wlan0` down before the start, Pixelix sets it up itself and the access point is enabled at the first attempt. `dnsmasq` was made to fail by a directory in place of its lease file (`cannot open or create lease file ... Is a directory`, exit code 3): it was restarted every 10 s and kept running after the directory was removed. A killed `hostapd` was restarted at once (`AP-DISABLED`, then `AP-ENABLED`).
 
-## Milestone 3 acceptance checklist (run on a device, 2026-12-20)
+## Milestone 3 acceptance checklist (partly run on a device, 2026-12-20)
 
 Device MAC `cc:c4:b2:44:26:41`, installed with `python scripts/tc002_install.py install` over USB adb.
 
@@ -410,9 +412,9 @@ Device MAC `cc:c4:b2:44:26:41`, installed with `python scripts/tc002_install.py 
 
   Result: works. MemAvailable 19384, 9112 and 19356 KiB at the three measuring points. Boot ok, healthy at 65 s, `zkdaemon` took no action, MAC and hostname `pixelix-B2442641` correct, Wi-Fi, NTP and MQTT ok, USB reconnect at 9.9 s.
 
-- Restart from the web interface (REST) and `kill -9` of the program.
+- Restart from the web interface (REST) and `kill -9` of the program; a program that was healthy once keeps being restarted (no rollback).
 
-  Result: works. REST restart: Pixelix started again 1 ms after the exit with code 0. `kill -9`: restarted after 1 s.
+  Result: works. REST restart: Pixelix started again 1 ms after the exit with code 0. `kill -9` of the healthy program with no pending update: restarted after 1 s, no rollback. A rollback needs `state/update-pending`, which the healthy mark removes. Repeated kills in a row were not run (the back-off is covered by the host tests of the supervisor policy).
 
 - Web firmware update with a good program, and with a crashing one (a copy of the supervisor, which exits with 2).
 
@@ -420,7 +422,7 @@ Device MAC `cc:c4:b2:44:26:41`, installed with `python scripts/tc002_install.py 
 
 - Web filesystem update with `data.tar` from the build.
 
-  Result: works. Merged in about 2.3 s, plugin slots and runtime files kept.
+  Result: works. Merged in about 2.3 s, new files present, plugin slots and runtime files kept. "Files removed from `data/` are gone" was not run on the device (the build had no removed file); it is covered by the host test `testMergeRemovesStaleFiles` only.
 
 - Ulanzi fallback: `echo 3 > /data/pixelix/state/boot-attempts`, reboot.
 
@@ -429,6 +431,18 @@ Device MAC `cc:c4:b2:44:26:41`, installed with `python scripts/tc002_install.py 
 - Cold boot by power cycle, and restart from Home Assistant.
 
   Result: works (owner). The cold boot comes up in Pixelix; the restart from Home Assistant brings Pixelix back.
+
+- Reinstall with `install` over an existing installation: the Ulanzi fallback still loads the stock app.
+
+  Result: pending. To be run after the final fix wave of milestone 3.
+
+- Supervisor removed: the Ulanzi app starts, adb reachable; `install` brings Pixelix back.
+
+  Result: not run. Only the boot counter variant of the fallback was run (above). The bootstrap library takes the same fallback path for a missing supervisor (`bootPolicyStartPixelix`, host-tested); "`install` brings Pixelix back" from the fallback was not run.
+
+- Reset button wipe (`/data` empty): the Ulanzi app starts.
+
+  Result: not run, advised against: the stock reset wipes `/data` (all of Pixelix, the res partition keeps the bootstrap library) and may let `zkdaemon` reflash `res` from `/mnt/storage/update.img`, which is an older stock app on this device (see the first `install` above).
 
 - `zkdaemon` long run: no reboot or rollback within 10 minutes with Pixelix running.
 
