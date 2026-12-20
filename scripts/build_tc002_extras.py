@@ -129,6 +129,8 @@ def boot_library_command(python_exe: str, source: str, output: str, defines: lis
     command = [python_exe, "-m", "ziglang", "cc", "-target", _BOOT_TARGET, f"-mcpu={ZIG_CPU}"]
 
     command += ["-shared", "-fPIC", "-nostdlib", "-ffreestanding", "-fno-stack-protector", "-fvisibility=hidden", "-Os", "-s"]
+    # No ARM exception index: it would import the unwinder personality routines of the compiler runtime.
+    command += ["-fno-unwind-tables", "-fno-asynchronous-unwind-tables"]
     command += ["-Wl,--hash-style=both", "-Wl,-z,defs"]
     command += [f"-I{_CORE_DIR}"]
     command += [f"-D{define}" for define in (defines or [])]

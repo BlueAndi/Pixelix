@@ -78,6 +78,7 @@ def test_boot_library_is_freestanding() -> None:
     assert "-Wl,--hash-style=both" in command
     assert "-Wl,-z,defs" in command
     assert "-fvisibility=hidden" in command
+    assert "-fno-unwind-tables" in command
     assert "arm-linux-gnueabihf" in command
     assert "-static" not in command
     assert "boot.c" in command
