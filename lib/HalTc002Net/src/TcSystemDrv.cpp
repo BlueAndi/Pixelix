@@ -154,8 +154,10 @@ void SystemDrv::getChipId(String& chipId) const
  * On a cold boot without the stock app, the Wi-Fi driver is not loaded yet, when
  * Pixelix starts. Therefore the interface is brought up first (ruling R24). The
  * first attempt is cached in every case, the address or the failure, so later
- * calls never block again. The mutex protects the cache against concurrent calls
- * of different threads.
+ * calls never block again. std::call_once runs the attempt exactly once, makes
+ * concurrent callers of different threads wait for it and publishes the result
+ * to them. Afterwards the cache is only read. No lock is held while the
+ * interface is brought up and the address is read.
  *
  * @param[out] mac  MAC address
  *
@@ -163,42 +165,31 @@ void SystemDrv::getChipId(String& chipId) const
  */
 static bool getMacAddress(uint8_t mac[6])
 {
-    static std::mutex s_mutex;
-    static uint8_t    s_mac[MAC_SIZE];
-    static bool       s_isValid = false;
-    static bool       s_isDone  = false;
-    bool              isValid   = false;
+    static std::once_flag s_onceFlag;
+    static uint8_t        s_mac[MAC_SIZE];
+    static bool           s_isValid = false;
 
-    {
-        const std::lock_guard<std::mutex> guard(s_mutex);
-
-        if (false == s_isDone)
+    std::call_once(s_onceFlag, []() {
+        if (true == NetBringUp::ensureInterface(IFACE, IFACE_TIMEOUT_MS))
         {
-            if (true == NetBringUp::ensureInterface(IFACE, IFACE_TIMEOUT_MS))
-            {
-                s_isValid = readMacAddress(s_mac);
-            }
-
-            if (false == s_isValid)
-            {
-                LOG_WARNING("MAC address of %s not available, use the virtual one.", IFACE);
-            }
-
-            s_isDone = true;
+            s_isValid = readMacAddress(s_mac);
         }
 
-        isValid = s_isValid;
-
-        if (true == isValid)
+        if (false == s_isValid)
         {
-            for (size_t idx = 0U; idx < MAC_SIZE; ++idx)
-            {
-                mac[idx] = s_mac[idx];
-            }
+            LOG_WARNING("MAC address of %s not available, use the virtual one.", IFACE);
+        }
+    });
+
+    if (true == s_isValid)
+    {
+        for (size_t idx = 0U; idx < MAC_SIZE; ++idx)
+        {
+            mac[idx] = s_mac[idx];
         }
     }
 
-    return isValid;
+    return s_isValid;
 }
 
 /**
