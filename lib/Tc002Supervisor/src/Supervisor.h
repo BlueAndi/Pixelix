@@ -236,9 +236,17 @@ private:
 
     /**
      * Pixelix became healthy: reset the boot counter, clear the pending update
-     * and signal the running application.
+     * and signal the running application (again).
      */
     void onHealthy();
+
+    /**
+     * Set the property sys.zkapp.state to running (ruling R23). The stock
+     * daemon zkdaemon reflashes the res partition and reboots, if the property
+     * is not set early in the boot. It is called at the start and at the
+     * healthy mark.
+     */
+    void reportAppRunning();
 
     /**
      * Roll back to the previous program.

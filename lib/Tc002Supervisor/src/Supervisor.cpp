@@ -238,6 +238,11 @@ void Supervisor::run()
 
     (void)applyStagedUpdates();
     beginPolicy();
+
+    /* Ruling R23: zkdaemon reflashes the res partition from /mnt/storage/update.img and reboots, if the app
+     * does not report sys.zkapp.state=running early in the boot. Report it before Pixelix starts.
+     */
+    reportAppRunning();
     startProgram();
 
     while (0 == gIsStopRequested)
@@ -696,6 +701,13 @@ void Supervisor::onHealthy()
     (void)LinuxFileOps::removeFile(statePath(UPDATE_PENDING_NAME));
     LinuxFileOps::syncDirectory(m_stateDir);
 
+    /* Already set at the start (ruling R23), repeated here, because it is harmless. */
+    reportAppRunning();
+}
+
+void Supervisor::reportAppRunning()
+{
+    /* SystemOps::setProperty() logs the result. */
     (void)SystemOps::setProperty("sys.zkapp.state", "running");
 }
 

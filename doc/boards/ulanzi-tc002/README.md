@@ -515,7 +515,7 @@ adb shell 'setprop ctl.stop zkswe; setprop sys.zkapp.state stopped'
 
 Result (2026-12-20): with `sys.zkapp.state=stopped` nothing happened in 300 s. `init.svc.zkswe` stayed `stopped`, `sys.zkapp.state` stayed `stopped`, `/tmp` held only `pixelix` (no `EasyUI.cfg` written), the device did not reboot (uptime 46124 s to 46414 s, continuous) and logcat printed no new line (no `zkdaemon` message at all).
 
-Repeated with `setprop sys.zkapp.state running` (zkswe still stopped): the same for 300 s. `zkswe` was not restarted, no cfg rewrite, no reboot (uptime 46452 s to 46755 s), no log line. So `zkdaemon` does not react to the property within 5 min in either state; Pixelix does not need to set `sys.zkapp.state=running` to prevent a reboot or a cfg switch during a run of up to 5 min. Longer runs were not observed.
+Repeated with `setprop sys.zkapp.state running` (zkswe still stopped): the same for 300 s. `zkswe` was not restarted, no cfg rewrite, no reboot (uptime 46452 s to 46755 s), no log line. So after the boot phase `zkdaemon` does not react to the property within 5 min in either state (this does not hold during the boot, see the result of the first real install below). Longer runs were not observed.
 
 ```text
 t=0   46124.51  stopped  zkswe=stopped  zkdaemon=running  /tmp: pixelix
@@ -523,6 +523,8 @@ t=300 46414.74  stopped  zkswe=stopped  zkdaemon=running  /tmp: pixelix
 t=0   46452.09  running  zkswe=stopped  zkdaemon=running  /tmp: pixelix
 t=300 46755.18  running  zkswe=stopped  zkdaemon=running  /tmp: pixelix
 ```
+
+Result (2026-12-20, first real install, ruling R23): the device booted bootstrap -> supervisor (4.7 s) -> Pixelix, and the USB reconnect at 9.8 s worked. Then `zkdaemon` stopped `zkswe`, reflashed `res` from `/mnt/storage/update.img` (an older stock app: `libzkgui.so` 7484524 bytes dated Aug 21 instead of 8287376 bytes dated Nov 13) and rebooted the device, because `sys.zkapp.state` was not yet `running`. The supervisor set the property only at the 60 s healthy mark. The earlier finding "`zkdaemon` does nothing" therefore holds only after the boot phase. Consequence R23: the supervisor sets `sys.zkapp.state running` immediately at its start, before it starts Pixelix, and again at the healthy mark (harmless).
 
 ### init restart of zkswe
 
