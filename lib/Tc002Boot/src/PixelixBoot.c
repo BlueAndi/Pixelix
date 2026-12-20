@@ -83,6 +83,9 @@
 /** Boot attempt counter. */
 #define PIXELIX_BOOT_ATTEMPTS "/data/pixelix/state/boot-attempts"
 
+/** Temporary file of the boot attempt counter, renamed onto the counter after it was written. */
+#define PIXELIX_BOOT_ATTEMPTS_TMP "/data/pixelix/state/boot-attempts.tmp"
+
 /** Trace file, used only with PIXELIX_BOOT_TRACE. */
 #define PIXELIX_BOOT_TRACE_FILE "/tmp/pixelix-boot.trace"
 
@@ -96,6 +99,7 @@
 #define SYS_EXIT_GROUP 248 /**< exit_group */
 #define SYS_OPENAT 322     /**< openat */
 #define SYS_UNLINKAT 328   /**< unlinkat */
+#define SYS_RENAMEAT 329   /**< renameat */
 
 /** Open relative to the current work directory. */
 #define AT_FDCWD (-100)
@@ -150,6 +154,7 @@ static int  sysChdir(const char* path);
 static int  sysExecve(const char* path, char* const* argv, char* const* envp);
 static void sysExitGroup(int code);
 static void sysUnlink(const char* path);
+static int  sysRename(const char* oldPath, const char* newPath);
 static int  stringLength(const char* text);
 static int  writeAll(int fd, const char* buf, int size);
 static void trace(const char* step, int value);
@@ -348,6 +353,19 @@ static void sysUnlink(const char* path)
 }
 
 /**
+ * Rename a file relative to the current work directory. An existing target is replaced atomically.
+ *
+ * @param[in] oldPath   Current path of the file
+ * @param[in] newPath   New path of the file
+ *
+ * @return 0 on success, otherwise a negative error number.
+ */
+static int sysRename(const char* oldPath, const char* newPath)
+{
+    return (int)sysCall4(SYS_RENAMEAT, AT_FDCWD, (long)(intptr_t)oldPath, AT_FDCWD, (long)(intptr_t)newPath);
+}
+
+/**
  * Get the length of a zero terminated text.
  *
  * @param[in] text  Text
@@ -525,7 +543,9 @@ static int readAttempts(void)
 }
 
 /**
- * Write the boot attempt counter and flush it to the flash.
+ * Write the boot attempt counter and flush it to the flash. It is written to a
+ * temporary file first, which replaces the counter by a rename, so a power
+ * loss leaves either the old or the new counter, never an empty or partial one.
  *
  * @param[in] attempts  Boot attempts
  *
@@ -544,7 +564,7 @@ static int writeAttempts(int attempts)
     }
     else
     {
-        fd = sysOpen(PIXELIX_BOOT_ATTEMPTS, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, FILE_MODE);
+        fd = sysOpen(PIXELIX_BOOT_ATTEMPTS_TMP, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, FILE_MODE);
 
         if (0 > fd)
         {
@@ -562,6 +582,16 @@ static int writeAttempts(int attempts)
         }
 
         sysClose(fd);
+
+        if (0 == error)
+        {
+            error = sysRename(PIXELIX_BOOT_ATTEMPTS_TMP, PIXELIX_BOOT_ATTEMPTS);
+        }
+
+        if (0 != error)
+        {
+            sysUnlink(PIXELIX_BOOT_ATTEMPTS_TMP);
+        }
     }
 
     if (0 == error)

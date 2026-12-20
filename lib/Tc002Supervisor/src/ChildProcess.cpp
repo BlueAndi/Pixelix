@@ -224,7 +224,10 @@ void ChildProcess::stop(uint32_t graceMs)
         uint32_t waitedMs = 0U;
         bool     isReaped = false;
 
-        /* The child leads its own process group, its children are stopped too. */
+        /* The child leads its own process group, its children are stopped too. The group exists here:
+         * start() sets m_pid only after the error pipe was closed by the successful execv(), which
+         * the child reaches only after its setsid().
+         */
         (void)kill(-m_pid, SIGTERM);
 
         while ((false == isReaped) && (graceMs > waitedMs))
