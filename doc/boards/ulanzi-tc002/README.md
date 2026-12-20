@@ -3,7 +3,7 @@
 Research notes for the Pixelix port to the Ulanzi TC002 (SigmaStar SSD21x, Linux 4.9.84, 52x16 LED matrix behind a pixel MCU).
 Pixelix runs there as a cross-compiled Linux application.
 
-**Status: source research only. No fact in this document has been verified on a device yet.**
+**Status: the first part of this document is source research (superseded in part: the device checks and acceptance checklists below were run on a device in 2026-12-19/20). The facts in sections 1-6 keep their tags. For installing Pixelix see "Install Pixelix on the device".**
 Every fact carries one confidence tag:
 
 - `verified in source code`: read in publicly available source code for the TC002 (run on a device by its authors, not by us).
@@ -160,6 +160,88 @@ The sources show that buttons and knob are **claimed by kernel drivers and read 
 | Audio | No ALSA (proprietary `mi_ao`), no I2C, no uinput | stated in docs |
 | Documented versions | app 1.1.1, MCU `V1.0.17`, model `Zkswe_SSD21X_SPINOR` | stated in docs |
 
+## Install Pixelix on the device
+
+This is the way for developers to put Pixelix permanently on a TC002 (milestone 3). The device then boots into Pixelix without a PC. The original stock state can be restored at any time from the backup, which the installer always takes first.
+
+### How it works
+
+Pixelix starts through the stock app launcher `zkgui`. The installer rebuilds the read-only `res` partition (mtd3, squashfs) on the device: `etc/EasyUI.cfg` points to the bootstrap library `libpixelix-boot.so` instead of the stock `libzkgui.so`, everything else in `res` is unchanged. The program files live in `/data/pixelix` (jffs2, survives reboots and updates).
+
+Boot chain:
+
+1. `zkgui` loads the bootstrap library, which replaces `zkgui` by the supervisor (`/data/pixelix/bin/supervisor`) in the same process. The bootstrap library does not touch USB and never blocks.
+2. The supervisor sets `sys.zkapp.state` to `running` at once (otherwise the stock `zkdaemon` takes the app for crashed and reflashes `res` from `/mnt/storage/update.img`, possibly an older stock app), starts `/data/pixelix/bin/program` (Pixelix) and restarts it if it ends. A restart from the web interface or Home Assistant is back at once; after `kill -9` Pixelix is restarted after 1 s.
+3. 5 s, 15 s and 30 s after its start the supervisor reconnects USB, but only if the host lost it (`/sys/class/udc/soc:Sstar-udc/current_speed` reads `UNKNOWN`).
+4. After 60 s without a crash Pixelix counts as healthy and the boot counter `/data/pixelix/state/boot-attempts` is reset to 0.
+
+Protections:
+
+- **Boot counter:** `boot-attempts` is incremented at every start of the bootstrap library. If it reaches 3 (three boots without a healthy Pixelix), the bootstrap library starts the stock Ulanzi app instead: it copies the stock configuration to `/tmp/EasyUI.cfg`, so `zkgui` loads `/res/lib/libzkgui.so`. The Ulanzi clock is shown and the counter is not reset.
+- **Firmware rollback:** a firmware update installed through the web interface keeps the old program as `program.prev`. If the new program fails 3 times in a row at start, the supervisor rolls back to `program.prev` and keeps the bad one as `program.failed`.
+- **Backup:** `install` does not flash without a verified backup of `res`.
+
+### Prerequisites
+
+- The PlatformIO build environment of the repository and the TC002 firmware, built:
+
+  ```sh
+  platformio run --environment ulanzi-tc002-LED-52x16
+  ```
+
+  This creates `program`, `supervisor` and `data.tar` in `.pio/build/ulanzi-tc002-LED-52x16`. The bootstrap library is built by the same build.
+- `mksquashfs` and `unsquashfs` for the device (it has none). They are built once with the pinned Zig toolchain from pinned, checksum-verified upstream sources and need network access for the download:
+
+  ```sh
+  python scripts/build_tc002_tools.py
+  ```
+
+  The result is in `.pio/tc002-tools/` and is only rebuilt if a tool is missing or the pinned sources changed.
+- `adb` on the PC and the device connected via **USB**. adb over Wi-Fi is not supported by the installer.
+- The device powered during the whole process; a flash takes a few minutes.
+
+### Commands
+
+```sh
+python scripts/tc002_install.py [--serial <adb-serial>] <command>
+```
+
+- `backup [--backup-dir <dir>]`: back up `res` to the PC only. The partition is read twice from the MTD device and both SHA-256 values must match; the image must also list with `unsquashfs`. Then the backup `tc002-res-<mac>-<date>.bin` and its JSON side file (MAC, SHA-256, pristine flag) are written to `~/pixelix-tc002-backups`. A backup is pristine if `res` has the stock startup library and no bootstrap library.
+- `install [--dry-run] [--backup-dir <dir>]`: backup, push Pixelix to `/data/pixelix`, rebuild `res`, flash and verify it, reboot. The device comes up in Pixelix without the PC. `--dry-run` stops after the new image was built and checked: nothing is flashed, nothing is pushed to `/data/pixelix`, and the stock app runs again afterwards. Use it first on a new device.
+- `update`: push `program`, `supervisor` and `data/` only, no flash. For the development cycle after the first install. The plugin slots and runtime files in `/data/pixelix/data` are kept.
+- `restore <backup> [--force] [--wipe-data]`: write a backup back to `res`, verify it and reboot into the stock app. A foreign (other MAC) or non-pristine backup is refused without `--force`; `--wipe-data` also removes `/data/pixelix`.
+- `status`: show the installation state of the device.
+
+RAM is tight (36 MB): during `install` the stock app, `zkdisplay`, `hciattach`, `zkdaemon` and `logd` are stopped, the new image is written to `/data/pixelix/install` (flash) and a memory watch kills `mksquashfs` if `MemAvailable` drops below 8 MiB. If something fails before the flash, the install folders are removed and the services are started again. If it fails after the flash was started, the services stay stopped and the script prints the `restore` command.
+
+### Web update
+
+The "Update" submenu of the web interface of the installed Pixelix takes the update (same upload page as on the ESP32, see [SW-UPDATE.md](../../config/SW-UPDATE.md)):
+
+- **Firmware:** upload `program` from `.pio/build/ulanzi-tc002-LED-52x16`. Pixelix restarts and the supervisor installs it. The previous program is kept as `program.prev`; three failed starts roll back to it.
+- **Filesystem:** upload `data.tar` from the same folder. It is merged into `/data/pixelix/data` (about 2 s): files of the build are replaced, files which the build no longer has are removed, the plugin slots and runtime files (plugin configurations, uploaded icons) are kept.
+
+The supervisor and the bootstrap library are not updated this way; use `update` or `install` for them.
+
+### Recovery
+
+- **Pixelix does not start:** after three failed boots the Ulanzi clock appears (fallback). In the fallback the supervisor does not run, so nothing restores USB after a cold boot: the PC loses the device about 2.5 s after power-on. Reach the device either
+  - by catching that USB window with an adb command which waits before the power-on: `adb wait-for-device shell ...`, or
+  - over the Wi-Fi adb of the stock app (`adb connect <device-ip>:5555`, port 5555 without authentication), and from there bring USB back with a `soft_connect` toggle:
+
+    ```sh
+    adb -s <device-ip>:5555 shell 'echo disconnect > /sys/class/udc/soc:Sstar-udc/soft_connect; echo connect > /sys/class/udc/soc:Sstar-udc/soft_connect'
+    ```
+
+  Fix the cause and run `install` or `update` again. To reset the counter by hand: `adb shell 'echo 0 > /data/pixelix/state/boot-attempts'`, then reboot.
+- **Back to the stock app:** `python scripts/tc002_install.py restore <backup>`.
+- **Reset button (GPIO 2):** held 5 s at power-up, the stock `zkdaemon` wipes `/data` (this removes `/data/pixelix`: settings and the Pixelix program) and may reflash `res` from `/mnt/storage/update.img`. That image can hold an **older** stock app than the installed one (downgrade risk) and has no Pixelix. Do not use it; after it, run `install` again.
+- **Soft USB reconnect while the PC is connected** can lose USB for good until a power cycle. Toggle `soft_connect` only when the PC has already lost the device.
+
+### Development with the run script
+
+`scripts/tc002_run.py` still works on an installed device. It stops the installed supervisor and Pixelix (`setprop ctl.stop zkswe`), pushes the build to `/tmp` and runs it in the foreground as described below. A reboot starts the installed Pixelix again from `/data/pixelix/bin`; the program in `/tmp` is lost.
+
 ## Run Pixelix without installing
 
 Experimental. The program runs from `/tmp` (RAM) of the device. Settings and the `data/` folder are kept persistently in `/data/pixelix` (flash) and survive a reboot.
@@ -192,7 +274,7 @@ Prerequisites: `adb` on the PC and the device connected via USB. adb over Wi-Fi 
 
 Limits of the run-only mode:
 
-- There is no supervisor yet. A restart from the web interface (also after some settings saves) ends Pixelix; start it again with the script.
+- Superseded by milestone 3 for an installed device (the supervisor restarts Pixelix, see "Install Pixelix on the device"). In the run-only mode there is no supervisor: a restart from the web interface (also after some settings saves) ends Pixelix; start it again with the script.
 - Ctrl+C and SIGTERM end the process without running destructors, so the cleanup of the latch GPIO is not guaranteed.
 - `data/` is regenerated by whichever environment was built last. Build `ulanzi-tc002-LED-52x16` right before running the script.
 
@@ -311,6 +393,51 @@ Run over USB adb with `python scripts/tc002_run.py` and record the results. Cold
 - AP start recovers: start Pixelix in AP mode with `wlan0` down (`adb shell ifconfig wlan0 down` before the start) or with `dnsmasq` failing (e.g. port 53 taken); after `wlan0` is up again or the cause is gone, the access point comes up without a restart.
 
   Result: works (2026-12-20). With `wlan0` down before the start, Pixelix sets it up itself and the access point is enabled at the first attempt. `dnsmasq` was made to fail by a directory in place of its lease file (`cannot open or create lease file ... Is a directory`, exit code 3): it was restarted every 10 s and kept running after the directory was removed. A killed `hostapd` was restarted at once (`AP-DISABLED`, then `AP-ENABLED`).
+
+## Milestone 3 acceptance checklist (run on a device, 2026-12-20)
+
+Device MAC `cc:c4:b2:44:26:41`, installed with `python scripts/tc002_install.py install` over USB adb.
+
+- First `install`: backup, flash and verify; the device reboots into Pixelix without the PC; USB adb is present after the boot.
+
+  Result: works, with two findings fixed afterwards. Boot: bootstrap -> supervisor (4.7 s) -> Pixelix, USB reconnect at 9.8 s. Then `zkdaemon` stopped the app, reflashed `res` from `/mnt/storage/update.img` (an older stock app: `libzkgui.so` 7484524 bytes, Aug 21, instead of 8287376 bytes, Nov 13) and rebooted, because `sys.zkapp.state` was only set at the 60 s mark. Fix R23: the supervisor sets it at its start. Second finding: after a cold boot the MAC was the virtual `02:00:00:00:00:01` (hostname `pixelix-00000001`). Fix R24: `wlan0` is brought up before the MAC is read.
+
+- `restore` of the original backup: the device boots the stock app, `res` has the backup's SHA-256.
+
+  Result: works. Restored and verified (SHA-256 `85ec2e1027993467b6b8dc203a7c6c0befab998504b6adb808b3677ce0f89dd4`), the stock app of Nov 13 was back.
+
+- Second `install` (with R23 and R24): RAM headroom, boot, `zkdaemon`, network.
+
+  Result: works. MemAvailable 19384, 9112 and 19356 KiB at the three measuring points. Boot ok, healthy at 65 s, `zkdaemon` took no action, MAC and hostname `pixelix-B2442641` correct, Wi-Fi, NTP and MQTT ok, USB reconnect at 9.9 s.
+
+- Restart from the web interface (REST) and `kill -9` of the program.
+
+  Result: works. REST restart: Pixelix started again 1 ms after the exit with code 0. `kill -9`: restarted after 1 s.
+
+- Web firmware update with a good program, and with a crashing one (a copy of the supervisor, which exits with 2).
+
+  Result: works. Good update: healthy, `program.prev` kept. Crashing update: 3 failed starts within about 3 s, rollback, `program.failed` kept, web interface back.
+
+- Web filesystem update with `data.tar` from the build.
+
+  Result: works. Merged in about 2.3 s, plugin slots and runtime files kept.
+
+- Ulanzi fallback: `echo 3 > /data/pixelix/state/boot-attempts`, reboot.
+
+  Result: works. The stock `zkgui` started through `/tmp/EasyUI.cfg` -> `/res/lib/libzkgui.so`, the panel showed the Ulanzi clock (confirmed by the owner). After the counter was reset, Pixelix came back.
+
+- Cold boot by power cycle, and restart from Home Assistant.
+
+  Result: works (owner). The cold boot comes up in Pixelix; the restart from Home Assistant brings Pixelix back.
+
+- `zkdaemon` long run: no reboot or rollback within 10 minutes with Pixelix running.
+
+  Result: open. Not observed beyond the 65 s of the second install.
+
+Owner observations, not handled yet:
+
+- The startup logo is the text fallback: there is no animated 52x16 logo in `doc/images/startup`.
+- A short black frame appears during the version display (to be investigated separately).
 
 ## Consequences for later tasks
 
