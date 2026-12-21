@@ -106,36 +106,22 @@
                             <select class="form-select" id="pluginAliasSlot" name="pluginAlias" size="1">
                             </select>
                         </div>
-                        <div class="form-group mb-3">
-                            <label class="form-label" for="icon0FileName">Icon 0 file name:</label>
-                            <div class="input-group">
-                                <input class="form-control" type="text" id="icon0FileName" name="icon0FileName" value="" />
-                                <button class="btn btn-outline-primary" type="button">Select...</button>
-                                <button class="btn btn-outline-secondary" type="button">Clear</button>
-                            </div>
-                            <small class="form-text">The full path of the icon to show, e.g. /configuration/smiley.bmp. Select it from the icons page or enter a path manually. Empty means no icon.</small>
-                        </div>
-                        <div class="form-group mb-3">
-                            <label class="form-label" for="icon1FileName">Icon 1 file name:</label>
-                            <div class="input-group">
-                                <input class="form-control" type="text" id="icon1FileName" name="icon1FileName" value="" />
-                                <button class="btn btn-outline-primary" type="button">Select...</button>
-                                <button class="btn btn-outline-secondary" type="button">Clear</button>
-                            </div>
-                            <small class="form-text">The full path of the icon to show, e.g. /configuration/smiley.bmp. Select it from the icons page or enter a path manually. Empty means no icon.</small>
-                        </div>
-                        <div class="form-group mb-3">
-                            <label class="form-label" for="icon2FileName">Icon 2 file name:</label>
-                            <div class="input-group">
-                                <input class="form-control" type="text" id="icon2FileName" name="icon2FileName" value="" />
-                                <button class="btn btn-outline-primary" type="button">Select...</button>
-                                <button class="btn btn-outline-secondary" type="button">Clear</button>
-                            </div>
-                            <small class="form-text">The full path of the icon to show, e.g. /configuration/smiley.bmp. Select it from the icons page or enter a path manually. Empty means no icon.</small>
-                        </div>
+                        <!-- One icon field per slot, created from the slot count of the selected plugin instance. -->
+                        <div id="iconFields"></div>
                         <input name="submit" type="submit" value="Update" />
                     </form>
                 </div>
+                <template id="iconFieldTemplate">
+                    <div class="form-group mb-3">
+                        <label class="form-label">Icon file name:</label>
+                        <div class="input-group">
+                            <input class="form-control" type="text" value="" />
+                            <button class="btn btn-outline-primary" type="button">Select...</button>
+                            <button class="btn btn-outline-secondary" type="button">Clear</button>
+                        </div>
+                        <small class="form-text">The full path of the icon to show, e.g. /configuration/smiley.bmp. Select it from the icons page or enter a path manually. Empty means no icon.</small>
+                    </div>
+                </template>
             </div>
         </main>
 
@@ -165,6 +151,38 @@
             let iconPickerModal = null;
             let iconPickerZoom = 1;
             let iconPickerTargetInputId = "";
+
+            /* Name and id prefix of the icon file name fields, followed by the slot index. */
+            const ICON_FIELD_PREFIX = "iconFileName";
+
+            function getIconFieldId(slotIndex) {
+                return ICON_FIELD_PREFIX + slotIndex;
+            }
+
+            function createIconFields(count) {
+                const container = document.getElementById("iconFields");
+                const template = document.getElementById("iconFieldTemplate");
+
+                container.replaceChildren();
+
+                for (let slotIndex = 0; slotIndex < count; ++slotIndex) {
+                    const fieldGroup = template.content.firstElementChild.cloneNode(true);
+                    const label = fieldGroup.querySelector("label");
+                    const input = fieldGroup.querySelector("input");
+                    const buttons = fieldGroup.querySelectorAll("button");
+                    const inputId = getIconFieldId(slotIndex);
+
+                    label.setAttribute("for", inputId);
+                    label.textContent = "Icon " + slotIndex + " file name:";
+                    input.id = inputId;
+                    input.name = inputId;
+
+                    buttons[0].addEventListener("click", () => openIconPickerDialog(inputId));
+                    buttons[1].addEventListener("click", () => clearIconFileName(inputId));
+
+                    container.appendChild(fieldGroup);
+                }
+            }
 
             function applyZoomToImage(image) {
                 if (1 === iconPickerZoom) {
@@ -378,13 +396,12 @@
                         isJsonResponse: true
                     });
 
-                    const icon0FileNameInput = document.getElementById("icon0FileName");
-                    const icon1FileNameInput = document.getElementById("icon1FileName");
-                    const icon2FileNameInput = document.getElementById("icon2FileName");
+                    /* The number of slots depends on the display layout. */
+                    createIconFields(rsp.data.slots.length);
 
-                    icon0FileNameInput.value = rsp.data.slots[0] ?? "";
-                    icon1FileNameInput.value = rsp.data.slots[1] ?? "";
-                    icon2FileNameInput.value = rsp.data.slots[2] ?? "";
+                    for (let slotIndex = 0; slotIndex < rsp.data.slots.length; ++slotIndex) {
+                        document.getElementById(getIconFieldId(slotIndex)).value = rsp.data.slots[slotIndex] ?? "";
+                    }
                 } catch (rsp) {
                     alert("Failed: " + utils.getErrorMsg(rsp));
                 } finally {
@@ -395,17 +412,15 @@
             function setSlotsByForm(formId) {
                 const values = serializeFormAll(formId);
                 let pluginAlias = 0;
-                const slots = ["", "", ""];
+                const slots = [];
 
                 values.forEach((field) => {
                     if (field.name === "pluginAlias") {
                         pluginAlias = field.value;
-                    } else if (field.name === "icon0FileName") {
-                        slots[0] = field.value;
-                    } else if (field.name === "icon1FileName") {
-                        slots[1] = field.value;
-                    } else if (field.name === "icon2FileName") {
-                        slots[2] = field.value;
+                    } else if (field.name.startsWith(ICON_FIELD_PREFIX)) {
+                        const slotIndex = Number.parseInt(field.name.substring(ICON_FIELD_PREFIX.length), 10);
+
+                        slots[slotIndex] = field.value;
                     } else {
                         /* Skip. */
                     }
@@ -461,15 +476,6 @@
                 document.getElementById("myFormSlot").addEventListener("submit", (event) => {
                     event.preventDefault();
                     setSlotsByForm("myFormSlot");
-                });
-
-                /* Wire up the icon picker and clear buttons. */
-                ["icon0FileName", "icon1FileName", "icon2FileName"].forEach((inputId) => {
-                    const inputGroup = document.getElementById(inputId).parentElement;
-                    const buttons = inputGroup.querySelectorAll("button");
-
-                    buttons[0].addEventListener("click", () => openIconPickerDialog(inputId));
-                    buttons[1].addEventListener("click", () => clearIconFileName(inputId));
                 });
 
                 /* Disable all forms, until the plugin instances are loaded. */
