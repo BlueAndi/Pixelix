@@ -27,6 +27,7 @@ ___
 - [Supported Development Boards](#supported-development-boards)
 - [Installation](#installation)
   - [Install A Prebuilt Release With The Web USB Installer](#install-a-prebuilt-release-with-the-web-usb-installer)
+  - [Install On The Ulanzi TC002](#install-on-the-ulanzi-tc002)
   - [Install A Prebuilt Release Manually](#install-a-prebuilt-release-manually)
   - [Build And Install The Software Yourself](#build-and-install-the-software-yourself)
   - [Verify The Installation](#verify-the-installation)
@@ -160,6 +161,10 @@ This is the easiest way and the recommended one for everybody who does not want 
 6. Keep the USB cable connected and continue with the WiFi setup on the same page. If that succeeds, you can skip the [Very First Startup](#very-first-startup).
 
 If the board does not enter the download mode automatically, follow the BOOT/RESET sequence shown on the page. This is typically necessary for the ESP32 DevKit V1.
+
+### Install On The Ulanzi TC002
+
+The Ulanzi TC002 smart pixel clock (52x16, experimental) is not flashed like the ESP32 boards. The [PIXELIX USB installer](https://blueandi.github.io/Pixelix/) installs Pixelix over adb (WebUSB, Chrome or Edge) in place of the Ulanzi app, after it downloaded a backup of the Ulanzi app which you can restore later. On Windows a one-time driver is needed. See the [Ulanzi TC002 guide](./doc/boards/ulanzi-tc002/README.md) for the steps, the restore and the rescue of a stuck device. Do not use the reset button of the clock.
 
 ### Install A Prebuilt Release Manually
 

@@ -187,7 +187,7 @@ The Pixelix board v2.1 is the successor of Pixelix board v2.0. It was designed f
 
 ## Ulanzi TC002 smart pixel clock (experimental)
 
-Experimental: Pixelix runs as a Linux application on the clock, it is not flashed. Milestone 1 can only be started from a PC with adb, nothing is installed.
+Experimental: Pixelix runs as a Linux application on the clock and replaces the Ulanzi app, it is not flashed like on an ESP32. It is installed from the browser with the USB installer (adb over WebUSB, with a backup of the Ulanzi app and a restore).
 
 - Environment: `ulanzi-tc002-LED-52x16`
 - Documentation: [Ulanzi TC002](./ulanzi-tc002/README.md)

@@ -57,8 +57,8 @@
 /**
  * JSON side file of a res backup (\<backup\>.json). It holds the MAC address
  * of the device, the SHA-256 of the backup file and whether the backup holds
- * the stock res. The text is byte identical to the one of backup_meta() in
- * scripts/tc002_res.py, so side files of the install script stay valid.
+ * the stock res. The text is byte identical to the side file of the milestone 3
+ * install script, so side files of earlier backups stay valid.
  */
 struct BackupMeta
 {

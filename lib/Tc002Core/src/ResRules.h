@@ -124,7 +124,7 @@ enum class InstallKind
 /**
  * Rules of the res partition (mtd3), a read-only squashfs, which holds the
  * stock app and its configuration EasyUI.cfg. It contains no I/O.
- * C++ twin of scripts/tc002_res.py.
+ * It replaces the res rules of the milestone 3 install script.
  */
 class ResRules
 {

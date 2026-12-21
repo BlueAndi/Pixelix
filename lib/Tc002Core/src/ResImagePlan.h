@@ -116,8 +116,8 @@ struct ImagePlan
  * mksquashfs from the mounted /res: EasyUI.cfg (and on a reinstall the old
  * bootstrap library) is excluded and added again as pseudo file with the
  * owner and permissions of the stock file; on a fresh install the stock
- * EasyUI.cfg becomes EasyUI-ulanzi.cfg. It contains no I/O. C++ twin of
- * build_image, _stage_files and _pseudo_file of scripts/tc002_install.py.
+ * EasyUI.cfg becomes EasyUI-ulanzi.cfg. It contains no I/O. It replaces the
+ * image building of the milestone 3 install script.
  */
 class ResImagePlan
 {

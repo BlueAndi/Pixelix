@@ -70,12 +70,12 @@ static void        testCheckImage();
  * Local Variables
  *****************************************************************************/
 
-/** Stock EasyUI.cfg, as in scripts/test_tc002_install.py. */
+/** Stock EasyUI.cfg, as in the tests of the milestone 3 install script. */
 static const std::string STOCK_CFG =
     "{\n\t\"baud\":\"115200\",\n\t\"rotateTouch\":0,\n\t\"startupLibPath\":\"/res/lib/libzkgui.so\",\n"
     "\t\"languageCode\":\"zh_CN\",\n\t\"resPath\":\"/res/ui/\"\n}";
 
-/** Listing of the stock res partition (unsquashfs -lln), as in scripts/test_tc002_install.py. */
+/** Listing of the stock res partition (unsquashfs -lln), as in the tests of the milestone 3 install script. */
 static const std::string STOCK_LISTING =
     "Parallel unsquashfs: Using 1 processor\n"
     "6 inodes (4 blocks) to write\n"
@@ -93,7 +93,7 @@ static const std::string NEW_LISTING =
     "-rwxrwx--- 1000/1000               318 2026-12-20 10:59 squashfs-root/etc/EasyUI-ulanzi.cfg\n"
     "-rwxrwx--- 1000/1000              2508 2026-12-20 10:59 squashfs-root/lib/libpixelix-boot.so\n";
 
-/** Options of mksquashfs before the pseudo files, see _MKSQUASHFS_OPTIONS of scripts/tc002_install.py. */
+/** Options of mksquashfs before the pseudo files, as in the milestone 3 install script. */
 static const char* const BASE_ARGS[] = {
     "/res", "/data/pixelix/install/new.bin", "-comp", "xz", "-b", "128K", "-noappend", "-processors", "1", "-mem", "4M", "-no-progress"
 };
@@ -163,7 +163,7 @@ static std::string replaceAll(const std::string& text, const std::string& from, 
 
 /**
  * A pseudo definition adds a staged file with the permissions (octal) and
- * owner of a stock file, see _pseudo_file of scripts/tc002_install.py.
+ * owner of a stock file, as in the milestone 3 install script.
  */
 static void testPseudoFile()
 {
@@ -195,8 +195,8 @@ static void testPseudoFileRejectsUnknownPermissions()
  * Fresh install: EasyUI.cfg is excluded and added patched, the stock one
  * becomes EasyUI-ulanzi.cfg, the bootstrap library gets the permissions of
  * the stock library; the exclude option is the last one (mksquashfs takes all
- * following arguments as excludes). Command line of
- * test_install_dry_run_never_writes in scripts/test_tc002_install.py.
+ * following arguments as excludes). Command line as in
+ * the dry run test of the milestone 3 install script.
  */
 static void testPlanFreshInstall()
 {
@@ -234,7 +234,7 @@ static void testPlanFreshInstall()
 /**
  * Reinstall: EasyUI-ulanzi.cfg of res is kept, the old bootstrap library is
  * excluded too and the creation time of the current image is kept, see
- * test_reinstall_replaces_boot_lib in scripts/test_tc002_install.py.
+ * the reinstall test of the milestone 3 install script.
  */
 static void testPlanReinstall()
 {
@@ -286,7 +286,7 @@ static void testPlanUnknownRes()
 
 /**
  * The new image must fit into res, list the required entries and keep every
- * stock entry, see test_bad_image_is_never_flashed in scripts/test_tc002_install.py.
+ * stock entry, as in the bad image test of the milestone 3 install script.
  */
 static void testCheckImage()
 {

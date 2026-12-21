@@ -1,9 +1,94 @@
-# Ulanzi TC002 - hardware facts for the Pixelix port
+# Ulanzi TC002
+
+Pixelix runs on the Ulanzi TC002 (52x16 LED matrix) and takes the place of the Ulanzi app. The first part of this page is for owners of a TC002, the second part ("Developer documentation") for developers.
+
+Experimental: the port is not finished (no audio, battery or microphone yet).
+
+**Status of this guide:** the browser installer is new. Everything marked "(not yet verified on a device)" was built and tested on a PC, but not yet run on a real TC002 through the browser installer. The marks are removed when the checks are done.
+
+## For owners: install Pixelix on the TC002
+
+### What you need
+
+- The Ulanzi TC002 and a USB cable which transfers data (many cables only charge).
+- A PC with **Chrome or Edge** (desktop). Other browsers have no WebUSB and cannot talk to the clock.
+- **Windows only:** a one-time driver for the clock, see "Windows: install the driver once" below (not yet verified on a device).
+- No running `adb` server on the PC: it blocks the browser. Close it with `adb kill-server` and quit other tools which use adb (e.g. Android Studio).
+- A Pixelix release which contains the TC002 package `pixelix-<version>-ulanzi-tc002.zip`. The installer takes it from the release; you do not download it for the installation.
+
+The installation takes a few minutes. Keep the clock powered and connected until the page reports the end.
+
+### Windows: install the driver once
+
+For the adb interface of the clock ("Zkswe", USB ID `18D1 D002`) Windows needs the generic WinUSB driver, otherwise the browser is refused access (not yet verified on a device):
+
+1. Connect the clock.
+2. Download and start [Zadig](https://zadig.akeo.ie/).
+3. Choose Options, List All Devices, and select "Zkswe".
+4. Choose the driver `WinUSB` and click Replace Driver. Then plug the clock in again.
+
+This is done once per PC. If the browser still refuses the connection, close a running `adb` (see above) and try another USB port.
+
+### Install
+
+1. Open the [Pixelix USB installer](https://blueandi.github.io/Pixelix/) in Chrome or Edge.
+2. Choose the version and the board "Ulanzi TC002".
+3. **Connect:** click "Choose USB device" and choose "Zkswe". The page shows the state of the clock.
+4. **Back up the Ulanzi firmware:** the page reads the partition with the Ulanzi app (`res`) and downloads it as two files, `tc002-res-<mac>-<date>.bin` and `tc002-res-<mac>-<date>.json`, and shows the SHA-256 of the backup. **Keep both files safe, on another disk or in a cloud drive.** They are the only way back to the Ulanzi app. There is no copy online and none comes with Pixelix. The installation makes this backup itself ("Back up and install") and does not write anything to the clock without it, so the separate "Back up" button is only needed if you want the backup without installing.
+5. **Install:** click "Back up and install". The page makes the backup, installs Pixelix, rewrites `res` and restarts the clock. Do not unplug the clock, do not switch it off and do not close the page until the page says it is finished. Closing the page does not stop the installation on the clock, but you would not see the end.
+6. **First start:** Pixelix starts about 30 seconds after the restart. It has no Wi-Fi settings yet, so it opens its own Wi-Fi access point (setup mode). Connect your phone to it and enter the data of your Wi-Fi network, as described in [Very First Startup](../../../README.md#very-first-startup) of the main README. Then the clock shows the Pixelix plugins.
+
+The backup of the first installation holds the Ulanzi app. A later installation makes a new backup of what is on the clock then, which is Pixelix. Keep the first one: a Pixelix backup does not bring the Ulanzi app back (the page asks for a confirmation if you restore it anyway).
+
+### Update later
+
+After the first installation Pixelix is updated over Wi-Fi from its own web interface, without the PC and without the USB installer:
+
+1. Download `pixelix-<version>-ulanzi-tc002.zip` from the [releases](https://github.com/BlueAndi/Pixelix/releases) and unpack it.
+2. Open the web interface of the clock and the submenu "Update".
+3. Upload `program` as firmware. Pixelix restarts and installs it. If the new version fails to start three times in a row, the clock goes back to the previous version by itself.
+4. Upload `data.tar` as filesystem. Your plugin configuration and uploaded icons are kept.
+
+See also [SW-UPDATE.md](../../config/SW-UPDATE.md). The web update does not replace the supervisor and the bootstrap library in `res`; they come with the installer (run the installation again).
+
+### Go back to the Ulanzi app (restore)
+
+1. Open the installer and connect the clock.
+2. In "Restore the Ulanzi firmware" select your two backup files (`.bin` and `.json`) together and click "Restore". Optionally tick "Also remove Pixelix and its settings".
+3. The page writes the backup back and restarts the clock into the Ulanzi app.
+
+The clock refuses a backup of another clock and a backup which does not hold the Ulanzi app (made while Pixelix was installed). The page then explains why and offers "Restore anyway". Use that only if you know what you do.
+
+### Rescue a stuck device
+
+Pixelix protects itself: after three starts in a row which do not reach 60 seconds of running, it gives up and starts the Ulanzi app instead.
+
+**The Ulanzi clock is shown, although Pixelix is installed.** This is that fallback. In the fallback a short helper keeps the USB connection to the PC reachable (it reconnects USB a few seconds after the power-on if the PC lost the clock; not yet verified on a device), so connect with the installer as usual. Install again (this resets the counter of failed starts) or restore your backup. The helper is part of the bootstrap library of this release; an installation of this release puts it on the clock.
+
+**The stock Ulanzi firmware is on the clock and the PC does not see it** (after the reset button, after a power loss during an installation, or on a clock which never had Pixelix). The clock drops its USB connection about 2.5 seconds after power-on. The step "Rescue a device, which drops USB" of the installer catches this window (not yet verified on a device):
+
+1. Once: click "Grant access", switch the clock off and on, and choose "Zkswe" as soon as it is listed. It disappears again after about 2.5 seconds; if it is gone, repeat.
+2. Click "Start rescue", then switch the clock off and on again. Keep the USB cable connected and the page in the foreground.
+3. In the window the page sends one command, which brings USB back for good a few seconds later. If it does not work at once, start the rescue again: hitting the window may need a second attempt.
+
+Then the clock can be backed up, installed or restored as usual.
+
+**Power loss during the installation.** Rewriting `res` takes a few seconds ("Flashing res"; the page says not to power off). If the power fails in this moment, the clock is expected to come up with an older stock app after a while, from the reflash image inside the clock, with `/data/pixelix` intact (not yet verified on a device). Use the rescue above if the PC does not see the clock, then restore your backup (Ulanzi app) or install again (Pixelix).
+
+### Do not press the reset button
+
+The reset button of the clock (held for 5 seconds while powering on) makes the stock software wipe `/data` (Pixelix and all its settings) and may reflash `res` from an image inside the clock. That image can hold an **older** stock app than the one you had, and it has no Pixelix. Do not use it. If it happened, use the rescue above and install again.
+
+## Developer documentation
+
+The rest of this page is for developers: the device jobs which the browser installer and `scripts/tc002_install.py` both start, the boot chain and its protections, the run-only mode, the acceptance checklists and the researched hardware facts.
+
+## Hardware facts for the Pixelix port
 
 Research notes for the Pixelix port to the Ulanzi TC002 (SigmaStar SSD21x, Linux 4.9.84, 52x16 LED matrix behind a pixel MCU).
 Pixelix runs there as a cross-compiled Linux application.
 
-**Status: the first part of this document is source research (superseded in part: the device checks and acceptance checklists below were run on a device in 2026-12-19/20). The facts in sections 1-6 keep their tags. For installing Pixelix see "Install Pixelix on the device".**
+**Status: the first part of this document is source research (superseded in part: the device checks and acceptance checklists below were run on a device in 2026-12-19/20). The facts in sections 1-6 keep their tags. Owners install Pixelix as described at the top of this page; developers see "Install Pixelix on the device".**
 Every fact carries one confidence tag:
 
 - `verified in source code`: read in publicly available source code for the TC002 (run on a device by its authors, not by us).
@@ -162,7 +247,7 @@ The sources show that buttons and knob are **claimed by kernel drivers and read 
 
 ## Install Pixelix on the device
 
-This is the way for developers to put Pixelix permanently on a TC002 (milestone 3). The device then boots into Pixelix without a PC. The original stock state can be restored at any time from the backup, which the installer always takes first.
+This is the way for developers to put Pixelix permanently on a TC002 from the repository (milestone 3); owners use the browser installer described at the top of this page, which starts the same device jobs. The device then boots into Pixelix without a PC. The original stock state can be restored at any time from the backup, which an install always takes first.
 
 ### How it works
 
@@ -181,38 +266,67 @@ Protections:
 - **Firmware rollback:** a firmware update installed through the web interface keeps the old program as `program.prev`. If the new program fails 3 times in a row at start, the supervisor rolls back to `program.prev` and keeps the bad one as `program.failed`.
 - **Backup:** `install` does not flash without a verified backup of `res`.
 
-### Prerequisites
+### Device jobs
 
-- The PlatformIO build environment of the repository and the TC002 firmware, built:
+The whole procedure (backup, install, restore, update) runs on the device, in the supervisor, as a detached job. The browser installer and the developer script are only clients: they push files, start the job, follow its status and do the file transfers which the job asks for. Nothing of the procedure exists a second time on the PC.
 
-  ```sh
-  platformio run --environment ulanzi-tc002-LED-52x16
-  ```
+Commands of the supervisor (usage text in `lib/Tc002Supervisor/src/main.cpp`, policy in `lib/Tc002Core`):
 
-  This creates `program`, `supervisor` and `data.tar` in `.pio/build/ulanzi-tc002-LED-52x16`. The bootstrap library is built by the same build.
-- `mksquashfs` and `unsquashfs` for the device (it has none). They are built once with the pinned Zig toolchain from pinned, checksum-verified upstream sources and need network access for the download:
+```sh
+supervisor job <backup|install|restore|update> <job-dir> [--dry-run|--force|--wipe-data]
+supervisor job-status <job-dir>
+supervisor status
+supervisor usb-keeper
+```
 
-  ```sh
-  python scripts/build_tc002_tools.py
-  ```
+- **`job`**: starts a job and returns at once. It checks the inputs, takes the job lock (a lock file with the PID; exit code 3 if another job runs), forks, calls `setsid`, closes the descriptors of the adb shell and logs to `<job-dir>/job.log`. The job therefore survives the end of the adb shell, a lost USB connection and a closed browser tab. The job directory is `/tmp/pixelix-job` (RAM; `/data` has only 8 MiB and cannot hold the 8 MiB backup next to the new image) and lies outside `/data/pixelix`, so `restore --wipe-data` never removes the running job. A job always runs from the supervisor which the client pushed into the job directory, never from the installed one, so the clients work with stock devices, milestone 3 devices (whose supervisor has no `job` command) and later versions alike.
+  - `backup`: read `res` twice from the MTD device, both SHA-256 values must match, the image must list with `unsquashfs`. The result is `<job-dir>/backup.bin` and the side file `backup.json` (MAC, SHA-256, pristine flag). A backup is pristine if `res` has the stock startup library and no bootstrap library.
+  - `install [--dry-run]`: stop the services, read `res` (the backup), wait for the client to pull and acknowledge it, delete it from `/tmp`, build the new image under memory watch, check it, wait for the package (`program`, `supervisor`, `data.tar`), push Pixelix to `/data/pixelix`, flash and verify `res`, reboot. `--dry-run` stops after the new image was built and checked (the listing is in the job log): nothing is flashed or pushed to `/data/pixelix`, and the services are started again. Only the temporary image `/data/pixelix/install/new.bin` (about 3 MB, needs 4.5 MiB free on `/data`) is written to the flash and removed again. `install` never flashes without a backup which the client acknowledged.
+  - `restore [--force] [--wipe-data]`: wait for the pushed `backup.bin` and `backup.json`, check checksum, MAC and pristine flag (`--force` accepts a foreign or non-pristine backup), flash, verify, reboot into the stock app. `--wipe-data` also removes `/data/pixelix`.
+  - `update`: push `program`, `supervisor` and `data/` to `/data/pixelix`, no flash. Like `install` it removes the web update state of the replaced program (`program.prev`, `program.failed`, `state/update-pending`), so the supervisor neither rolls the pushed program back nor starts an older one instead.
+- **`job-status`**: prints `<job-dir>/status`, which the job writes atomically as `key=value` lines: `job`, `state` (`running`, `done`, `failed`), `step` (machine name such as `stop-services`, `read-res`, `check-backup`, `wait-client`, `build-image`, `flash`, `verify`, `push-pixelix`, `reboot`), `progress`, `error` (machine code) and `message` (one English line), `flash` (`none`, `started`, `written`), and the backup's `sha256`, `mac`, `pristine`. The clients poll it every second and translate the step into their own text.
+- **Hand-over points:** where the job needs the client, it sets `step=wait-client` and `wait=<token>` and waits for the file `<job-dir>/ack-<token>`. Tokens: `backup-pulled` (content: the SHA-256 which the client computed from the pulled file; a different one aborts the job), `package-pushed`, `backup-pushed`. Without an acknowledge within 10 minutes the job fails before any write to `res`. A client which comes back (a second client, or after a lost connection) skips a hand-over whose `ack-<token>` exists.
+- **`status`**: one `key=value` block with the installed versions, the boot counter, the state of `res` (stock or Pixelix bootstrap), a running job, free memory and space.
+- **`usb-keeper`**: the short-lived USB keeper of the Ulanzi fallback (see "Recovery").
 
-  The result is in `.pio/tc002-tools/` and is only rebuilt if a tool is missing or the pinned sources changed.
-- `adb` on the PC and the device connected via **USB**. adb over Wi-Fi is not supported by the installer.
-- The device powered during the whole process; a flash takes a few minutes.
+RAM is tight (36 MB): during `install` the job stops the stock app, `zkdisplay`, `hciattach`, `zkdaemon` and `logd`, writes the new image to `/data/pixelix/install` (flash) and refuses the build if `MemAvailable` is below 12 MiB. `mksquashfs` runs under the memory watch of the supervisor (`supervisor memwatch <limit-KiB> -- <command>`), which samples `MemAvailable` on the device every 500 ms and kills `mksquashfs` if it drops below 4 MiB or can not be read; the job reports `MemAvailable` before, lowest during and after the build, and a kill aborts the install before any flash. The watch runs on the device, because every adb shell lets `adbd` create a thread with an 8 MiB stack, which the kernel refuses with less than about 8 MB free: a watch over a second adb shell failed itself, not the device. `memwatch` passes the output of the command through and prints one summary line `memwatch: min-available-kib=<n> killed=<0|1> exit=<code or -signal>` (`-1` if no sample could be read); its exit code is the one of the command, 125 if the watch killed it, 126 or 127 if it could not be started.
 
-### Commands
+If a job fails before the flash, it removes its working files and starts the services again. If it fails after the flash was started, the services stay stopped and the status reports `flash=started`: the client then offers the restore of the backup. A flash which was interrupted (adb lost) keeps running on the device, because the job is detached; a second job is refused while it holds the lock.
+
+### Developer script
 
 ```sh
 python scripts/tc002_install.py [--serial <adb-serial>] <command>
 ```
 
-- `backup [--backup-dir <dir>]`: back up `res` to the PC only. The partition is read twice from the MTD device and both SHA-256 values must match; the image must also list with `unsquashfs`. Then the backup `tc002-res-<mac>-<date>.bin` and its JSON side file (MAC, SHA-256, pristine flag) are written to `~/pixelix-tc002-backups`. A backup is pristine if `res` has the stock startup library and no bootstrap library.
-- `install [--dry-run] [--backup-dir <dir>]`: backup, push Pixelix to `/data/pixelix`, rebuild `res`, flash and verify it, reboot. The device comes up in Pixelix without the PC. `--dry-run` stops after the new image was built and checked: nothing is flashed, nothing is pushed to `/data/pixelix/bin` or `/data/pixelix/data`, and the stock app runs again afterwards. Only the temporary image `/data/pixelix/install/new.bin` (about 3 MB, needs 4.5 MiB free on `/data`) is written to the flash and removed again. Use it first on a new device.
-- `update`: push `program`, `supervisor` and `data/` only, no flash. For the development cycle after the first install. The plugin slots and runtime files in `/data/pixelix/data` are kept. Like `install`, it removes the web update state of the replaced program (`program.prev`, `program.failed`, `state/update-pending`), so the supervisor neither rolls the pushed program back nor starts an older one instead.
-- `restore <backup> [--force] [--wipe-data]`: write a backup back to `res`, verify it and reboot into the stock app. A foreign (other MAC) or non-pristine backup is refused without `--force`; `--wipe-data` also removes `/data/pixelix`.
-- `status`: show the installation state of the device.
+`scripts/tc002_install.py` is a client of the device jobs. It pushes the supervisor (and for `install` and `backup` `unsquashfs`, `mksquashfs` and `libpixelix-boot.so`) into `/tmp/pixelix-job`, starts `supervisor job ...`, polls `job-status` every second and prints each step change. It does the hand-overs: it pulls the backup into `~/pixelix-tc002-backups` (`tc002-res-<mac>-<date>.bin` and `.json`, an existing backup is never overwritten) and acknowledges the SHA-256 it computed, and it pushes the package or the chosen backup.
 
-RAM is tight (36 MB): during `install` the stock app, `zkdisplay`, `hciattach`, `zkdaemon` and `logd` are stopped, the new image is written to `/data/pixelix/install` (flash) and the build is refused if `MemAvailable` is below 12 MiB. `mksquashfs` runs in the same adb shell under the memory watch of the supervisor (`supervisor memwatch <limit-KiB> -- <command>`), which samples `MemAvailable` on the device every 500 ms and kills `mksquashfs` if it drops below 4 MiB or can not be read; the script reports `MemAvailable` before, lowest during and after the build, and a kill aborts the install before any flash. The watch runs on the device, because every adb shell lets `adbd` create a thread with an 8 MiB stack, which the kernel refuses with less than about 8 MB free: a watch over a second adb shell failed itself, not the device. `memwatch` passes the output of the command through and prints one summary line `memwatch: min-available-kib=<n> killed=<0|1> exit=<code or -signal>` (`-1` if no sample could be read); its exit code is the one of the command, 125 if the watch killed it, 126 or 127 if it could not be started. If something fails before the flash, the install folders are removed and the services are started again. If it fails after the flash was started, the services stay stopped and the script prints the `restore` command. If the flash command itself was interrupted (Ctrl+C, adb lost), the flash may still run on the device: the script waits up to 120 s until no `supervisor flash-write` process is left (it is never killed) before it prints the command, and `install` and `restore` refuse to start while one runs. If only the clean-up or the reboot failed after a verified flash, the script says so; power-cycle the device then.
+- `backup [--backup-dir <dir>]`: the `backup` job, backup to the PC only.
+- `install [--dry-run] [--backup-dir <dir>]`: the `install` job. Use `--dry-run` first on a new device; it prints the job log with the listing.
+- `update`: the `update` job, for the development cycle after the first install. The plugin slots and runtime files in `/data/pixelix/data` are kept.
+- `restore <backup> [--force] [--wipe-data]`: the `restore` job with the given backup and its side file.
+- `status [--backup-dir <dir>]`: print the state of the device and the last job; a running job is followed and its hand-overs are continued.
+
+Exit codes: 0 done, 1 failed (also if another job runs), 130 interrupted. Ctrl+C ends only the client, the job keeps running on the device; follow it with `status`. If the job fails after the flash was started, the script prints the `restore` command for the stored backup. Only USB adb is supported.
+
+Prerequisites on the PC:
+
+- The TC002 firmware, built (creates `program`, `supervisor` and `data.tar` in `.pio/build/ulanzi-tc002-LED-52x16`; the bootstrap library comes from the same build):
+
+  ```sh
+  platformio run --environment ulanzi-tc002-LED-52x16
+  ```
+
+- `mksquashfs` and `unsquashfs` for the device (it has none), built once with the pinned Zig toolchain from pinned, checksum-verified upstream sources (needs network access):
+
+  ```sh
+  python scripts/build_tc002_tools.py
+  ```
+
+  The result is in `.pio/tc002-tools/`.
+- `adb` on the PC and the device connected via **USB**. adb over Wi-Fi is not supported.
+
+Owners get all of this from the release package `pixelix-<version>-ulanzi-tc002.zip`, see [WORKFLOWS.md](../../WORKFLOWS.md) and `scripts/package_tc002_release.py`; the browser installer (`usb-installer/`, adb over WebUSB) uses it.
 
 ### Web update
 
@@ -227,7 +341,7 @@ The supervisor and the bootstrap library are not updated this way; use `update` 
 
 ### Recovery
 
-- **Pixelix does not start:** after three failed boots the Ulanzi clock appears (fallback). In the fallback the supervisor does not run, but the bootstrap library starts the short-lived USB keeper (`supervisor usb-keeper`) before the Ulanzi app, if the supervisor is installed: like the supervisor it reconnects USB at 5, 15 and 30 s after the start only if the PC lost the device (`current_speed` reads `UNKNOWN`), then it exits. It sets no system property, does not touch the boot counter or any file in `/data` and logs to stderr only. Not yet verified on a device. If USB is still lost (keeper not installed or not effective), the PC loses the device about 2.5 s after power-on. Reach the device then either
+- **Pixelix does not start:** after three failed boots the Ulanzi clock appears (fallback). In the fallback the supervisor does not run, but the bootstrap library starts the short-lived USB keeper (`supervisor usb-keeper`) before the Ulanzi app, if the supervisor is installed: like the supervisor it reconnects USB at 5, 15 and 30 s after the start only if the PC lost the device (`current_speed` reads `UNKNOWN`), then it exits. It sets no system property, does not touch the boot counter or any file in `/data` and logs to stderr only. Not yet verified on a device. If USB is still lost (keeper not installed or not effective), the PC loses the device about 2.5 s after power-on. The rescue step of the browser installer automates the first of the following ways. Reach the device then either
   - by catching that USB window with an adb command which waits before the power-on: `adb wait-for-device shell ...`, or
   - over the Wi-Fi adb of the stock app (`adb connect <device-ip>:5555`, port 5555 without authentication), and from there bring USB back with a `soft_connect` toggle:
 

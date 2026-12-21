@@ -65,7 +65,7 @@ static bool        resImagePlanAddFile(const std::map<std::string, ListingEntry>
 
 /**
  * Options of mksquashfs, sized for the 36 MB RAM of the TC002 (4M is the
- * smallest -mem), see _MKSQUASHFS_OPTIONS of scripts/tc002_install.py.
+ * smallest -mem), as in the milestone 3 install script.
  */
 static const char* const MKSQUASHFS_OPTIONS[] = { "-comp", "xz", "-b", "128K", "-noappend", "-processors", "1", "-mem", "4M", "-no-progress" };
 

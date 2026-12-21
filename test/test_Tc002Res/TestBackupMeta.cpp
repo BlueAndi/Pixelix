@@ -25,7 +25,7 @@
     DESCRIPTION
 *******************************************************************************/
 /**
- * @brief  Test the side file of a res backup (port of the tests of scripts/tc002_res.py).
+ * @brief  Test the side file of a res backup (port of the tests of the milestone 3 install script).
  * @author Andreas Merkle <web@blue-andi.de>
  */
 
