@@ -30,7 +30,7 @@
  * adbd of the TC002 restarts if the host closes a sync session without it, and
  * the next request on the USB connection then fails.
  */
-export const SYNC_QUIT_REQUEST = Object.freeze(new Uint8Array([0x51, 0x55, 0x49, 0x54, 0x00, 0x00, 0x00, 0x00]));
+export const SYNC_QUIT_REQUEST = new Uint8Array([0x51, 0x55, 0x49, 0x54, 0x00, 0x00, 0x00, 0x00]);
 
 /**
  * Close a sync session: send QUIT, then dispose it. Sending QUIT is best
