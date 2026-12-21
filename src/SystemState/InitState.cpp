@@ -44,7 +44,6 @@
 #include <Wire.h>
 #include <IconTextPlugin.h>
 #include <ViewConfig.h>
-#include <Layouts.h>
 #include <ScrollContainer.h>
 
 #include "ButtonDrv.h"
@@ -109,8 +108,11 @@ static const char WELCOME_PLUGIN_TYPE[]    = "IconTextPlugin";
  * Icon of the welcome plugin, incl. the full path. The plugins load the icon
  * exactly from the given path, therefore it must be complete.
  */
-#if LAYOUT_52X16 == LAYOUT_TYPE
-/* The 52x16 layout has a 16x16 icon area, therefore the welcome icon in 16x16 is used. */
+/* The 52x16 layout has a 16x16 icon area, therefore the welcome icon in 16x16 is used.
+ * The layout enum can not be used in the preprocessor (enumerators are unknown there),
+ * therefore the same compile switch as in Layouts.h is used.
+ */
+#if (52U == CONFIG_LED_MATRIX_WIDTH) && (16U == CONFIG_LED_MATRIX_HEIGHT)
 static const char WELCOME_ICON_FILE_NAME[] = "/configuration/smiley16x16.bmp";
 #else
 static const char WELCOME_ICON_FILE_NAME[] = "/configuration/smiley.bmp";
