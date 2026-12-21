@@ -88,6 +88,12 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
               run: |
                   # Releases without USB flash packages archive and TC002 package are skipped by the assembly script.
+                  TC002_SUPPORTED=false
+                  if grep -q '^TC002_KIND = "tc002-adb"' scripts/prepare_usb_installer.py; then
+                    TC002_SUPPORTED=true
+                  else
+                    echo "::notice::The assembly script of this source_ref has no TC002 support; TC002 packages are skipped."
+                  fi
                   for TAG in $(python scripts/prepare_usb_installer.py list-tags --releases-meta releases-meta.json); do
                     ARCHIVE_NAME="${GITHUB_REPOSITORY#*/}-${TAG}-usb-flash-packages.zip"
                     if gh release download "$TAG" \
@@ -100,7 +106,8 @@ jobs:
                       echo "::warning::No USB flash packages for release $TAG"
                     fi
                     # The Ulanzi TC002 package is optional; the assembly script adds it as target of the release.
-                    if gh release download "$TAG" \
+                    # An older source_ref has an assembly script without TC002 support, which would reject it.
+                    if [ "$TC002_SUPPORTED" = "true" ] && gh release download "$TAG" \
                       --repo "$GITHUB_REPOSITORY" \
                       --pattern "pixelix-*-ulanzi-tc002.zip" \
                       --dir "downloads/$TAG/tc002"; then

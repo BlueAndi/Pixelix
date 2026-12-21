@@ -519,3 +519,13 @@ def test_esp32_validation_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
     with pytest.raises(ValueError):
         pui.assemble(releases_dir, [meta("11.2.0")], tmp_path / "site2", "")
+
+
+def test_tc002_support_marker() -> None:
+    """The Pages workflow detects the TC002 support of this script by its TC002_KIND line, keep it.
+
+    Returns:
+        None.
+    """
+    source = Path(pui.__file__).read_text(encoding="utf-8")
+    assert any(line.rstrip() == 'TC002_KIND = "tc002-adb"' for line in source.splitlines())

@@ -181,8 +181,10 @@ If a release has the asset `pixelix-<version>-ulanzi-tc002.zip`, it is
 extracted next to the USB flash packages; the assembly verifies its files
 against its manifest and adds it as target with `kind: tc002-adb` to the
 release's target list, with its files below `firmware/<tag>/ulanzi-tc002/`.
-Releases with neither the archive nor the TC002 package are skipped. It fails if the assembled site
-exceeds 800 MB, copies the Home Assistant blueprints into the site, then
+TC002 packages are only downloaded if the assembly script of `source_ref`
+supports them, so an older `source_ref` still publishes its ESP32 targets.
+Releases with neither the archive nor the TC002 package are skipped. It
+fails if the assembled site exceeds 800 MB, copies the Home Assistant blueprints into the site, then
 uploads and deploys a Pages artifact. Deployments share a concurrency group
 and are serialized.
 
