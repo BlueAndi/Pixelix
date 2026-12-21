@@ -1,52 +1,38 @@
 #!/usr/bin/env python3
 """Install Pixelix on an Ulanzi TC002 for development, update it or restore the stock state.
 
-Pixelix starts on the TC002 through the stock app launcher zkgui: the startup
-library in /res/etc/EasyUI.cfg is replaced by the bootstrap library
-libpixelix-boot.so, which starts the supervisor in /data/pixelix/bin. The
-read-only "res" partition (mtd3, squashfs) is rebuilt for that on the device
-with the shipped squashfs-tools and written with the supervisor's flash
-commands.
+The procedure runs on the device: the supervisor executes it as a detached
+job ("supervisor job <name> /tmp/pixelix-job"), which survives the end of the
+adb shell and a lost USB connection. This script is only its client: it
+pushes the supervisor (and the squashfs tools and the bootstrap library for
+install and backup) into the job directory /tmp/pixelix-job, starts the job,
+polls its status every second, prints the step changes and does the
+hand-overs, which the job asks for:
+
+    backup-pulled       Pull backup.bin and backup.json, store them in the
+                        backup folder (an existing backup is never
+                        overwritten) and acknowledge the SHA-256 computed on
+                        the PC. The job never flashes without it.
+    package-pushed      Push program, supervisor and data.tar into pkg/.
+    backup-pushed       Push the chosen backup and its side file.
 
 Commands:
 
     backup              Back up res to the PC only.
     install             Back up res, push Pixelix to /data/pixelix, rebuild and
                         flash res, reboot. --dry-run stops after the new image
-                        was built and checked: nothing is flashed or pushed to
-                        /data/pixelix, the stock app runs again afterwards.
+                        was built and checked and prints the job log with its
+                        listing: nothing is flashed or pushed to /data/pixelix.
     update              Push program, supervisor and data/ only, no flash.
-    restore <backup>    Write a backup back to res and reboot.
-    status              Show the installation state.
+    restore <backup>    Write a backup back to res and reboot. The device
+                        checks the checksum, the MAC and the pristine state
+                        (--force accepts a foreign or non-pristine backup).
+    status              Show the device state and the last job; follow a
+                        running job and continue its hand-overs.
 
-Backup: the partition is pulled twice over adb (the device adbd has no
-exec-out) directly from the MTD character device to the PC and both SHA-256
-values must match. It must list on the device (unsquashfs -lln of the block
-device reads all metadata). Only then the backup file and its JSON side file
-(MAC, SHA-256, pristine) are written. A backup is pristine if res has the stock
-startup library and no bootstrap library. No backup, no flash.
-
-Build: /tmp is a RAM disk on a device with 36 MB RAM, therefore nothing of
-res is extracted there. mksquashfs reads the mounted /res, excludes
-EasyUI.cfg (and an old bootstrap library) and adds the changed files as pseudo
-files from small staged copies, with the owner and permissions of the stock
-files, and writes the image to /data/pixelix/install (flash), because adbd
-needs about 8 MiB of free RAM to open a shell. The stock app, zkdisp and
-hciattach, zkdaemon and logd are stopped meanwhile. The build is refused below
-12 MiB MemAvailable. mksquashfs runs in the same adb shell under the memory
-watch of the supervisor ("supervisor memwatch"), which samples MemAvailable on
-the device every 500 ms and kills mksquashfs if it drops below 4 MiB or can not
-be read; a kill aborts the install before any flash. Before a
-flash, whatever fails, the install folders are removed and the services are
-started again; after a flash started, the services stay stopped and the
-restore command is printed. If the flash command was interrupted (Ctrl+C,
-adb lost), the flash may still run on the device: the script waits until no
-"supervisor flash-write" process is left before it prints the hint, and
-install and restore refuse to start while one runs.
-
-Only USB adb is supported. Nothing on the device is written outside
-/tmp/pixelix/install, /data/pixelix and, without --dry-run, the res partition;
-the program copy of the run script (/tmp/pixelix/program) is removed to free RAM.
+Exit codes: 0 done, 1 failed (also if another job runs), 130 interrupted.
+Ctrl+C ends only the client, the job keeps running on the device; follow it
+with the status command. Only USB adb is supported.
 """
 
 # MIT License
@@ -77,89 +63,22 @@ the program copy of the run script (/tmp/pixelix/program) is removed to free RAM
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from tc002_backup import Backup, sha256_file, take_backup
-from tc002_device import (
-    BUILD_SERVICES,
-    DEVICE_MKSQUASHFS,
-    DEVICE_SUPERVISOR,
-    DEVICE_UNSQUASHFS,
-    FLASH_WRITE,
-    INSTALL_DIR,
-    TMP_RESERVE_KIB,
-    Device,
-    InstallError,
-    RESTORE_SERVICES,
-    check_device,
-    mem_available_kib,
-    mtd_device,
-    recover_device,
-    refuse_running_flash,
-    run_memwatched,
-    stop_apps,
-    tmp_free_kib,
-    wait_for_flash_writer,
-)
-from tc002_res import (
-    BOOT_LIB_ENTRY,
-    BOOT_LIB_PATH,
-    CFG_ENTRY,
-    CFG_LIB_PATTERN,
-    FALLBACK_CFG_ENTRY,
-    RES_SIZE,
-    STOCK_LIB_ENTRY,
-    STOCK_LIB_PATH,
-    ListingEntry,
-    backup_meta,
-    backup_name,
-    check_restore,
-    compare_listings,
-    is_pristine_cfg,
-    parse_listing,
-    parse_ls_mode,
-    parse_ls_size,
-    patch_easyui_cfg,
-    squashfs_info,
-    unique_backup_path,
-)
-from tc002_run import has_enough_space, parse_df_free_kib, sync_data
+from tc002_device import Device, InstallError, check_device
+from tc002_fsarchive import build_archive
 
 ###############################################################################
 # Variables
 ###############################################################################
-
-# Public interface; the res and backup helpers of tc002_res are part of it.
-__all__ = [
-    "BOOT_LIB_PATH",
-    "RES_SIZE",
-    "Device",
-    "InstallError",
-    "ListingEntry",
-    "LocalFiles",
-    "backup",
-    "backup_meta",
-    "backup_name",
-    "check_restore",
-    "compare_listings",
-    "install",
-    "is_pristine_cfg",
-    "main",
-    "parse_listing",
-    "parse_ls_mode",
-    "parse_ls_size",
-    "patch_easyui_cfg",
-    "restore",
-    "squashfs_info",
-    "status",
-    "unique_backup_path",
-    "update",
-]
 
 # Repository root, independent of the current directory.
 _ROOT_DIR: Path = Path(__file__).resolve().parent.parent
@@ -173,52 +92,71 @@ _TOOLS_DIR: Path = _ROOT_DIR / ".pio" / "tc002-tools"
 # Default folder of the backups on the PC (outside of the repository).
 _DEFAULT_BACKUP_DIR: Path = Path.home() / "pixelix-tc002-backups"
 
-# Folder of the new res image on the device: /data (flash), because the image in the RAM disk /tmp leaves too
-# little memory for adbd during the build.
-_DATA_INSTALL_DIR: str = "/data/pixelix/install"
-_NEW_IMAGE: str = f"{_DATA_INSTALL_DIR}/new.bin"
+# Job directory on the device (RAM disk) and the supervisor in it, which runs every job.
+JOB_DIR: str = "/tmp/pixelix-job"
+_JOB_SUPERVISOR: str = f"{JOB_DIR}/supervisor"
 
-# Free space in KiB, which /data needs for the new image (estimate 4 MiB plus 512 KiB).
-_IMAGE_SPACE_KIB: int = 4096 + 512
+# Folder of the package in the job directory, filled at package-pushed.
+_PKG_DIR: str = f"{JOB_DIR}/pkg"
 
-# Both install folders, removed after every install, backup, update and restore.
-_INSTALL_DIRS: str = f"{INSTALL_DIR} {_DATA_INSTALL_DIR}"
+# Log of the job on the device.
+_JOB_LOG: str = f"{JOB_DIR}/job.log"
 
-# MemAvailable in KiB, which a restore needs before the 8 MiB backup is pushed to /tmp.
-_RESTORE_MEM_KIB: int = 8192 + (RES_SIZE // 1024)
+# Exit codes of "supervisor job".
+_JOB_STARTED: int = 0
+_JOB_USAGE: int = 2
+_JOB_BUSY: int = 3
 
-# Program copy of the developer run script (tc002_run.py) on the device.
-_RUN_SCRIPT_PROGRAM: str = "/tmp/pixelix/program"
-
-# Work directory of Pixelix on the device and its parts.
-_WORK_DIR: str = "/data/pixelix"
-_BIN_DIR: str = f"{_WORK_DIR}/bin"
-_BOOT_ATTEMPTS: str = f"{_WORK_DIR}/state/boot-attempts"
-
-# State of web updates, which belongs to the program replaced by a push: the previous and a rolled back program and
-# the marker of an update, which was not healthy yet. A pushed program must not be rolled back to or replaced by them.
-_WEB_UPDATE_STATE: tuple[str, ...] = (f"{_BIN_DIR}/program.prev", f"{_BIN_DIR}/program.failed", f"{_WORK_DIR}/state/update-pending")
-
-# Mount point of the work directory.
-_DATA_MOUNT: str = "/data"
-
-# Entries, which the rebuilt image must contain.
-_REQUIRED_ENTRIES: tuple[str, ...] = (STOCK_LIB_ENTRY, BOOT_LIB_ENTRY, FALLBACK_CFG_ENTRY)
-
-# Options of mksquashfs, sized for the 36 MB RAM of the TC002 (4M is the smallest -mem).
-_MKSQUASHFS_OPTIONS: str = "-comp xz -b 128K -noappend -processors 1 -mem 4M -no-progress"
-
-# The build is not started below this MemAvailable in KiB.
-_BUILD_MIN_MEM_KIB: int = 12288
-
-# The memory watch on the device kills mksquashfs if MemAvailable drops below this value in KiB. The watch needs no
-# adb shell; the memory recovers after the build, because the image is written to /data.
-_MEMWATCH_LIMIT_KIB: int = 4096
-
-# Exit codes.
+# Exit codes of this script.
 _EXIT_OK: int = 0
 _EXIT_ERROR: int = 1
 _EXIT_INTERRUPTED: int = 130
+
+# Seconds between two status polls.
+_POLL_INTERVAL_S: float = 1.0
+
+# Status polls in a row, which may fail (adb lost, device busy), before the client gives up.
+_LOST_POLLS: int = 30
+
+# Hint, how to follow a job, which the client left.
+_FOLLOW_HINT: str = "the job keeps running on the device, follow it with: python scripts/tc002_install.py status"
+
+# Content of a backup-pulled acknowledge, which never matches: it aborts the job (nothing was flashed yet).
+_NO_CHECKSUM: str = "none"
+
+# Texts of the steps of a job.
+_STEP_TEXTS: dict[str, str] = {
+    "check-input": "Checking the inputs",
+    "stop-services": "Stopping the services",
+    "read-res": "Reading res",
+    "check-backup": "Checking the backup",
+    "remove-backup": "Removing the backup from the device",
+    "build-image": "Building the new res image",
+    "check-image": "Checking the new res image",
+    "push-pixelix": "Installing Pixelix to /data/pixelix",
+    "start-services": "Starting the services",
+    "flash": "Flashing res (do not power off the device)",
+    "check-memory": "Checking the memory",
+    "check-restore": "Checking the backup",
+    "wipe-data": "Removing /data/pixelix",
+    "reboot": "Rebooting",
+    "done": "",
+}
+
+# Texts of the hand-overs of a job.
+_WAIT_TEXTS: dict[str, str] = {
+    "backup-pulled": "Pulling the backup",
+    "package-pushed": "Pushing the package",
+    "backup-pushed": "Pushing the backup",
+}
+
+# Texts after a job is done.
+_DONE_TEXTS: dict[str, str] = {
+    "backup": "Backup done.",
+    "install": "Pixelix installed, the device reboots. Pixelix starts in about 30 s.",
+    "restore": "res restored, the device reboots.",
+    "update": "Pixelix updated, it starts again if it is installed (otherwise the stock app starts).",
+}
 
 ###############################################################################
 # Classes
@@ -254,630 +192,595 @@ class LocalFiles:
 
 
 @dataclass
-class FlashState:
-    """Whether a flash of res has started or was written and verified, and the command, which restores the backup then."""
+class JobInputs:
+    """What a job needs from the PC: the local files, the backup folder and the backup to restore."""
 
-    started: bool = False
-    written: bool = False
-    hint: str = ""
+    files: LocalFiles
+    backup_dir: Path = _DEFAULT_BACKUP_DIR
+    restore_backup: Path | None = None
+    dry_run: bool = False
+    force: bool = False
+    stored_backup: Path | None = field(default=None, init=False)
 
 
-@dataclass(frozen=True)
-class NewImage:
-    """The rebuilt res image on the device."""
+class JobFollower:
+    """Follows a job on the device: polls its status, prints the steps and does the hand-overs."""
 
-    size: int
-    identical: bool
-    listing: str
+    def __init__(self, device: Device, inputs: JobInputs, mac: str) -> None:
+        """Create the follower.
+
+        Args:
+            self: The follower.
+            device: The device.
+            inputs: Inputs of the job.
+            mac: MAC address of the device (name of a pulled backup if the status has none).
+
+        Returns:
+            None.
+        """
+        self._device = device
+        self._inputs = inputs
+        self._mac = mac
+        self._handled: set[str] = set()
+        self._shown = ("", "")
+        self._previous_step = ""
+
+    def follow(self) -> int:
+        """Poll the status until the job ended.
+
+        Args:
+            self: The follower.
+
+        Returns:
+            int: Exit code: 0 done, 1 failed or the device does not answer any more.
+        """
+        result: int | None = None
+        failures = 0
+        last_step = ""
+
+        while result is None:
+            info = read_job_status(self._device)
+
+            if info is None:
+                failures += 1
+
+                if last_step == "reboot":
+                    print("The device reboots.")
+                    result = _EXIT_OK
+                elif failures >= _LOST_POLLS:
+                    print(f"The device does not answer any more: {_FOLLOW_HINT}", file=sys.stderr)
+                    result = _EXIT_ERROR
+            else:
+                failures = 0
+                last_step = info.get("step", "")
+                result = self.process(info)
+
+            if result is None:
+                time.sleep(_POLL_INTERVAL_S)
+
+        return result
+
+    def process(self, info: dict[str, str]) -> int | None:
+        """Handle one status of the job.
+
+        Args:
+            self: The follower.
+            info: Parsed status.
+
+        Returns:
+            int | None: Exit code if the job ended, else None.
+        """
+        result: int | None = None
+        state = info.get("state", "")
+        step = info.get("step", "")
+        wait = info.get("wait", "")
+
+        if (step, wait) != self._shown:
+            self._previous_step = self._shown[0]
+            self._shown = (step, wait)
+            text = _WAIT_TEXTS.get(wait, wait) if step == "wait-client" else _STEP_TEXTS.get(step, step)
+
+            if text:
+                print(text)
+
+        if state == "done":
+            result = self._done(info)
+        elif state == "failed":
+            result = self._failed(info)
+        elif (step == "wait-client") and (wait != "") and (wait not in self._handled):
+            self._handled.add(wait)
+            self._hand_over(wait, info)
+
+        return result
+
+    def _done(self, info: dict[str, str]) -> int:
+        """Report a job, which is done.
+
+        Args:
+            self: The follower.
+            info: Parsed status.
+
+        Returns:
+            int: Exit code 0.
+        """
+        job = info.get("job", "")
+        # A dry run ends with starting the services again, an install with the reboot.
+        is_dry_run = self._inputs.dry_run or (self._previous_step == "start-services")
+
+        if (job == "install") and is_dry_run:
+            print("Dry run: nothing was flashed or pushed to /data/pixelix. Job log with the listing of the new image:")
+            print(self._device.shell(f"cat {_JOB_LOG}").rstrip())
+        else:
+            print(_DONE_TEXTS.get(job, "Done."))
+
+        if info.get("message", ""):
+            print(info["message"])
+
+        return _EXIT_OK
+
+    def _failed(self, info: dict[str, str]) -> int:
+        """Report a job, which failed, and what to do if res was touched.
+
+        Args:
+            self: The follower.
+            info: Parsed status.
+
+        Returns:
+            int: Exit code 1.
+        """
+        print(f"Failed ({info.get('error', '')}): {info.get('message', '')}", file=sys.stderr)
+        print(f"Details: adb shell cat {_JOB_LOG}", file=sys.stderr)
+        flash = info.get("flash", "none")
+
+        if flash == "started":
+            print(
+                "res MAY BE HALF WRITTEN. Do not reboot the device and do not run install again.\n"
+                f"Restore the backup now with: {self._restore_command(info)}",
+                file=sys.stderr,
+            )
+        elif flash == "written":
+            print("res was written and verified. Reboot the device by power-cycling it.", file=sys.stderr)
+
+        return _EXIT_ERROR
+
+    def _restore_command(self, info: dict[str, str]) -> str:
+        """Create the command line, which restores the backup of this job.
+
+        Args:
+            self: The follower.
+            info: Parsed status.
+
+        Returns:
+            str: Command line.
+        """
+        is_restore = info.get("job") == "restore"
+        backup_file = self._inputs.restore_backup if is_restore else self._inputs.stored_backup
+        force = (is_restore and self._inputs.force) or (info.get("pristine") != "1")
+        target = f'"{backup_file}"' if backup_file is not None else "<backup>"
+
+        return f"python scripts/tc002_install.py restore {target}" + (" --force" if force else "")
+
+    def _hand_over(self, token: str, info: dict[str, str]) -> None:
+        """Do the transfer, which the job waits for, and acknowledge it.
+
+        The acknowledge is written also if the transfer failed: the job then
+        fails at once on its own check (checksum or missing input), before
+        res is touched, instead of waiting for the timeout.
+
+        Args:
+            self: The follower.
+            token: Token of the hand-over.
+            info: Parsed status.
+
+        Returns:
+            None.
+        """
+        ack = f"{JOB_DIR}/ack-{token}"
+
+        if self._device.shell_rc(f"[ -f {ack} ]")[0] == 0:
+            print(f"The {token} acknowledge is already on the device.")
+        else:
+            content = "1"
+
+            try:
+                if token == "backup-pulled":
+                    content = self._pull_backup(info)
+                elif token == "package-pushed":
+                    self._push_package()
+                elif token == "backup-pushed":
+                    self._push_backup()
+                else:
+                    raise InstallError(f"Unknown hand-over {token}.")
+            except (InstallError, OSError, ValueError) as exc:
+                print(f"Failed: {exc}", file=sys.stderr)
+                content = _NO_CHECKSUM if token == "backup-pulled" else content
+
+            ret, output = self._device.shell_rc(f"echo {content} > {ack}.tmp && mv -f {ack}.tmp {ack}")
+
+            if ret != 0:
+                # The job keeps waiting; the hand-over is repeated at the next poll.
+                print(f"Writing the {token} acknowledge failed (exit code {ret}): {output.strip()}", file=sys.stderr)
+                self._handled.discard(token)
+
+    def _pull_backup(self, info: dict[str, str]) -> str:
+        """Pull the backup and its side file, store them in the backup folder and get the SHA-256 for the acknowledge.
+
+        Args:
+            self: The follower.
+            info: Parsed status with the checksum of the job.
+
+        Returns:
+            str: SHA-256 of the pulled backup, computed on the PC.
+
+        Raises:
+            InstallError: The pull failed.
+        """
+        backup_dir = self._inputs.backup_dir
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        part = backup_dir / f".pull-{os.getpid()}.part"
+        part_meta = part.with_suffix(".json")
+
+        try:
+            if not (self._device.pull(f"{JOB_DIR}/backup.bin", part) and self._device.pull(f"{JOB_DIR}/backup.json", part_meta)):
+                raise InstallError("Pulling the backup failed.")
+
+            sha256 = sha256_file(part)
+
+            if sha256 != info.get("sha256", "").lower():
+                print(f"The pulled backup has the SHA-256 {sha256}, the device has {info.get('sha256')}; it is not kept.", file=sys.stderr)
+            else:
+                self._store_backup(part, sha256, info)
+        finally:
+            part.unlink(missing_ok=True)
+            part_meta.unlink(missing_ok=True)
+
+        return sha256
+
+    def _store_backup(self, part: Path, sha256: str, info: dict[str, str]) -> None:
+        """Keep a pulled and checked backup with its side file; an existing backup is never overwritten.
+
+        Args:
+            self: The follower.
+            part: Pulled backup, its side file has the suffix .json.
+            sha256: SHA-256 of the backup.
+            info: Parsed status.
+
+        Returns:
+            None.
+        """
+        mac = info.get("mac", "") or self._mac
+        path = find_backup(self._inputs.backup_dir, sha256, mac)
+
+        if path is not None:
+            print(f"res is already backed up in {path}.")
+        else:
+            path = unique_backup_path(self._inputs.backup_dir, backup_name(mac, time.strftime("%Y%m%d")))
+            os.replace(part.with_suffix(".json"), path.with_suffix(".json"))
+            os.replace(part, path)
+            print(f"Backup written to {path} (SHA-256 {sha256}, {'pristine' if info.get('pristine') == '1' else 'Pixelix installed'}).")
+
+        self._inputs.stored_backup = path
+
+    def _push_package(self) -> None:
+        """Push program, supervisor and the filesystem archive of the data folder into the package folder.
+
+        Args:
+            self: The follower.
+
+        Returns:
+            None.
+
+        Raises:
+            InstallError: A file is missing or a push failed.
+        """
+        files = self._inputs.files
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            data_tar = Path(temp_dir) / "data.tar"
+            build_archive(files.data_dir, data_tar)
+            push_files(self._device, [(files.program, f"{_PKG_DIR}/program"), (files.supervisor, f"{_PKG_DIR}/supervisor")], True)
+            push_files(self._device, [(data_tar, f"{_PKG_DIR}/data.tar")], False)
+
+    def _push_backup(self) -> None:
+        """Push the backup to restore and its side file into the job directory.
+
+        Args:
+            self: The follower.
+
+        Returns:
+            None.
+
+        Raises:
+            InstallError: No backup was chosen or a push failed.
+        """
+        backup_file = self._inputs.restore_backup
+
+        if backup_file is None:
+            raise InstallError("The restore job waits for its backup, which only the restore command pushes.")
+
+        backup = [(backup_file, f"{JOB_DIR}/backup.bin"), (backup_file.with_suffix(".json"), f"{JOB_DIR}/backup.json")]
+        push_files(self._device, backup, False)
+
 
 ###############################################################################
 # Functions
 ###############################################################################
 
 
-def prepare_install_dir(device: Device, files: LocalFiles, with_squashfs_tools: bool) -> None:
-    """Create the install folder and push the tools.
+def parse_job_status(text: str) -> dict[str, str]:
+    """Parse the key=value lines of a job status (the format of JobStatus::parse on the device).
+
+    Args:
+        text: Output of "supervisor job-status".
+
+    Returns:
+        dict[str, str]: Values by key; lines without a key are ignored.
+    """
+    info: dict[str, str] = {}
+
+    for line in text.splitlines():
+        key, separator, value = line.rstrip("\r").partition("=")
+
+        if separator and key:
+            info[key] = value
+
+    return info
+
+
+def read_job_status(device: Device) -> dict[str, str] | None:
+    """Read the status of the last job on the device.
 
     Args:
         device: The device.
+
+    Returns:
+        dict[str, str] | None: Parsed status, None if there is none or the device did not answer.
+    """
+    info: dict[str, str] | None = None
+
+    try:
+        ret, output = device.shell_rc(f"{_JOB_SUPERVISOR} job-status {JOB_DIR}")
+    except (OSError, subprocess.SubprocessError):
+        ret, output = _EXIT_ERROR, ""
+
+    if ret == 0:
+        info = parse_job_status(output)
+
+        if "state" not in info:
+            info = None
+
+    return info
+
+
+def sha256_file(path: Path) -> str:
+    """Compute the SHA-256 of a file.
+
+    Args:
+        path: File.
+
+    Returns:
+        str: Hex digest (lower case).
+    """
+    digest = hashlib.sha256()
+
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+
+    return digest.hexdigest()
+
+
+def backup_name(mac: str, date: str) -> str:
+    """Create the file name of a backup.
+
+    Args:
+        mac: MAC address of wlan0.
+        date: Date as YYYYMMDD.
+
+    Returns:
+        str: File name.
+    """
+    return f"tc002-res-{mac.replace(':', '').lower()}-{date}.bin"
+
+
+def unique_backup_path(backup_dir: Path, name: str) -> Path:
+    """Find a backup path, which does not exist yet, so no backup is ever overwritten.
+
+    Args:
+        backup_dir: Folder of the backups.
+        name: Preferred file name.
+
+    Returns:
+        Path: The preferred path or a numbered sibling.
+    """
+    path = backup_dir / name
+    index = 0
+
+    while path.exists() or path.with_suffix(".json").exists():
+        index += 1
+        path = backup_dir / f"{Path(name).stem}-{index}{Path(name).suffix}"
+
+    return path
+
+
+def find_backup(backup_dir: Path, sha256: str, mac: str) -> Path | None:
+    """Find an existing backup of the same device with the given content.
+
+    The stock res is likely identical on every TC002, so a backup of another
+    device (other MAC) is not reused: its restore would need --force.
+
+    Args:
+        backup_dir: Folder of the backups.
+        sha256: SHA-256 of the content.
+        mac: MAC address of the device.
+
+    Returns:
+        Path | None: Backup file or None.
+    """
+    found: Path | None = None
+
+    for meta_file in sorted(backup_dir.glob("tc002-res-*.json")):
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+
+        image = meta_file.with_suffix(".bin")
+        is_match = isinstance(meta, dict) and (meta.get("sha256") == sha256) and (str(meta.get("mac", "")).lower() == mac.lower())
+
+        if is_match and image.is_file() and (sha256_file(image) == sha256):
+            found = image
+            break
+
+    return found
+
+
+def push_files(device: Device, files: list[tuple[Path, str]], executable: bool) -> None:
+    """Push files to temporary names and rename them, so a file is either complete or missing on the device.
+
+    The rename also leaves a program, which a running job executes, untouched.
+
+    Args:
+        device: The device.
+        files: Local file and path on the device.
+        executable: Make the files executable.
+
+    Returns:
+        None.
+
+    Raises:
+        InstallError: A push or the rename failed.
+    """
+    for local, remote in files:
+        if not local.is_file():
+            raise InstallError(f"Missing: {local}")
+
+        device.push(local, f"{remote}.tmp")
+
+    renames = [f"mv -f {remote}.tmp {remote}" for _, remote in files]
+
+    if executable:
+        renames.insert(0, f"chmod 755 {' '.join(f'{remote}.tmp' for _, remote in files)}")
+
+    device.check(" && ".join(renames), "Renaming the pushed files")
+
+
+def prepare_job_dir(device: Device, tools: list[Path], extra: list[Path]) -> None:
+    """Create the job directory and push the supervisor, the tools and further inputs of a job.
+
+    Args:
+        device: The device.
+        tools: Programs (the supervisor first).
+        extra: Further files, e.g. the bootstrap library.
+
+    Returns:
+        None.
+    """
+    device.check(f"mkdir -p {_PKG_DIR}", "Creating the job directory")
+    push_files(device, [(path, f"{JOB_DIR}/{path.name}") for path in tools], True)
+
+    if extra:
+        push_files(device, [(path, f"{JOB_DIR}/{path.name}") for path in extra], False)
+
+
+def _job_tools(files: LocalFiles, name: str) -> tuple[list[Path], list[Path]]:
+    """Get the inputs, which a job needs in the job directory before it starts.
+
+    Args:
         files: Local files.
-        with_squashfs_tools: Also push mksquashfs and unsquashfs.
+        name: Name of the job.
 
     Returns:
-        None.
+        tuple[list[Path], list[Path]]: Programs (supervisor first) and further files.
     """
-    tools = [(files.supervisor, DEVICE_SUPERVISOR)]
+    tools = [files.supervisor]
+    extra: list[Path] = []
 
-    if with_squashfs_tools:
-        tools += [(files.mksquashfs, DEVICE_MKSQUASHFS), (files.unsquashfs, DEVICE_UNSQUASHFS)]
+    if name in ("backup", "install"):
+        tools.append(files.unsquashfs)
 
-    # The program copy of the run script is not needed while the apps are stopped and frees about 1.2 MB of RAM.
-    device.check(f"rm -rf {INSTALL_DIR} {_RUN_SCRIPT_PROGRAM} && mkdir -p {INSTALL_DIR}", "Creating the install folder")
+    if name == "install":
+        tools.append(files.mksquashfs)
+        extra.append(files.boot_lib)
 
-    for local, remote in tools:
-        device.push(local, remote)
-
-    device.check(f"chmod 755 {' '.join(remote for _, remote in tools)}", "Making the tools executable")
+    return tools, extra
 
 
-def cleanup(device: Device) -> None:
-    """Remove the install folder.
+def run_job(device: Device, name: str, options: list[str], inputs: JobInputs) -> int:
+    """Push the inputs of a job, start it on the device and follow it to its end.
 
     Args:
         device: The device.
+        name: Name of the job: backup, install, restore or update.
+        options: Options of the job (--dry-run, --force, --wipe-data).
+        inputs: Inputs of the job.
 
     Returns:
-        None.
+        int: Exit code: 0 done, 1 failed or another job runs, 130 interrupted (the job keeps running).
+
+    Raises:
+        InstallError: The device does not fit or an input could not be pushed; no job was started.
     """
-    device.shell_rc(f"rm -rf {_INSTALL_DIRS}")
+    if inputs.restore_backup is not None:
+        for path in (inputs.restore_backup, inputs.restore_backup.with_suffix(".json")):
+            if not path.is_file():
+                raise InstallError(f"Cannot read {path} (the backup and its side file are needed).")
 
+    mac = check_device(device)
+    tools, extra = _job_tools(inputs.files, name)
+    prepare_job_dir(device, tools, extra)
+    ret, output = device.shell_rc(" ".join([_JOB_SUPERVISOR, "job", name, JOB_DIR] + options))
 
-def _recover(device: Device) -> None:
-    """Remove the install folder and start the apps again, report what failed.
-
-    Args:
-        device: The device.
-
-    Returns:
-        None.
-    """
-    failed = recover_device(device, _INSTALL_DIRS)
-
-    if failed:
-        print(
-            f"Could not restore the device ({'; '.join(failed)}). Power-cycle it: this clears {INSTALL_DIR} and starts the apps.",
-            file=sys.stderr,
-        )
-
-
-def _restore_command(backup_file: Path, force: bool) -> str:
-    """Create the command line, which restores a backup.
-
-    Args:
-        backup_file: Backup file.
-        force: Add --force (needed for a non-pristine backup).
-
-    Returns:
-        str: Command line with the quoted backup path.
-    """
-    return f'python scripts/tc002_install.py restore "{backup_file}"' + (" --force" if force else "")
-
-
-def _finish(device: Device, flash: FlashState) -> None:
-    """Leave the device after a dry run or a failure.
-
-    Before a flash the install folder is removed and the apps are started
-    again. If res was written and verified, only the reboot is missing. Else,
-    once a flash has started, res may be half written: the script waits until
-    the flash-write on the device ended, the apps are not started, only the
-    install folder is removed, and the restore command is printed.
-
-    Args:
-        device: The device.
-        flash: Flash state of the command.
-
-    Returns:
-        None.
-    """
-    if not flash.started:
-        _recover(device)
-    elif flash.written:
+    if ret == _JOB_STARTED:
         try:
-            cleanup(device)
-        except (OSError, subprocess.SubprocessError):
-            pass
-
-        print("res was written and verified, but the reboot did not happen. Reboot the device by power-cycling it.", file=sys.stderr)
-    else:
-        try:
-            ended = wait_for_flash_writer(device)
+            ret = JobFollower(device, inputs, mac).follow()
         except KeyboardInterrupt:
-            ended = False
-
-        try:
-            cleanup(device)
-        except (OSError, subprocess.SubprocessError):
-            pass
-
-        if ended:
-            print(
-                "res MAY BE HALF WRITTEN. Do not reboot the device and do not run install again.\n"
-                f"Restore the backup now with: {flash.hint}",
-                file=sys.stderr,
-            )
-        else:
-            print(
-                "res MAY BE HALF WRITTEN and a flash-write may still run on the device. Do not reboot the device and do not run "
-                "install again.\nWait until 'adb shell ps' no longer lists 'supervisor flash-write' (restore refuses to start "
-                f"before), then restore the backup with: {flash.hint}",
-                file=sys.stderr,
-            )
-
-
-def _reboot(device: Device, written: bool) -> None:
-    """Reboot the device, tell the user to power-cycle it if the reboot command failed.
-
-    Args:
-        device: The device.
-        written: res was written and verified before.
-
-    Returns:
-        None.
-    """
-    try:
-        ret, output = device.adb("shell", "reboot")
-    except (OSError, subprocess.SubprocessError) as exc:
-        ret, output = 1, str(exc)
-
-    if ret != 0:
-        print(
-            f"The reboot command failed ({output.strip() or f'exit code {ret}'}). "
-            + ("res was written and verified. " if written else "")
-            + "If the device does not restart within a minute, reboot it by power-cycling it.",
-            file=sys.stderr,
-        )
-
-
-def _pseudo_file(entry: str, stock: ListingEntry, staged: str) -> str:
-    """Create a mksquashfs pseudo definition, which adds a staged file with the permissions and owner of a stock file.
-
-    Args:
-        entry: Path in res.
-        stock: Listing entry of the stock file, whose permissions and owner are taken.
-        staged: File on the device with the content.
-
-    Returns:
-        str: Quoted -p option.
-
-    Raises:
-        InstallError: The permissions of the stock file are unknown.
-    """
-    mode = parse_ls_mode(stock.mode)
-    uid, _, gid = stock.owner.partition("/")
-
-    if (mode is None) or (not uid.isdigit()) or (not gid.isdigit()):
-        raise InstallError(f"Unknown permissions of a stock file: {stock}.")
-
-    return f'-p "{entry} f {mode:o} {uid} {gid} cat {staged}"'
-
-
-def _stage_file(device: Device, entry: str, content: bytes, stock: ListingEntry) -> str:
-    """Push the content of a file, which the new image adds, and create its pseudo definition.
-
-    Args:
-        device: The device.
-        entry: Path in res.
-        content: Content of the file.
-        stock: Listing entry of the stock file, whose permissions and owner are taken.
-
-    Returns:
-        str: Quoted -p option.
-    """
-    staged = f"{INSTALL_DIR}/{Path(entry).name}"
-
-    with tempfile.TemporaryDirectory() as temp_dir:
-        local = Path(temp_dir) / Path(entry).name
-        local.write_bytes(content)
-        device.push(local, staged)
-
-    return _pseudo_file(entry, stock, staged)
-
-
-def _stage_files(device: Device, files: LocalFiles, backup_info: Backup) -> list[str]:
-    """Push the files, which the new image adds or replaces, and create the mksquashfs options for them.
-
-    EasyUI.cfg (and on a reinstall the old bootstrap library) is excluded from
-    /res and added again as pseudo file. On a fresh install the stock
-    EasyUI.cfg is added as EasyUI-ulanzi.cfg, a reinstall keeps the one in /res.
-
-    Args:
-        device: The device.
-        files: Local files.
-        backup_info: The verified backup.
-
-    Returns:
-        list[str]: Options of mksquashfs. The exclude option is the last one, because mksquashfs takes all
-            following arguments as excluded paths.
-
-    Raises:
-        InstallError: res is neither stock nor a Pixelix installation.
-    """
-    reinstall = FALLBACK_CFG_ENTRY in backup_info.entries
-
-    if reinstall:
-        print("Reinstall: EasyUI-ulanzi.cfg of the installation is kept.")
-    elif is_pristine_cfg(backup_info.cfg_text):
-        print("Fresh install: the stock EasyUI.cfg becomes EasyUI-ulanzi.cfg.")
+            print(f"Interrupted: {_FOLLOW_HINT}", file=sys.stderr)
+            ret = _EXIT_INTERRUPTED
+    elif ret == _JOB_BUSY:
+        print(f"Another job runs on the device, {name} is not started; {_FOLLOW_HINT}", file=sys.stderr)
+        ret = _EXIT_ERROR
     else:
-        raise InstallError(f"res is neither stock nor a Pixelix installation ({CFG_ENTRY} does not start {STOCK_LIB_PATH}).")
+        what = "rejected its arguments" if ret == _JOB_USAGE else f"failed (exit code {ret})"
+        print(f"Starting the {name} job {what}: {output.strip()}", file=sys.stderr)
+        ret = _EXIT_ERROR
 
-    try:
-        patched = patch_easyui_cfg(backup_info.cfg_text, BOOT_LIB_PATH)
-    except ValueError as exc:
-        raise InstallError(str(exc)) from exc
-
-    staged_files = [(CFG_ENTRY, patched.encode("utf-8"), backup_info.entries[CFG_ENTRY])]
-
-    if not reinstall:
-        staged_files.append((FALLBACK_CFG_ENTRY, backup_info.cfg_text.encode("utf-8"), backup_info.entries[CFG_ENTRY]))
-
-    staged_files.append((BOOT_LIB_ENTRY, files.boot_lib.read_bytes(), backup_info.entries[STOCK_LIB_ENTRY]))
-    options = [_stage_file(device, entry, content, stock) for entry, content, stock in staged_files]
-    excludes = [CFG_ENTRY] + ([BOOT_LIB_ENTRY] if backup_info.has_boot_lib else [])
-
-    if reinstall:
-        # The creation time of the current image is kept, so an unchanged installation can give an identical image.
-        options.append(f"-mkfs-time {backup_info.info.mkfs_time}")
-
-    options.append(f"-e {' '.join(excludes)}")
-
-    return options
+    return ret
 
 
-def _run_mksquashfs(device: Device, command: str) -> None:
-    """Run mksquashfs in one adb shell under the memory watch of the supervisor on the device.
+def status(device: Device, files: LocalFiles, backup_dir: Path) -> int:
+    """Show the device state and the last job; follow a running job and continue its hand-overs.
 
     Args:
         device: The device.
-        command: Command line of mksquashfs.
+        files: Local files (needed if a running job waits for the package).
+        backup_dir: Folder of the backups (needed if a running job waits for its backup to be pulled).
 
     Returns:
-        None.
-
-    Raises:
-        InstallError: Too little memory before the build, mksquashfs failed or was killed by the watch, or the watch
-            did not report its summary.
-    """
-    ret, output = run_memwatched(device, command, _BUILD_MIN_MEM_KIB, _MEMWATCH_LIMIT_KIB)
-
-    if ret != 0:
-        raise InstallError(f"Building the new res image failed (exit code {ret}): {output.strip()}")
-
-
-def build_image(device: Device, files: LocalFiles, backup_info: Backup, mtd: str) -> NewImage:
-    """Build the new res image from the mounted /res plus the staged files and check it.
-
-    Nothing of res is extracted: /tmp holds only the small staged files, the new image is written to /data.
-
-    Args:
-        device: The device.
-        files: Local files.
-        backup_info: The verified backup.
-        mtd: MTD character device of res.
-
-    Returns:
-        NewImage: The checked image.
-
-    Raises:
-        InstallError: The image could not be built or is not fine.
-    """
-    free_kib = parse_df_free_kib(device.shell(f"df {_DATA_MOUNT}"), _DATA_MOUNT)
-    print(f"{_DATA_MOUNT}: {free_kib} KiB free before the build, {_IMAGE_SPACE_KIB} KiB needed for the new image.")
-
-    if (free_kib is None) or (free_kib < _IMAGE_SPACE_KIB):
-        raise InstallError(f"Not enough free space on {_DATA_MOUNT} for the new image: {free_kib} KiB free, {_IMAGE_SPACE_KIB} KiB needed.")
-
-    options = _stage_files(device, files, backup_info)
-    device.check(f"mkdir -p {_DATA_INSTALL_DIR}", "Creating the image folder")
-    _run_mksquashfs(device, f"{DEVICE_MKSQUASHFS} /res {_NEW_IMAGE} {_MKSQUASHFS_OPTIONS} {' '.join(options)}")
-    size = parse_ls_size(device.shell(f"ls -l {_NEW_IMAGE}").strip())
-
-    if (size is None) or (size > RES_SIZE):
-        raise InstallError(f"The new image has the size {size}, at most {RES_SIZE} bytes fit.")
-
-    listing = device.check(f"{DEVICE_UNSQUASHFS} -lln {_NEW_IMAGE}", "Listing the new image")
-    entries = parse_listing(listing)
-    missing = [entry for entry in _REQUIRED_ENTRIES if entry not in entries]
-
-    if missing:
-        raise InstallError(f"The new image lacks {', '.join(missing)}.")
-
-    problems = compare_listings(backup_info.entries, entries)
-
-    if problems:
-        raise InstallError("The new image is not fine: " + "; ".join(problems))
-
-    identical = (size == backup_info.info.image_size) and (device.shell_rc(f"{DEVICE_SUPERVISOR} flash-verify {_NEW_IMAGE} {mtd}")[0] == 0)
-    print(f"New image: {size} bytes, {'identical to' if identical else 'differs from'} the current res.")
-
-    return NewImage(size=size, identical=identical, listing=listing)
-
-
-def push_pixelix(device: Device, files: LocalFiles) -> None:
-    """Push supervisor, program and data/ into /data/pixelix and reset the boot attempt counter.
-
-    The web update state of the replaced program (previous and rolled back
-    program, pending marker) is removed, so the supervisor neither rolls the
-    pushed program back nor starts an older one instead.
-
-    Args:
-        device: The device.
-        files: Local files.
-
-    Returns:
-        None.
-
-    Raises:
-        InstallError: A push failed.
-    """
-    free_kib = parse_df_free_kib(device.shell(f"df {_DATA_MOUNT}"), _DATA_MOUNT)
-    bin_bytes = files.program.stat().st_size + files.supervisor.stat().st_size
-
-    if free_kib is None:
-        print(f"Warning: could not determine the free space of {_DATA_MOUNT}, continuing.", file=sys.stderr)
-    elif not has_enough_space(free_kib, bin_bytes):
-        raise InstallError(f"Not enough free space on {_DATA_MOUNT} for program and supervisor: {free_kib} KiB free.")
-
-    device.check(f"mkdir -p {_BIN_DIR} {Path(_BOOT_ATTEMPTS).parent.as_posix()}", "Creating the work directory")
-    device.check(f"rm -f {' '.join(_WEB_UPDATE_STATE)}", "Removing the web update state of the old program")
-    device.push(files.supervisor, f"{_BIN_DIR}/supervisor")
-    device.push(files.program, f"{_BIN_DIR}/program")
-    device.check(f"chmod 755 {_BIN_DIR}/supervisor {_BIN_DIR}/program", "Making Pixelix executable")
-
-    if sync_data(device.serial, files.data_dir) != 0:
-        raise InstallError("Pushing the data folder failed.")
-
-    device.check(f"echo 0 > {_BOOT_ATTEMPTS}", "Resetting the boot attempt counter")
-
-
-def install(device: Device, files: LocalFiles, backup_dir: Path, dry_run: bool) -> int:
-    """Back up res, install Pixelix, flash the rebuilt res and reboot.
-
-    Args:
-        device: The device.
-        files: Local files.
-        backup_dir: Folder of the backups.
-        dry_run: Stop after the new image was built and checked.
-
-    Returns:
-        int: Exit code.
-
-    Raises:
-        InstallError: A step failed, nothing was flashed unless the message says so.
+        int: Exit code: 0, or the result of a running job.
     """
     mac = check_device(device)
-    refuse_running_flash(device)
-    rebooting = False
-    flash = FlashState()
+    ret = _EXIT_OK
+    prepare_job_dir(device, [files.supervisor], [])
+    print(device.check(f"{_JOB_SUPERVISOR} status", "Reading the device state").rstrip())
+    job = read_job_status(device)
 
-    try:
-        stop_apps(device, BUILD_SERVICES)
-        prepare_install_dir(device, files, True)
-        mtd = mtd_device(device)
-        backup_info = take_backup(device, mtd, mac, backup_dir)
-        flash.hint = _restore_command(backup_info.path, not backup_info.pristine)
-        image = build_image(device, files, backup_info, mtd)
+    if job is None:
+        print("No job status on the device.")
+    else:
+        print("Last job:")
+        print("\n".join(f"    {key}={value}" for key, value in job.items()))
 
-        if dry_run:
-            print("Dry run: nothing was flashed or pushed to /data/pixelix. Listing of the new image:")
-            print(image.listing.strip())
-        else:
-            push_pixelix(device, files)
+        if job.get("state") == "running":
+            print("The job runs, following it.")
 
-            if image.identical:
-                print("res is up to date, nothing to flash.")
-            else:
-                flash.started = True
-                ret, output = device.shell_rc(f"{DEVICE_SUPERVISOR} {FLASH_WRITE} {_NEW_IMAGE} {mtd}")
+            try:
+                ret = JobFollower(device, JobInputs(files, backup_dir), mac).follow()
+            except KeyboardInterrupt:
+                print(f"Interrupted: {_FOLLOW_HINT}", file=sys.stderr)
+                ret = _EXIT_INTERRUPTED
 
-                if ret != 0:
-                    raise InstallError(f"FLASHING res FAILED (exit code {ret}): {output.strip()}")
-
-                flash.written = True
-                print("res flashed and verified.")
-
-            cleanup(device)
-            rebooting = True
-            print("Rebooting, Pixelix starts in about 30 s.")
-            _reboot(device, flash.written)
-    finally:
-        if not rebooting:
-            _finish(device, flash)
-
-    return _EXIT_OK
-
-
-def backup(device: Device, files: LocalFiles, backup_dir: Path) -> int:
-    """Back up res to the PC only.
-
-    Args:
-        device: The device.
-        files: Local files.
-        backup_dir: Folder of the backups.
-
-    Returns:
-        int: Exit code.
-    """
-    mac = check_device(device)
-
-    try:
-        stop_apps(device)
-        prepare_install_dir(device, files, True)
-        take_backup(device, mtd_device(device), mac, backup_dir)
-    finally:
-        _recover(device)
-
-    return _EXIT_OK
-
-
-def update(device: Device, files: LocalFiles) -> int:
-    """Push program, supervisor and data/ without flashing and start the zkswe service again.
-
-    Args:
-        device: The device.
-        files: Local files.
-
-    Returns:
-        int: Exit code.
-    """
-    check_device(device)
-
-    try:
-        stop_apps(device)
-        push_pixelix(device, files)
-    finally:
-        _recover(device)
-
-    print("Pixelix updated, it starts again if it is installed (otherwise the stock app starts).")
-
-    return _EXIT_OK
-
-
-def _read_meta(backup_file: Path) -> dict[str, object]:
-    """Read the JSON side file of a backup.
-
-    Args:
-        backup_file: Backup file.
-
-    Returns:
-        dict[str, object]: Content of the side file.
-
-    Raises:
-        InstallError: The side file is missing or invalid.
-    """
-    meta_file = backup_file.with_suffix(".json")
-
-    try:
-        meta = json.loads(meta_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise InstallError(f"Cannot read the side file {meta_file}: {exc}") from exc
-
-    if not isinstance(meta, dict):
-        raise InstallError(f"The side file {meta_file} is invalid.")
-
-    return meta
-
-
-def _flash_backup(device: Device, backup_file: Path, sha256: str, flash: FlashState) -> None:
-    """Write a backup to res and compare a read back on the PC.
-
-    The 8 MiB backup is stored in /tmp only for this, with the apps stopped.
-
-    Args:
-        device: The device.
-        backup_file: Verified backup file.
-        sha256: SHA-256 of the backup.
-        flash: Is marked as started just before the flash.
-
-    Returns:
-        None.
-
-    Raises:
-        InstallError: Not enough space in /tmp, the flash or the read back failed.
-    """
-    image = f"{INSTALL_DIR}/res.bin"
-    free_kib = tmp_free_kib(device)
-    available_kib = mem_available_kib(device)
-
-    if free_kib < (RES_SIZE // 1024) + TMP_RESERVE_KIB:
-        raise InstallError(f"Not enough free space in /tmp: {free_kib} KiB.")
-
-    # The backup in the RAM disk must leave adbd about 8 MiB.
-    if (available_kib is None) or (available_kib < _RESTORE_MEM_KIB):
-        raise InstallError(f"Not enough memory for the restore: MemAvailable {available_kib} KiB, {_RESTORE_MEM_KIB} KiB needed.")
-
-    device.push(backup_file, image)
-    mtd = mtd_device(device)
-    flash.started = True
-    ret, output = device.shell_rc(f"{DEVICE_SUPERVISOR} {FLASH_WRITE} {image} {mtd}")
-
-    if ret != 0:
-        raise InstallError(f"FLASHING res FAILED (exit code {ret}): {output.strip()}")
-
-    device.shell_rc(f"rm -f {image}")
-
-    with tempfile.TemporaryDirectory() as temp_dir:
-        check_file = Path(temp_dir) / "check.bin"
-
-        if (not device.pull(mtd, check_file)) or (sha256_file(check_file) != sha256):
-            raise InstallError("res differs from the backup after the restore.")
-
-    flash.written = True
-    print("res restored and verified.")
-
-
-def restore(device: Device, files: LocalFiles, backup_file: Path, force: bool, wipe_data: bool) -> int:
-    """Write a backup back to res and reboot.
-
-    Args:
-        device: The device.
-        files: Local files.
-        backup_file: Backup file.
-        force: Accept a foreign or non-pristine backup.
-        wipe_data: Remove /data/pixelix too.
-
-    Returns:
-        int: Exit code.
-
-    Raises:
-        InstallError: The backup does not fit or a step failed.
-    """
-    meta = _read_meta(backup_file)
-    sha256 = sha256_file(backup_file)
-
-    if sha256 != meta.get("sha256"):
-        raise InstallError(f"The SHA-256 of {backup_file} ({sha256}) differs from its side file.")
-
-    if (backup_file.stat().st_size != RES_SIZE) or (squashfs_info(backup_file.read_bytes()) is None):
-        raise InstallError(f"{backup_file} is no res backup.")
-
-    # The pristine check needs no device; the MAC check reads the device only.
-    error = check_restore(meta, str(meta.get("mac", "")), force)
-
-    if error is None:
-        error = check_restore(meta, check_device(device), force)
-
-    if error is not None:
-        raise InstallError(error)
-
-    refuse_running_flash(device)
-    rebooting = False
-    flash = FlashState(hint=_restore_command(backup_file, force))
-
-    try:
-        stop_apps(device, RESTORE_SERVICES)
-        prepare_install_dir(device, files, False)
-        _flash_backup(device, backup_file, sha256, flash)
-
-        if wipe_data:
-            device.check(f"rm -rf {_WORK_DIR}", "Removing /data/pixelix")
-            print(f"{_WORK_DIR} removed.")
-
-        cleanup(device)
-        rebooting = True
-        print("Rebooting.")
-        _reboot(device, flash.written)
-    finally:
-        if not rebooting:
-            _finish(device, flash)
-
-    return _EXIT_OK
-
-
-def status(device: Device) -> int:
-    """Show the installation state.
-
-    Args:
-        device: The device.
-
-    Returns:
-        int: Exit code.
-    """
-    mac = check_device(device)
-    cfg = device.shell("cat /res/etc/EasyUI.cfg")
-    match = CFG_LIB_PATTERN.search(cfg)
-    has_fallback = device.shell_rc("[ -f /res/etc/EasyUI-ulanzi.cfg ]")[0] == 0
-    has_lib = device.shell_rc(f"[ -f {BOOT_LIB_PATH} ]")[0] == 0
-
-    print(f"MAC:                 {mac}")
-    print(f"Startup library:     {match.group(2) if match is not None else 'unknown'}")
-    print(f"Pixelix in res:      {'yes' if (has_fallback and has_lib) else 'no'}")
-    print(f"zkswe service:       {device.shell('getprop init.svc.zkswe').strip()}")
-    print(f"Boot attempts:       {device.shell(f'cat {_BOOT_ATTEMPTS}').strip()}")
-    print(f"{_BIN_DIR}:\n{device.shell(f'ls -l {_BIN_DIR}').rstrip()}")
-    print(device.shell("df /tmp /data").rstrip())
-
-    return _EXIT_OK
+    return ret
 
 
 def missing_files(files: LocalFiles, command: str) -> list[Path]:
@@ -890,18 +793,18 @@ def missing_files(files: LocalFiles, command: str) -> list[Path]:
     Returns:
         list[Path]: Missing files.
     """
-    needed: list[Path] = []
+    needed: list[Path] = [files.supervisor]
 
     if command in ("install", "backup"):
-        needed += [files.supervisor, files.mksquashfs, files.unsquashfs, files.boot_lib]
+        needed.append(files.unsquashfs)
+
+    if command == "install":
+        needed += [files.mksquashfs, files.boot_lib]
 
     if command in ("install", "update"):
-        needed += [files.program, files.supervisor]
+        needed.append(files.program)
 
-    if command == "restore":
-        needed.append(files.supervisor)
-
-    missing = [path for path in dict.fromkeys(needed) if not path.is_file()]
+    missing = [path for path in needed if not path.is_file()]
 
     if (command in ("install", "update")) and (not files.data_dir.is_dir()):
         missing.append(files.data_dir)
@@ -919,21 +822,46 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--serial", help="adb serial of the device")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    for name in ("install", "backup"):
-        sub = commands.add_parser(name, help="install Pixelix" if name == "install" else "back up res only")
-        sub.add_argument("--backup-dir", type=Path, default=_DEFAULT_BACKUP_DIR, help=f"backup folder (default: {_DEFAULT_BACKUP_DIR})")
-
-        if name == "install":
-            sub.add_argument("--dry-run", action="store_true", help="stop after the new image was built and checked")
-
+    backup_help = f"backup folder (default: {_DEFAULT_BACKUP_DIR})"
+    sub = commands.add_parser("install", help="install Pixelix")
+    sub.add_argument("--backup-dir", type=Path, default=_DEFAULT_BACKUP_DIR, help=backup_help)
+    sub.add_argument("--dry-run", action="store_true", help="stop after the new image was built and checked")
+    sub = commands.add_parser("backup", help="back up res only")
+    sub.add_argument("--backup-dir", type=Path, default=_DEFAULT_BACKUP_DIR, help=backup_help)
     commands.add_parser("update", help="push program, supervisor and data/ only")
     sub = commands.add_parser("restore", help="write a backup back to res")
     sub.add_argument("backup", type=Path, help="backup file (tc002-res-<mac>-<date>.bin)")
     sub.add_argument("--force", action="store_true", help="accept a foreign or non-pristine backup")
     sub.add_argument("--wipe-data", action="store_true", help="also remove /data/pixelix")
-    commands.add_parser("status", help="show the installation state")
+    sub = commands.add_parser("status", help="show the installation state, follow a running job")
+    sub.add_argument("--backup-dir", type=Path, default=_DEFAULT_BACKUP_DIR, help=f"{backup_help}, used if a followed job pulls its backup")
 
     return parser
+
+
+def _job_request(args: argparse.Namespace, files: LocalFiles) -> tuple[list[str], JobInputs]:
+    """Get the options and inputs of the job of a command.
+
+    Args:
+        args: Parsed command line.
+        files: Local files.
+
+    Returns:
+        tuple[list[str], JobInputs]: Options of the job and its inputs.
+    """
+    options: list[str] = []
+    inputs = JobInputs(files, getattr(args, "backup_dir", _DEFAULT_BACKUP_DIR))
+
+    if (args.command == "install") and args.dry_run:
+        options.append("--dry-run")
+        inputs.dry_run = True
+
+    if args.command == "restore":
+        inputs.restore_backup = args.backup
+        inputs.force = args.force
+        options += (["--force"] if args.force else []) + (["--wipe-data"] if args.wipe_data else [])
+
+    return options, inputs
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -948,26 +876,22 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     files = LocalFiles.from_build()
     missing = missing_files(files, args.command)
-    device = Device(args.serial)
     ret = _EXIT_ERROR
 
     if missing:
         print("Missing: " + ", ".join(str(path) for path in missing), file=sys.stderr)
         print("Build with: platformio run --environment ulanzi-tc002-LED-52x16 (and python scripts/build_tc002_tools.py)", file=sys.stderr)
     else:
+        device = Device(args.serial)
+
         try:
-            if args.command == "install":
-                ret = install(device, files, args.backup_dir, args.dry_run)
-            elif args.command == "backup":
-                ret = backup(device, files, args.backup_dir)
-            elif args.command == "update":
-                ret = update(device, files)
-            elif args.command == "restore":
-                ret = restore(device, files, args.backup, args.force, args.wipe_data)
+            if args.command == "status":
+                ret = status(device, files, args.backup_dir)
             else:
-                ret = status(device)
+                options, inputs = _job_request(args, files)
+                ret = run_job(device, args.command, options, inputs)
         except KeyboardInterrupt:
-            print("Aborted.", file=sys.stderr)
+            print(f"Aborted: if the job was started already, {_FOLLOW_HINT}", file=sys.stderr)
             ret = _EXIT_INTERRUPTED
         except (InstallError, OSError, subprocess.CalledProcessError) as exc:
             print(f"Failed: {exc}", file=sys.stderr)

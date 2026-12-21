@@ -2,7 +2,9 @@
 
 The adbd of the TC002 forwards neither the exit code of a shell command nor
 supports exec-out, therefore the exit code is printed after the command and
-binary data is transferred with pull and push only.
+binary data is transferred with pull and push only. The install procedure
+itself runs on the device as a job of the supervisor; this module only
+transports.
 """
 
 # MIT License
@@ -34,14 +36,10 @@ from __future__ import annotations
 
 import re
 import subprocess
-import sys
-import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from tc002_res import res_is_squashfs
-from tc002_run import _adb, parse_df_free_kib, parse_program_pids
+from tc002_run import _adb
 
 ###############################################################################
 # Variables
@@ -50,63 +48,12 @@ from tc002_run import _adb, parse_df_free_kib, parse_program_pids
 # Model of the TC002 (ro.product.model).
 _MODEL: str = "Zkswe_SSD21X_SPINOR"
 
-# MTD character device of res, its fallback node and the numbers of the node.
-_MTD_CHAR: str = "/dev/mtd/mtd3"
-_MTD_NODE: str = "/dev/mtd3"
-_MTD_NODE_NUMBERS: str = "c 90 6"
-
-# Temporary folder of the install on the device (RAM disk) and the tools in it.
-INSTALL_DIR: str = "/tmp/pixelix/install"
-DEVICE_SUPERVISOR: str = f"{INSTALL_DIR}/supervisor"
-DEVICE_MKSQUASHFS: str = f"{INSTALL_DIR}/mksquashfs"
-DEVICE_UNSQUASHFS: str = f"{INSTALL_DIR}/unsquashfs"
-
-# Block device of res (mounted at /res).
-MTD_BLOCK: str = "/dev/block/mtdblock3"
-
-# Free space in KiB, which must remain in /tmp besides an image.
-TMP_RESERVE_KIB: int = 1024
-
 # Mount point of res.
 _RES_MOUNT: str = "/res"
-
-# Number of polls (1 s apart) until the zkswe service is stopped.
-_STOP_POLLS: int = 10
-
-# Services, which are always stopped: the stock app (or an installed Pixelix) and the Bluetooth attach.
-_APP_SERVICES: tuple[str, ...] = ("zkswe", "hciattach")
-
-# Services, which are stopped in addition to free RAM: for the image build and for a restore.
-BUILD_SERVICES: tuple[str, ...] = ("zkdisp", "zkdaemon", "logd")
-RESTORE_SERVICES: tuple[str, ...] = ("zkdisp",)
-
-# Commands, which start the stopped services again (the stock app last, it uses the others).
-_START_COMMANDS: tuple[str, ...] = tuple(
-    f"setprop ctl.start {name}" for name in ("logd", "zkdaemon", "zkdisp", "hciattach", "zkswe")
-)
-
-# Attempts and their distance in seconds of a recovery step.
-_RECOVER_ATTEMPTS: int = 3
-_RECOVER_DELAY_S: float = 2.0
-
-# Supervisor command, which runs a command and kills it if MemAvailable drops below a limit in KiB.
-_MEMWATCH: str = "memwatch"
-
-# Summary line of the memory watch: lowest MemAvailable in KiB (-1 if never read), killed by the watch, exit code of the
-# command or the negative number of the signal, which ended it.
-_MEMWATCH_PATTERN: re.Pattern[str] = re.compile(r"^memwatch: min-available-kib=(-1|\d+) killed=([01]) exit=(-?\d+)$", re.MULTILINE)
 
 # Marker of the exit code in the output of a shell command.
 _RC_MARKER: str = "__RC__"
 _RC_PATTERN: re.Pattern[str] = re.compile(r"__RC__(\d+)\s*$")
-
-# Command line argument of the supervisor, which writes res.
-FLASH_WRITE: str = "flash-write"
-
-# A flash-write, whose adb command ended early, may still run on the device: it is polled this often, every
-# _FLASH_POLL_S seconds (120 s in total; writing res takes less than a minute).
-_FLASH_POLLS: int = 60
-_FLASH_POLL_S: float = 2.0
 
 # A MAC address.
 _MAC_PATTERN: re.Pattern[str] = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
@@ -243,15 +190,6 @@ class Device:
         return (ret == 0) and local.is_file()
 
 
-@dataclass
-class MemWatchSummary:
-    """Summary line of "supervisor memwatch": lowest MemAvailable, kill by the watch and result of the command."""
-
-    min_available_kib: int | None
-    killed: bool
-    result: int
-
-
 ###############################################################################
 # Functions
 ###############################################################################
@@ -272,24 +210,18 @@ def _run_subprocess(cmd: list[str]) -> tuple[int, str]:
     return result.returncode, (result.stdout + result.stderr).decode("utf-8", errors="replace")
 
 
-def tmp_free_kib(device: Device) -> int:
-    """Get the free space of /tmp on the device.
+def res_is_squashfs(mounts: str) -> bool:
+    """Check that res is mounted as squashfs.
 
     Args:
-        device: The device.
+        mounts: Content of /proc/mounts.
 
     Returns:
-        int: Free space in KiB.
-
-    Raises:
-        InstallError: The output of df is not understood.
+        bool: True if /res is a squashfs.
     """
-    free_kib = parse_df_free_kib(device.shell("df /tmp"), "/tmp")
+    rows = (line.split() for line in mounts.splitlines())
 
-    if free_kib is None:
-        raise InstallError("Could not determine the free space of /tmp.")
-
-    return free_kib
+    return any((len(tokens) > 2) and (tokens[1] == _RES_MOUNT) and (tokens[2] == "squashfs") for tokens in rows)
 
 
 def check_device(device: Device) -> str:
@@ -318,354 +250,3 @@ def check_device(device: Device) -> str:
         raise InstallError(f"Could not read the MAC address of wlan0: '{mac}'.")
 
     return mac
-
-
-def stop_apps(device: Device, extra_services: tuple[str, ...] = ()) -> None:
-    """Stop the zkswe service (stock app or installed Pixelix), hciattach, further services and Pixelix instances of the run script.
-
-    wpa_supplicant keeps running, so Wi-Fi adb stays available as a second channel.
-
-    Args:
-        device: The device.
-        extra_services: Further init services to stop, which frees RAM (see BUILD_SERVICES, RESTORE_SERVICES).
-
-    Returns:
-        None.
-
-    Raises:
-        InstallError: A service did not stop.
-    """
-    services = _APP_SERVICES + extra_services
-
-    for name in services:
-        device.shell(f"setprop ctl.stop {name}")
-
-    for name in services:
-        polls = 0
-
-        # An empty state means, that the device has no such service.
-        while device.shell(f"getprop init.svc.{name}").strip() not in ("stopped", ""):
-            polls += 1
-
-            if polls >= _STOP_POLLS:
-                raise InstallError(f"The {name} service did not stop.")
-
-            time.sleep(1)
-
-    pids = parse_program_pids(device.shell("ps"))
-
-    if pids:
-        device.shell(f"kill -9 {' '.join(str(pid) for pid in pids)}")
-
-
-def start_apps(device: Device) -> None:
-    """Start logd, zkdaemon, zkdisp, hciattach and the zkswe service (stock app or installed Pixelix) again.
-
-    Args:
-        device: The device.
-
-    Returns:
-        None.
-    """
-    for command in _START_COMMANDS:
-        device.shell(command)
-
-
-def mtd_device(device: Device) -> str:
-    """Get the MTD character device of res, create the node if it is missing.
-
-    Args:
-        device: The device.
-
-    Returns:
-        str: Path of the character device.
-    """
-    path = _MTD_CHAR
-
-    if device.shell_rc(f"[ -c {_MTD_CHAR} ]")[0] != 0:
-        path = _MTD_NODE
-
-        if device.shell_rc(f"[ -c {_MTD_NODE} ]")[0] != 0:
-            device.check(f"mknod {_MTD_NODE} {_MTD_NODE_NUMBERS}", "Creating the MTD node")
-
-    return path
-
-
-def parse_meminfo_kib(text: str, key: str) -> int | None:
-    """Get a value of /proc/meminfo.
-
-    Args:
-        text: Content of /proc/meminfo.
-        key: Name of the value without colon, e.g. MemAvailable.
-
-    Returns:
-        int | None: Value in KiB or None if it is missing.
-    """
-    value: int | None = None
-
-    for line in text.splitlines():
-        tokens = line.split()
-
-        if (len(tokens) >= 2) and (tokens[0] == f"{key}:") and tokens[1].isdigit():
-            value = int(tokens[1])
-            break
-
-    return value
-
-
-def mem_available_kib(device: Device) -> int | None:
-    """Read MemAvailable of the device with one adb shell.
-
-    Args:
-        device: The device.
-
-    Returns:
-        int | None: MemAvailable in KiB or None if it could not be read (e.g. adbd could not open the shell).
-    """
-    return parse_meminfo_kib(device.shell("cat /proc/meminfo"), "MemAvailable")
-
-
-def memwatch_command(limit_kib: int, command: str) -> str:
-    """Get the shell command, which runs a command under the memory watch of the supervisor.
-
-    The supervisor samples MemAvailable on the device every 500 ms and kills
-    the command if it drops below the limit or can not be read. No second adb
-    shell is needed: each adb shell lets adbd create a thread with an 8 MiB
-    stack, which the kernel refuses when little memory is left.
-
-    Args:
-        limit_kib: Lowest allowed MemAvailable in KiB.
-        command: Command line, its first word is the absolute path of the program.
-
-    Returns:
-        str: Shell command.
-    """
-    return f"{DEVICE_SUPERVISOR} {_MEMWATCH} {limit_kib} -- {command}"
-
-
-def parse_memwatch_summary(output: str) -> MemWatchSummary | None:
-    """Find the summary line of the memory watch in the output of the watched command.
-
-    Args:
-        output: Output of the shell command (the command output, then the summary line).
-
-    Returns:
-        MemWatchSummary | None: The last summary or None if there is none (the watch did not end regularly).
-    """
-    summary: MemWatchSummary | None = None
-
-    for match in _MEMWATCH_PATTERN.finditer(output):
-        min_kib = int(match.group(1))
-        summary = MemWatchSummary(
-            min_available_kib=min_kib if min_kib >= 0 else None, killed=match.group(2) == "1", result=int(match.group(3))
-        )
-
-    return summary
-
-
-def run_memwatched(device: Device, command: str, min_before_kib: int, limit_kib: int) -> tuple[int, str]:
-    """Run a build command in one adb shell under the memory watch of the supervisor and report the memory.
-
-    MemAvailable is read once before (the command is not started below
-    min_before_kib) and once after the command; the lowest value while it ran
-    comes from the summary line of the watch. The three values are printed.
-
-    Args:
-        device: The device.
-        command: Command line, its first word is the absolute path of the program.
-        min_before_kib: Lowest MemAvailable in KiB, at which the command is started.
-        limit_kib: The watch kills the command if MemAvailable drops below this value in KiB.
-
-    Returns:
-        tuple[int, str]: Exit code and output of the command (including the summary line).
-
-    Raises:
-        InstallError: Too little memory before the start, the watch killed the command or did not report its summary.
-    """
-    before_kib = mem_available_kib(device)
-
-    if (before_kib is None) or (before_kib < min_before_kib):
-        raise InstallError(f"MemAvailable is {before_kib} KiB ({min_before_kib} KiB needed), {command.split()[0]} is not started.")
-
-    ret, output = device.shell_rc(memwatch_command(limit_kib, command))
-    summary = parse_memwatch_summary(output)
-    after_kib = mem_available_kib(device)
-    min_kib = summary.min_available_kib if summary is not None else None
-
-    print(f"MemAvailable before/lowest during/after the build: {before_kib}/{min_kib}/{after_kib} KiB.")
-
-    if summary is None:
-        raise InstallError(f"The memory watch ended without its summary (exit code {ret}): {output.strip()}")
-
-    if summary.killed:
-        raise InstallError(
-            f"{command.split()[0]} was killed by the memory watch: MemAvailable dropped below {limit_kib} KiB "
-            f"or could not be read (lowest {min_kib} KiB). Nothing was flashed."
-        )
-
-    return ret, output
-
-
-def flash_writer_pids(ps_output: str) -> list[int] | None:
-    """Find the supervisor processes, which write res, in the output of the busybox ps of the device.
-
-    The device has no grep, so the process list is parsed on the PC. The ps
-    of the TC002 prints no header line (columns PID, UID, VSZ, STAT, COMMAND)
-    and cuts the command line at about 50 characters. The supervisor path
-    ("/tmp/pixelix/install/supervisor", 31 characters) and "flash-write"
-    always survive the cut, the arguments after it may not. To stay safe with
-    a narrower width, a cut last token, which is a prefix of "flash-write",
-    counts too (a cut "flash-read" can look the same; waiting for it is
-    harmless). A supervisor without arguments (the running Pixelix
-    supervisor) never counts. The shell, which runs the command
-    ("sh -c .../supervisor flash-write ..."), is not counted.
-
-    Args:
-        ps_output: Output of ps.
-
-    Returns:
-        list[int] | None: PIDs of the flash-write processes, None if the output is no process list (e.g. adb failed).
-    """
-    rows = [line.split() for line in ps_output.replace("\r", "").splitlines()]
-    rows = [tokens for tokens in rows if tokens]
-    pids: list[int] | None = None
-
-    # A process list has at least one process row (PID 1 always exists) or, with another ps, a header.
-    if any(tokens[0].isdigit() or (tokens[0] == "PID") for tokens in rows):
-        pids = [int(tokens[0]) for tokens in rows if tokens[0].isdigit() and _is_flash_writer(tokens)]
-
-    return pids
-
-
-def _is_flash_writer(tokens: list[str]) -> bool:
-    """Decide if a row of ps is a supervisor, which writes res.
-
-    Args:
-        tokens: Columns of the row, the command line split into its arguments.
-
-    Returns:
-        bool: True if a supervisor path, which is not run by "sh -c", is followed by "flash-write" or by a cut of it
-            as last token.
-    """
-    found = False
-
-    for idx in range(1, len(tokens) - 1):
-        argument = tokens[idx + 1]
-        is_last = (idx + 2) == len(tokens)
-        is_flash_write = (argument == FLASH_WRITE) or (is_last and FLASH_WRITE.startswith(argument))
-
-        if tokens[idx].endswith("supervisor") and (tokens[idx - 1] != "-c") and is_flash_write:
-            found = True
-            break
-
-    return found
-
-
-def _query_flash_writers(device: Device) -> list[int] | None:
-    """List the flash-write processes on the device.
-
-    Args:
-        device: The device.
-
-    Returns:
-        list[int] | None: PIDs, None if the device did not answer.
-    """
-    try:
-        pids = flash_writer_pids(device.shell("ps"))
-    except (OSError, subprocess.SubprocessError):
-        pids = None
-
-    return pids
-
-
-def wait_for_flash_writer(device: Device) -> bool:
-    """Wait until no flash-write runs on the device any more. It is never killed: res would stay half written.
-
-    A flash-write, whose adb command ended early (Ctrl+C, adb lost), keeps
-    writing on the device; a restore started meanwhile would interleave its
-    erases and writes with it.
-
-    Args:
-        device: The device.
-
-    Returns:
-        bool: True if no flash-write runs, False if one still runs or the device did not answer within the wait.
-    """
-    pids = _query_flash_writers(device)
-    polls = 0
-
-    while (pids != []) and (polls < _FLASH_POLLS):
-        remaining_s = (_FLASH_POLLS - polls) * _FLASH_POLL_S
-
-        if pids is None:
-            print(f"The device does not answer, waiting up to {remaining_s:.0f} s for it.", file=sys.stderr)
-        else:
-            pid_list = ", ".join(map(str, pids))
-            print(f"flash-write still runs on the device (PID {pid_list}), waiting up to {remaining_s:.0f} s.", file=sys.stderr)
-
-        time.sleep(_FLASH_POLL_S)
-        polls += 1
-        pids = _query_flash_writers(device)
-
-    return pids == []
-
-
-def refuse_running_flash(device: Device) -> None:
-    """Refuse to start while a flash-write of an earlier run still writes res.
-
-    Args:
-        device: The device.
-
-    Returns:
-        None.
-
-    Raises:
-        InstallError: A flash-write runs or the processes could not be listed.
-    """
-    pids = flash_writer_pids(device.shell("ps"))
-
-    if pids is None:
-        raise InstallError("Could not list the processes of the device.")
-
-    if pids:
-        raise InstallError(
-            f"A flash-write of an earlier run still writes res (PID {', '.join(map(str, pids))}). "
-            "Wait until 'adb shell ps' no longer lists it, then run the command again."
-        )
-
-
-def recover_device(device: Device, install_dir: str) -> list[str]:
-    """Remove the install folder and start the apps again, also after a failure.
-
-    Every step is tried on its own and repeated a few times, so a short
-    failure of adb does not leave the device with the apps stopped and a full
-    RAM disk.
-
-    Args:
-        device: The device.
-        install_dir: Temporary install folder on the device.
-
-    Returns:
-        list[str]: Steps, which failed every time.
-    """
-    failed: list[str] = []
-
-    for command in (f"rm -rf {install_dir}",) + _START_COMMANDS:
-        done = False
-
-        for attempt in range(_RECOVER_ATTEMPTS):
-            if attempt > 0:
-                time.sleep(_RECOVER_DELAY_S)
-
-            try:
-                done = device.shell_rc(command)[0] == 0
-            except (OSError, subprocess.SubprocessError):
-                done = False
-
-            if done:
-                break
-
-        if not done:
-            failed.append(command)
-
-    return failed
