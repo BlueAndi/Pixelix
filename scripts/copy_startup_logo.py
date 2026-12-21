@@ -37,12 +37,6 @@ _LOGO_DST_PATH = "./data/images"
 _LOGO_FILE_NAME = "LogoStartup.gif"
 _LAYOUT_PATTERN = r"LAYOUT_([0-9]+)X([0-9]+)"
 
-# Display sizes without an own logo, which show the logo of another size.
-# The 52x16 display shows the wider, animated 64x16 logo.
-_LOGO_SIZE_SUBSTITUTES: dict[str, str] = {
-    "52x16": "64x16"
-}
-
 ################################################################################
 # Classes
 ################################################################################
@@ -56,8 +50,8 @@ def copy_startup_logo(layout: str) -> bool:
     """Copy the startup logo which fits to the display layout.
 
     The logo is not scaled by the firmware, therefore every display layout
-    needs its own one, or shows the one of a substitute size. It is a
-    generated part of the filesystem image and not under version control.
+    needs its own one. It is a generated part of the filesystem image and not
+    under version control.
 
     If no logo exists for the layout, a logo left over from another layout is
     removed. Otherwise it would be shown cropped. Without a logo the firmware
@@ -77,7 +71,6 @@ def copy_startup_logo(layout: str) -> bool:
         print(f"Startup logo: display layout {layout} is unknown.")
     else:
         size = f"{match.group(1)}x{match.group(2)}"
-        size = _LOGO_SIZE_SUBSTITUTES.get(size, size)
         src_full_path = os.path.join(_LOGO_SRC_PATH, size, _LOGO_FILE_NAME)
 
         if os.path.exists(src_full_path) is False:
