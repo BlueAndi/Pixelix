@@ -34,6 +34,7 @@
  * Includes
  *****************************************************************************/
 #include "DeviceInfo.h"
+#include "JobPaths.h"
 #include "JobRunner.h"
 #include "LinuxFileOps.h"
 #include "MemWatch.h"
@@ -80,9 +81,6 @@ static void        logFileOpsLine(const char* line);
  * Local Variables
  *****************************************************************************/
 
-/** Work directory of Pixelix. */
-static const char* WORK_DIR           = "/data/pixelix";
-
 /** Exit code: successful. */
 static const int EXIT_CODE_OK         = 0;
 
@@ -91,12 +89,6 @@ static const int EXIT_CODE_ERROR      = 1;
 
 /** Exit code: invalid command line. */
 static const int EXIT_CODE_USAGE      = 2;
-
-/** Boot attempt counter of the bootstrap library. */
-static const char* BOOT_ATTEMPTS_PATH = "/data/pixelix/state/boot-attempts";
-
-/** Filesystem of the work directory. */
-static const char* DATA_MOUNT         = "/data";
 
 /**
  * Version of the supervisor command line (jobs, job-status, status). It is
@@ -144,7 +136,7 @@ int main(int argc, char* argv[])
 
     if (1 == argc)
     {
-        Supervisor supervisor(WORK_DIR);
+        Supervisor supervisor(JobPaths::WORK_DIR);
 
         supervisor.run();
         exitCode = EXIT_CODE_OK;
@@ -333,7 +325,7 @@ static int runStatus()
     uint64_t    value = 0U;
     JobStatus   status;
 
-    if (true == DeviceInfo::readText(BOOT_ATTEMPTS_PATH, text))
+    if (true == DeviceInfo::readText(JobPaths::BOOT_ATTEMPTS_PATH, text))
     {
         attempts = std::to_string(bootPolicyParseAttempts(text.c_str(), static_cast<int>(text.size())));
     }
@@ -348,7 +340,7 @@ static int runStatus()
         memKib = std::to_string(value);
     }
 
-    if (true == DeviceInfo::readFreeKib(DATA_MOUNT, value))
+    if (true == DeviceInfo::readFreeKib(JobPaths::DATA_MOUNT, value))
     {
         freeKib = std::to_string(value);
     }
