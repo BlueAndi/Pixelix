@@ -388,8 +388,9 @@ void DateTimePlugin::updateDateTime(bool force)
 
     if (true == isClockAvailable)
     {
-        bool showDate = false;
-        bool showTime = false;
+        bool showDate        = false;
+        bool showTime        = false;
+        bool canShowTogether = false;
 
         /* Decide what to show. */
         switch (m_mode)
@@ -399,7 +400,7 @@ void DateTimePlugin::updateDateTime(bool force)
              * there is no need to switch between them. This is decided on every
              * update, because it depends on the font, which can change at any time.
              */
-            bool canShowTogether = m_view.canShowDateAndTimeTogether();
+            canShowTogether = m_view.canShowDateAndTimeTogether();
 
             /* A font change at runtime can switch between together and alternating
              * mode. Redraw immediately, otherwise the old text would stay until the
