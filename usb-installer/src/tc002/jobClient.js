@@ -177,9 +177,10 @@ const FALLBACK_BOOT_ATTEMPTS = 3;
  * Rescue command, sent within the USB window of about 2.5 s after power-on.
  * In the background on the device it waits about 4 s (the stock busybox has
  * no sleep) and toggles the soft connect of the USB device controller, which
- * brings USB back for good. Provisional until the device spike confirms it.
+ * brings USB back for good. The leading trap makes the subshell ignore SIGHUP,
+ * which the pty of the adb shell sends when the shell ends. Verified on the device.
  */
-export const RESCUE_COMMAND = "sh -c '( ping -c 5 127.0.0.1 > /dev/null; echo disconnect > /sys/class/udc/soc:Sstar-udc/soft_connect; echo connect > /sys/class/udc/soc:Sstar-udc/soft_connect ) &'";
+export const RESCUE_COMMAND = "trap '' HUP; ( ping -c 5 127.0.0.1 > /dev/null; echo disconnect > /sys/class/udc/soc:Sstar-udc/soft_connect; echo connect > /sys/class/udc/soc:Sstar-udc/soft_connect ) &";
 
 /** Time in ms the rescue waits for the power-cycled device. */
 export const RESCUE_WAIT_DEVICE_MS = 120000;

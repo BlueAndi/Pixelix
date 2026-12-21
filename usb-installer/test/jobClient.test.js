@@ -459,7 +459,7 @@ test("a disconnect after the reboot step counts as rebooted, otherwise as cancel
 });
 
 test("rescue command is the verified one", () => {
-    assert.equal(RESCUE_COMMAND, "sh -c '( ping -c 5 127.0.0.1 > /dev/null; echo disconnect > /sys/class/udc/soc:Sstar-udc/soft_connect; echo connect > /sys/class/udc/soc:Sstar-udc/soft_connect ) &'");
+    assert.equal(RESCUE_COMMAND, "trap '' HUP; ( ping -c 5 127.0.0.1 > /dev/null; echo disconnect > /sys/class/udc/soc:Sstar-udc/soft_connect; echo connect > /sys/class/udc/soc:Sstar-udc/soft_connect ) &");
 });
 
 test("rescue attempts follow the USB window", () => {
