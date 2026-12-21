@@ -129,6 +129,18 @@ public:
      */
     static uint64_t pushNeededBytes(uint64_t programBytes, uint64_t supervisorBytes, uint64_t archiveBytes);
 
+    /**
+     * Which boot attempt counter shall a job write back before it starts the
+     * services again? The restart of the services is no boot attempt, so the
+     * value of before the job is restored, unless the job reset it itself.
+     *
+     * @param[in] savedAttempts     Counter read before the services stopped, negative if there was none or it was invalid
+     * @param[in] isResetByJob      Did the job reset the counter itself?
+     *
+     * @return Counter to write back, or -1 if nothing shall be written
+     */
+    static int32_t attemptsToRestore(int32_t savedAttempts, bool isResetByJob);
+
 private:
 
     JobPolicy();

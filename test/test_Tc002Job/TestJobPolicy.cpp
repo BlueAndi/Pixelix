@@ -65,6 +65,8 @@ static void testAckChecksumCaseAndNewline();
 static void testAckTimeoutWraps();
 static void testPushNeedsLargestStep();
 static void testPushFitsBesideImage();
+static void testAttemptsRestoredAfterJob();
+static void testAttemptsNotRestoredIfResetOrUnknown();
 
 extern void runJobSequenceTests();
 extern void runDeviceTextTests();
@@ -118,6 +120,8 @@ int main(int argc, char** argv)
     RUN_TEST(testAckTimeoutWraps);
     RUN_TEST(testPushNeedsLargestStep);
     RUN_TEST(testPushFitsBesideImage);
+    RUN_TEST(testAttemptsRestoredAfterJob);
+    RUN_TEST(testAttemptsNotRestoredIfResetOrUnknown);
     runJobSequenceTests();
     runDeviceTextTests();
     runResImagePlanTests();
@@ -301,4 +305,24 @@ static void testPushFitsBesideImage()
     const uint64_t neededKib = (needed + 1023U) / 1024U;
 
     TEST_ASSERT_TRUE(neededKib <= 3464U);
+}
+
+/**
+ * The counter of before the job is written back, if the job did not reset it.
+ */
+static void testAttemptsRestoredAfterJob()
+{
+    TEST_ASSERT_EQUAL_INT32(1, JobPolicy::attemptsToRestore(1, false));
+    TEST_ASSERT_EQUAL_INT32(0, JobPolicy::attemptsToRestore(0, false));
+    TEST_ASSERT_EQUAL_INT32(2, JobPolicy::attemptsToRestore(2, false));
+}
+
+/**
+ * Nothing is written back, if the job reset the counter or no valid value was saved.
+ */
+static void testAttemptsNotRestoredIfResetOrUnknown()
+{
+    TEST_ASSERT_EQUAL_INT32(-1, JobPolicy::attemptsToRestore(2, true));
+    TEST_ASSERT_EQUAL_INT32(-1, JobPolicy::attemptsToRestore(-1, false));
+    TEST_ASSERT_EQUAL_INT32(-1, JobPolicy::attemptsToRestore(-1, true));
 }

@@ -130,6 +130,18 @@ uint64_t JobPolicy::pushNeededBytes(uint64_t programBytes, uint64_t supervisorBy
     return needed;
 }
 
+int32_t JobPolicy::attemptsToRestore(int32_t savedAttempts, bool isResetByJob)
+{
+    int32_t attempts = -1;
+
+    if ((0 <= savedAttempts) && (false == isResetByJob))
+    {
+        attempts = savedAttempts;
+    }
+
+    return attempts;
+}
+
 /******************************************************************************
  * Protected Methods
  *****************************************************************************/

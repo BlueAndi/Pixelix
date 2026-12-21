@@ -174,6 +174,9 @@ bool JobSteps::stopServices()
         /* Only the app services. */
     }
 
+    /* The restart of the services below is no boot attempt, remember the counter. */
+    saveBootAttempts();
+
     isOk = Services::stop(extra, extraCount);
 
     /* The program copy of the run script is not needed while the apps are stopped and frees about 1.2 MB of RAM. */
@@ -382,6 +385,7 @@ bool JobSteps::pushPixelix()
         else
         {
             LinuxFileOps::syncDirectory(JobPaths::STATE_DIR);
+            m_isCounterReset = true;
         }
     }
 
@@ -520,6 +524,9 @@ bool JobSteps::wipeData()
 
 bool JobSteps::startServices()
 {
+    /* The counter is written back before zkswe starts, which counts a boot attempt. */
+    restoreBootAttempts();
+
     const bool isOk = Services::startAll();
 
     if (false == isOk)
@@ -552,6 +559,44 @@ void JobSteps::fail(const char* error, const std::string& message)
 /******************************************************************************
  * Private Methods
  *****************************************************************************/
+
+void JobSteps::saveBootAttempts()
+{
+    std::string text;
+
+    m_savedAttempts = -1;
+
+    if (true == DeviceInfo::readText(JobPaths::BOOT_ATTEMPTS_PATH, text))
+    {
+        const int attempts = bootPolicyParseAttempts(text.c_str(), static_cast<int>(text.size()));
+
+        /* An invalid text parses as exhausted, which is not restored. */
+        if (BOOT_POLICY_MAX_ATTEMPTS > attempts)
+        {
+            m_savedAttempts = attempts;
+        }
+    }
+}
+
+void JobSteps::restoreBootAttempts()
+{
+    const int32_t attempts = JobPolicy::attemptsToRestore(m_savedAttempts, m_isCounterReset);
+
+    if (0 <= attempts)
+    {
+        char      text[16U];
+        const int length = bootPolicyFormatAttempts(static_cast<int>(attempts), text, static_cast<int>(sizeof(text)));
+
+        if ((0 >= length) || (false == LinuxFileOps::writeFileSafe(JobPaths::BOOT_ATTEMPTS_PATH, text, static_cast<size_t>(length))))
+        {
+            SupervisorLog::write("Restoring the boot attempt counter failed.");
+        }
+        else
+        {
+            LinuxFileOps::syncDirectory(JobPaths::STATE_DIR);
+        }
+    }
+}
 
 bool JobSteps::checkTools()
 {

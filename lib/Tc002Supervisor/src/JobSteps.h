@@ -82,7 +82,9 @@ public:
         m_resEntries(),
         m_cfgText(),
         m_resInfo(),
-        m_isImageIdentical(false)
+        m_isImageIdentical(false),
+        m_savedAttempts(-1),
+        m_isCounterReset(false)
     {
     }
 
@@ -248,6 +250,19 @@ private:
     std::string                         m_cfgText;          /**< EasyUI.cfg of the current res */
     SquashfsInfo                        m_resInfo;          /**< Superblock of the current res */
     bool                                m_isImageIdentical; /**< Is the new image identical to res? */
+    int32_t                             m_savedAttempts;    /**< Boot attempt counter of before the job, negative if unknown */
+    bool                                m_isCounterReset;   /**< Did the job reset the boot attempt counter? */
+
+    /**
+     * Remember the boot attempt counter before the services stop.
+     */
+    void saveBootAttempts();
+
+    /**
+     * Write the remembered boot attempt counter back, if the job did not reset
+     * it. A failure is logged only.
+     */
+    void restoreBootAttempts();
 
     /**
      * Check the tools and files, which the client pushed before the start.
