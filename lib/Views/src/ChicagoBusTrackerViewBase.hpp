@@ -48,6 +48,7 @@
 #include "./layout/generic/ChicagoBusTrackerViewGeneric.h"
 #include "./layout/32x8/ChicagoBusTrackerView32x8.h"
 #include "./layout/32x16/ChicagoBusTrackerView32x16.h"
+#include "./layout/52x16/ChicagoBusTrackerView52x16.h"
 #include "./layout/64x64/ChicagoBusTrackerView64x64.h"
 
 /******************************************************************************
@@ -93,6 +94,20 @@ public:
  */
 template <>
 class ChicagoBusTrackerView<LAYOUT_32X16> : public ChicagoBusTrackerView32x16
+{
+public:
+
+    /**
+     * Destroys the view.
+     */
+    virtual ~ChicagoBusTrackerView() = default;
+};
+
+/**
+ * View for Chicago Bus Tracker for 52x16 display.
+ */
+template <>
+class ChicagoBusTrackerView<LAYOUT_52X16> : public ChicagoBusTrackerView52x16
 {
 public:
 
