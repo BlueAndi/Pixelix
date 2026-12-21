@@ -28,7 +28,8 @@
 import re
 from pathlib import Path
 
-from build_tc002_extras import boot_library_command, fsarchive_dependencies, supervisor_command, supervisor_dependencies, supervisor_sources
+from build_tc002_extras import (boot_library_command, build_version, fsarchive_dependencies, supervisor_command, supervisor_dependencies,
+                                supervisor_sources)
 
 ###############################################################################
 # Variables
@@ -62,6 +63,41 @@ def test_supervisor_command_is_static_arm() -> None:
     assert "-fno-exceptions" in command
     assert "-fno-rtti" in command
     assert command[command.index("-o") + 1] == "out"
+    assert not [arg for arg in command if arg.startswith("-DPIXELIX_VERSION")]
+
+
+def test_supervisor_command_version() -> None:
+    """Check the supervisor gets the version as string literal.
+
+    Returns:
+        None.
+    """
+    command = supervisor_command("py", ["a.cpp"], ["inc"], "out", "v9.0.0:b")
+
+    assert '-DPIXELIX_VERSION="v9.0.0:b"' in command
+
+
+def test_build_version() -> None:
+    """Check the program version is taken of the build flags of scripts/get_git_rev.py.
+
+    Returns:
+        None.
+    """
+    assert build_version(["-DFOO=1", "-DSW_VERSION=v9.0.0:uc:lc:b", "-DSW_REV=abc"]) == "v9.0.0:uc:lc:b"
+    assert build_version(["-DFOO=1 -DSW_VERSION=v9.0.0"]) == "v9.0.0"
+    assert build_version(['-DSW_VERSION="v9.0.0"']) == "v9.0.0"
+
+
+def test_build_version_rejects_invalid() -> None:
+    """Check no version is passed, if there is none or it has other characters.
+
+    Returns:
+        None.
+    """
+    assert build_version([]) == ""
+    assert build_version(["-DSW_VERSION="]) == ""
+    assert build_version(["-DSW_VERSION=v9;rm"]) == ""
+    assert build_version(["-DSW_VERSION=" + "a" * 65]) == ""
 
 
 def test_boot_library_is_freestanding() -> None:

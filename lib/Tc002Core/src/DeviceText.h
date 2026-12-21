@@ -44,6 +44,7 @@
 /******************************************************************************
  * Includes
  *****************************************************************************/
+#include <stddef.h>
 #include <stdint.h>
 #include <string>
 
@@ -137,6 +138,22 @@ public:
      * @return Trimmed text
      */
     static std::string trim(const std::string& text);
+
+    /**
+     * Check a Pixelix version text (e.g. of a version file): white space
+     * around it is removed, it must not be empty, must not be longer than
+     * MAX_VERSION_LENGTH and may contain only letters, digits and the
+     * characters . _ : + -, e.g. v9.0.0:b.
+     *
+     * @param[in]  text     Text
+     * @param[out] version  Version, only written on success
+     *
+     * @return If it is a version, it returns true otherwise false.
+     */
+    static bool normalizeVersion(const std::string& text, std::string& version);
+
+    /** Maximum length of a version text in characters. */
+    static constexpr size_t MAX_VERSION_LENGTH = 64U;
 
 private:
 

@@ -303,6 +303,14 @@ private:
     bool installFile(const char* name);
 
     /**
+     * Write the version files of the installed supervisor and program. Both
+     * come from the package of the running supervisor, therefore they get its
+     * version. If it has none or the write fails, the files are removed and
+     * the versions stay unknown; this is logged only.
+     */
+    void writeVersions();
+
+    /**
      * Get the path of a file of the package.
      *
      * @param[in] name  File name

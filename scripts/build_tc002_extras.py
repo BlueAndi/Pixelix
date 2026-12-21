@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import glob
 import os
+import re
 import subprocess
 import sys
 from typing import Any
@@ -110,6 +111,15 @@ _DATA_DIR: str = "data"
 # Scripts, which build the filesystem archive and its manifest.
 _FSARCHIVE_SCRIPTS: tuple[str, ...] = ("scripts/tc002_fsarchive.py", "scripts/tc002_run.py")
 
+# Preprocessor definition of the program version, which scripts/get_git_rev.py adds to the build flags.
+_VERSION_DEFINE: str = "SW_VERSION"
+
+# Preprocessor definition of the version in the supervisor (lib/Tc002Supervisor/src/SupervisorVersion.h).
+_SUPERVISOR_VERSION_DEFINE: str = "PIXELIX_VERSION"
+
+# A version, which is passed to the supervisor: the characters of DeviceText::normalizeVersion() and at most 64 of them.
+_VERSION_PATTERN: re.Pattern[str] = re.compile(r"[A-Za-z0-9._:+-]{1,64}")
+
 ################################################################################
 # Classes
 ################################################################################
@@ -135,7 +145,7 @@ def supervisor_sources(project_dir: str) -> list[str]:
     return own_sources + core_sources + hal_sources
 
 
-def supervisor_command(python_exe: str, sources: list[str], includes: list[str], output: str) -> list[str]:
+def supervisor_command(python_exe: str, sources: list[str], includes: list[str], output: str, version: str = "") -> list[str]:
     """Get the command, which builds the static supervisor.
 
     Args:
@@ -143,6 +153,7 @@ def supervisor_command(python_exe: str, sources: list[str], includes: list[str],
         sources: Source files.
         includes: Include directories.
         output: Path of the executable.
+        version: Pixelix version, which the supervisor reports; empty for none.
 
     Returns:
         list[str]: Command with its arguments.
@@ -150,6 +161,10 @@ def supervisor_command(python_exe: str, sources: list[str], includes: list[str],
     command = [python_exe, "-m", "ziglang", "c++", "-std=c++17", "-fno-exceptions", "-fno-rtti"]
 
     command += [f"-I{include}" for include in includes]
+
+    if version:
+        command += [f'-D{_SUPERVISOR_VERSION_DEFINE}="{version}"']
+
     command += sources
     command += link_flags()
     command += ["-o", output]
@@ -196,20 +211,44 @@ def _run(command: list[str], project_dir: str) -> None:
     subprocess.run(command, cwd=project_dir, check=True)
 
 
-def build_supervisor(python_exe: str, project_dir: str, output: str) -> None:
+def build_supervisor(python_exe: str, project_dir: str, output: str, version: str = "") -> None:
     """Build the static supervisor.
 
     Args:
         python_exe: Path to the Python interpreter, which has Zig installed.
         project_dir: Project root directory.
         output: Path of the executable.
+        version: Pixelix version, which the supervisor reports; empty for none.
 
     Returns:
         None.
     """
     sources = [os.path.relpath(source, project_dir) for source in supervisor_sources(project_dir)]
 
-    _run(supervisor_command(python_exe, sources, [_CORE_DIR, _HAL_DIR], output), project_dir)
+    _run(supervisor_command(python_exe, sources, [_CORE_DIR, _HAL_DIR], output, version), project_dir)
+
+
+def build_version(build_flags: list[Any]) -> str:
+    """Get the program version of the build flags (-DSW_VERSION=<version> of scripts/get_git_rev.py).
+
+    Args:
+        build_flags: Build flags; an entry may hold several flags separated by white space.
+
+    Returns:
+        str: Version, or empty if there is none or it has characters, which the supervisor does not accept.
+    """
+    prefix = f"-D{_VERSION_DEFINE}="
+    version = ""
+
+    for entry in build_flags:
+        for flag in str(entry).split():
+            if flag.startswith(prefix):
+                version = flag[len(prefix):].strip('"')
+
+    if _VERSION_PATTERN.fullmatch(version) is None:
+        version = ""
+
+    return version
 
 
 def build_boot_library(python_exe: str, project_dir: str, output: str) -> None:
@@ -279,7 +318,7 @@ def _supervisor_action(target: Any, source: Any, env: Any) -> None:  # pylint: d
     Returns:
         None.
     """
-    build_supervisor(sys.executable, env.subst("$PROJECT_DIR"), str(target[0].abspath))
+    build_supervisor(sys.executable, env.subst("$PROJECT_DIR"), str(target[0].abspath), build_version(env.get("BUILD_FLAGS", [])))
 
 
 def _boot_library_action(target: Any, source: Any, env: Any) -> None:  # pylint: disable=unused-argument
@@ -330,6 +369,9 @@ def _quiet(target: Any, source: Any, env: Any) -> str:  # pylint: disable=unused
 def setup_extras(build_env: Any) -> None:
     """Declare the supervisor and the bootstrap library as targets, which the program depends on.
 
+    The supervisor is built with the program version of the build flags, so
+    it can tell the version of the installation it pushes.
+
     The filesystem archive is a default target of its own: the program does
     not depend on it, so a change in the data folder does not relink the
     program. Its sources are the files of the data folder, therefore SCons
@@ -345,9 +387,11 @@ def setup_extras(build_env: Any) -> None:
     """
     project_dir = build_env.subst("$PROJECT_DIR")
     program = build_env.File("$BUILD_DIR/${PROGNAME}$PROGSUFFIX")
+    # The version is a source too, so a new version rebuilds the supervisor.
+    version = build_env.Value(build_version(build_env.get("BUILD_FLAGS", [])))
 
     supervisor = build_env.Command(
-        f"$BUILD_DIR/{SUPERVISOR_NAME}", supervisor_dependencies(project_dir), build_env.Action(_supervisor_action, _quiet)
+        f"$BUILD_DIR/{SUPERVISOR_NAME}", supervisor_dependencies(project_dir) + [version], build_env.Action(_supervisor_action, _quiet)
     )
     boot_library = build_env.Command(
         f"$BUILD_DIR/{BOOT_LIBRARY_NAME}", boot_library_dependencies(project_dir), build_env.Action(_boot_library_action, _quiet)

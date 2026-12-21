@@ -56,6 +56,7 @@
 
 static bool deviceTextParseNumber(const std::string& text, uint64_t& number);
 static bool deviceTextIsHexDigit(char ch);
+static bool deviceTextIsVersionChar(char ch);
 static bool deviceTextNextLine(const std::string& text, size_t& pos, std::string& line);
 
 /******************************************************************************
@@ -229,6 +230,24 @@ std::string DeviceText::trim(const std::string& text)
     return result;
 }
 
+bool DeviceText::normalizeVersion(const std::string& text, std::string& version)
+{
+    const std::string result  = trim(text);
+    bool              isValid = (false == result.empty()) && (MAX_VERSION_LENGTH >= result.size());
+
+    for (size_t idx = 0U; (idx < result.size()) && (true == isValid); ++idx)
+    {
+        isValid = deviceTextIsVersionChar(result[idx]);
+    }
+
+    if (true == isValid)
+    {
+        version = result;
+    }
+
+    return isValid;
+}
+
 /******************************************************************************
  * Protected Methods
  *****************************************************************************/
@@ -295,6 +314,22 @@ static bool deviceTextIsHexDigit(char ch)
     const bool isUpper = (('A' <= ch) && ('F' >= ch));
 
     return ((true == isDigit) || (true == isLower) || (true == isUpper));
+}
+
+/**
+ * Is a character allowed in a version text?
+ *
+ * @param[in] ch    Character
+ *
+ * @return If it is a letter, a digit or one of . _ : + -, it returns true otherwise false.
+ */
+static bool deviceTextIsVersionChar(char ch)
+{
+    const bool isDigit  = (('0' <= ch) && ('9' >= ch));
+    const bool isLetter = ((('a' <= ch) && ('z' >= ch)) || (('A' <= ch) && ('Z' >= ch)));
+    const bool isMark   = (('.' == ch) || ('_' == ch) || (':' == ch) || ('+' == ch) || ('-' == ch));
+
+    return ((true == isDigit) || (true == isLetter) || (true == isMark));
 }
 
 /**

@@ -45,6 +45,7 @@
 #include "UsbKeeper.h"
 
 #include <BootPolicy.h>
+#include <DeviceText.h>
 #include <JobSequence.h>
 #include <JobStatus.h>
 #include <fcntl.h>
@@ -76,6 +77,7 @@ static int         runMemWatch(int argc, char* argv[]);
 static int         runJob(int argc, char* argv[]);
 static int         runStatus();
 static std::string stripTrailingSlash(const char* path);
+static std::string readVersion(const char* path);
 static void        logFileOpsLine(const char* line);
 
 /******************************************************************************
@@ -83,22 +85,16 @@ static void        logFileOpsLine(const char* line);
  *****************************************************************************/
 
 /** Exit code: successful. */
-static const int EXIT_CODE_OK         = 0;
+static const int EXIT_CODE_OK      = 0;
 
 /** Exit code: the command failed. */
-static const int EXIT_CODE_ERROR      = 1;
+static const int EXIT_CODE_ERROR   = 1;
 
 /** Exit code: invalid command line. */
-static const int EXIT_CODE_USAGE      = 2;
-
-/**
- * Version of the supervisor command line (jobs, job-status, status). It is
- * increased, when a command changes in a way the clients have to know.
- */
-static const char* SUPERVISOR_VERSION = "1";
+static const int EXIT_CODE_USAGE   = 2;
 
 /** Minimum number of arguments of memwatch: program, "memwatch", limit, "--" and the command. */
-static const int MEMWATCH_MIN_ARGC    = 5;
+static const int MEMWATCH_MIN_ARGC = 5;
 
 /** Usage text. */
 static const char* USAGE =
@@ -354,9 +350,9 @@ static int runStatus()
 
     (void)DeviceInfo::readMac(mac);
 
-    /* The program has no version option, therefore its version stays empty. */
-    (void)printf("supervisor-version=%s\n", SUPERVISOR_VERSION);
-    (void)printf("program-version=\n");
+    /* The versions of the installed supervisor and program, written by the push of Pixelix. */
+    (void)printf("supervisor-version=%s\n", readVersion(JobPaths::SUPERVISOR_VERSION_PATH).c_str());
+    (void)printf("program-version=%s\n", readVersion(JobPaths::PROGRAM_VERSION_PATH).c_str());
     (void)printf("boot-attempts=%s\n", attempts.c_str());
     (void)printf("res=%s\n", DeviceInfo::readResState());
     (void)printf("job=%s\n", job.c_str());
@@ -365,6 +361,26 @@ static int runStatus()
     (void)printf("mac=%s\n", mac.c_str());
 
     return EXIT_CODE_OK;
+}
+
+/**
+ * Read a version file of the installed Pixelix.
+ *
+ * @param[in] path  Path of the version file
+ *
+ * @return Version, empty if the file is missing or holds no valid version
+ */
+static std::string readVersion(const char* path)
+{
+    std::string text;
+    std::string version;
+
+    if (true == DeviceInfo::readText(path, text))
+    {
+        (void)DeviceText::normalizeVersion(text, version);
+    }
+
+    return version;
 }
 
 /**

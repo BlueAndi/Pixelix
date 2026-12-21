@@ -41,6 +41,7 @@
 #include "Services.h"
 #include "Supervisor.h"
 #include "SupervisorLog.h"
+#include "SupervisorVersion.h"
 
 #include <BackupMeta.h>
 #include <BootPolicy.h>
@@ -372,6 +373,10 @@ bool JobSteps::pushPixelix()
             (void)LinuxFileOps::removeFile(WEB_UPDATE_STATE[idx]);
         }
 
+        /* The versions of the old installation do not apply any longer. */
+        (void)LinuxFileOps::removeFile(JobPaths::SUPERVISOR_VERSION_PATH);
+        (void)LinuxFileOps::removeFile(JobPaths::PROGRAM_VERSION_PATH);
+
         if ((false == installFile(PACKAGE_FILES[0U])) || (false == installFile(PACKAGE_FILES[1U])))
         {
             fail(JobSequence::ERROR_INTERNAL, "Copying program or supervisor into the work directory failed.");
@@ -389,6 +394,7 @@ bool JobSteps::pushPixelix()
         }
         else
         {
+            writeVersions();
             LinuxFileOps::syncDirectory(JobPaths::STATE_DIR);
             m_isCounterReset = true;
         }
@@ -680,6 +686,28 @@ bool JobSteps::hashBackup(bool& isSquashfs, uint64_t& size)
     }
 
     return isRead;
+}
+
+void JobSteps::writeVersions()
+{
+    const size_t versionLen = strlen(SUPERVISOR_PIXELIX_VERSION);
+
+    /* The pushed program and supervisor come from the package of this job's supervisor, so they have its version. */
+    if (0U == versionLen)
+    {
+        SupervisorLog::write("The supervisor has no version, the installed versions stay unknown.");
+    }
+    else if ((false == LinuxFileOps::writeFileSafe(JobPaths::SUPERVISOR_VERSION_PATH, SUPERVISOR_PIXELIX_VERSION, versionLen)) ||
+             (false == LinuxFileOps::writeFileSafe(JobPaths::PROGRAM_VERSION_PATH, SUPERVISOR_PIXELIX_VERSION, versionLen)))
+    {
+        SupervisorLog::write("Writing the version files failed, the installed versions stay unknown.");
+        (void)LinuxFileOps::removeFile(JobPaths::SUPERVISOR_VERSION_PATH);
+        (void)LinuxFileOps::removeFile(JobPaths::PROGRAM_VERSION_PATH);
+    }
+    else
+    {
+        SupervisorLog::write("Installed version %s.", SUPERVISOR_PIXELIX_VERSION);
+    }
 }
 
 bool JobSteps::installFile(const char* name)

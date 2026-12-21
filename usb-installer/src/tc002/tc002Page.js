@@ -95,7 +95,8 @@ const STATE_LABELS = Object.freeze({
     "mem-available-kib": "Free memory (KiB)",
     "data-free-kib": "Free in /data (KiB)",
     "mac": "MAC address",
-    "supervisor-version": "Supervisor",
+    "program-version": "Installed Pixelix version",
+    "supervisor-version": "Installed supervisor version",
 });
 
 /** Owner hints of a failed connect. */

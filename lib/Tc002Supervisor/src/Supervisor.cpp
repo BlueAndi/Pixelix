@@ -34,6 +34,7 @@
  * Includes
  *****************************************************************************/
 #include "Supervisor.h"
+#include "JobPaths.h"
 #include "LinuxFileOps.h"
 #include "SupervisorLog.h"
 #include "SystemOps.h"
@@ -422,6 +423,9 @@ bool Supervisor::rotateFirmware(const std::string& newPath)
     const std::string programPath = binPath(PROGRAM_NAME);
 
     (void)LinuxFileOps::removeFile(binPath(FAILED_NAME));
+
+    /* The version of a web update is unknown, so is the one after a rollback. */
+    (void)LinuxFileOps::removeFile(statePath(JobPaths::PROGRAM_VERSION_NAME));
 
     /* A program, which was never healthy, does not replace the last good one. */
     if (true == LinuxFileOps::exists(statePath(UPDATE_PENDING_NAME)))

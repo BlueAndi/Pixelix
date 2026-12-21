@@ -58,6 +58,7 @@ static std::string sha256Of(const std::string& text);
 static void        testMemAvailable();
 static void        testMtdIndex();
 static void        testNormalizeMac();
+static void        testNormalizeVersion();
 static void        testPixelixCommandLine();
 static void        testResState();
 static void        testSha256Vectors();
@@ -85,6 +86,7 @@ void runDeviceTextTests()
     RUN_TEST(testMemAvailable);
     RUN_TEST(testMtdIndex);
     RUN_TEST(testNormalizeMac);
+    RUN_TEST(testNormalizeVersion);
     RUN_TEST(testPixelixCommandLine);
     RUN_TEST(testResState);
     RUN_TEST(testSha256Vectors);
@@ -169,6 +171,28 @@ static void testNormalizeMac()
     TEST_ASSERT_FALSE(DeviceText::normalizeMac("cc-c4-b2-44-26-41", mac));
     TEST_ASSERT_FALSE(DeviceText::normalizeMac("cc:c4:b2:44:26:411", mac));
     TEST_ASSERT_EQUAL_STRING("unchanged", mac.c_str());
+}
+
+/**
+ * A version file is trimmed; empty, too long texts and texts with other
+ * characters, e.g. a second line or an equal sign, are rejected.
+ */
+static void testNormalizeVersion()
+{
+    std::string version = "unchanged";
+
+    TEST_ASSERT_TRUE(DeviceText::normalizeVersion("v9.0.0:uc:lc:b\n", version));
+    TEST_ASSERT_EQUAL_STRING("v9.0.0:uc:lc:b", version.c_str());
+    TEST_ASSERT_TRUE(DeviceText::normalizeVersion(std::string(DeviceText::MAX_VERSION_LENGTH, 'a'), version));
+
+    version = "unchanged";
+    TEST_ASSERT_FALSE(DeviceText::normalizeVersion("", version));
+    TEST_ASSERT_FALSE(DeviceText::normalizeVersion(" \r\n", version));
+    TEST_ASSERT_FALSE(DeviceText::normalizeVersion(std::string(DeviceText::MAX_VERSION_LENGTH + 1U, 'a'), version));
+    TEST_ASSERT_FALSE(DeviceText::normalizeVersion("v9.0.0\nv8.0.0", version));
+    TEST_ASSERT_FALSE(DeviceText::normalizeVersion("v9 beta", version));
+    TEST_ASSERT_FALSE(DeviceText::normalizeVersion("a=b", version));
+    TEST_ASSERT_EQUAL_STRING("unchanged", version.c_str());
 }
 
 /**
