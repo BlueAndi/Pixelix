@@ -365,7 +365,9 @@ jobs:
       - name: Install PlatformIO
         run: pip install --disable-pip-version-check platformio==${{ env.PIO_VERSION }}
 
+      # A release is built clean, the package must not depend on an older build folder.
       - name: Restore ${{ env.TC002_ENVIRONMENT }} build folder
+        if: github.event_name != 'release'
         uses: actions/cache/restore@v5
         with:
           path: .pio/build/${{ env.TC002_ENVIRONMENT }}

@@ -55,9 +55,12 @@ in parallel, but applicable later work waits for the preceding gate:
    this artifact with `scripts/package_tc002_release.py` and uploads
    `pixelix-<version>-ulanzi-tc002.zip` to the release with
    `gh release upload --clobber`; it is the only job with write access to the
-   repository contents. `build_native` builds the Linux native application,
-   bundles its non-system runtime libraries and uploads a short-lived
-   artifact. `build_gate` waits for these builds and the size report.
+   repository contents. It fires only when a person publishes a release (or
+   a draft later), because a release which the Release Pipeline publishes with
+   `GITHUB_TOKEN` does not start Main CI; on release events `build_tc002`
+   does not restore the cached build folder. `build_native` builds the Linux
+   native application, bundles its non-system runtime libraries and uploads a
+   short-lived artifact. `build_gate` waits for these builds and the size report.
 4. **Test:** `test` runs the PlatformIO `test` environment. In parallel,
    `native_api_test` downloads the native artifact, exercises the captive
    portal and web server, and uses Schemathesis to check selected positive
@@ -111,8 +114,8 @@ not infer dependencies from arbitrary file contents.
 - PlatformIO packages and pip downloads are cached using the PlatformIO
   version, cache epoch and configuration hash. Firmware build folders are
   restored per environment and saved on push runs; this includes the TC002
-  build folder. The TC002 squashfs tools and their verified source tarballs
-  are cached by the hash of their build script and the Zig toolchain script.
+  build folder, which is not restored on release events. The TC002 squashfs
+  tools and their verified source tarballs are cached by the hash of their build script and the Zig toolchain script.
   The native build tries the runner's SDL3 package first; otherwise it
   builds and caches SDL3.
 - Size reports use current metrics artifacts and attempt to retrieve previous
@@ -148,7 +151,9 @@ full staged Main CI checks and tests itself.
   `manifest.json` (`board`, `kind: tc002-adb`, `version` and name, SHA-256
   and size per file), `program`, `supervisor`, `data.tar`,
   `libpixelix-boot.so`, `mksquashfs`, `unsquashfs` and `licenses/` with the
-  license texts and source references of the squashfs tools.
+  license texts and source references of the squashfs tools. Re-releasing a
+  tag from before the TC002 support fails in `build_tc002`, because the tag
+  has no TC002 environment, and so blocks `deploy`.
 - `size_report` starts after the firmware build and compares available metrics
   with a previous successful release run. It is **not** a dependency of
   `deploy`: a report failure does not itself block publishing assets.
