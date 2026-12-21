@@ -132,6 +132,12 @@ private:
     /** Maximum run time of the reboot command in ms. */
     static constexpr uint32_t REBOOT_TIMEOUT_MS = 10000U;
 
+    /**
+     * Time in ms between the final status and the reboot. The clients poll the status once per second and must read it,
+     * because the reboot loses the status file in /tmp.
+     */
+    static constexpr uint32_t REBOOT_DELAY_MS   = 3000U;
+
     JobRequest                m_request;     /**< Job request */
     JobStatus                 m_status;      /**< Status of the job */
     JobSteps                  m_steps;       /**< Steps, they use request and status */

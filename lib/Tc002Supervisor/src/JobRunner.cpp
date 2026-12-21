@@ -226,6 +226,7 @@ void JobRunner::run(int readyFd)
     /* The reboot follows the final status, the client sees done first. */
     if ((true == isOk) && (true == m_isRebootDue))
     {
+        SystemOps::sleepMs(REBOOT_DELAY_MS);
         reboot();
     }
 
