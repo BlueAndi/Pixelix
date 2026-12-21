@@ -47,6 +47,7 @@
 #include "./layout/generic/DateTimeViewGeneric.h"
 #include "./layout/32x8/DateTimeView32x8.h"
 #include "./layout/32x16/DateTimeView32x16.h"
+#include "./layout/52x16/DateTimeView52x16.h"
 #include "./layout/64x64/DateTimeView64x64.h"
 
 /******************************************************************************
@@ -92,6 +93,20 @@ public:
  */
 template <>
 class DateTimeView<LAYOUT_32X16> : public DateTimeView32x16
+{
+public:
+
+    /**
+     * Destroys the view.
+     */
+    virtual ~DateTimeView() = default;
+};
+
+/**
+ * View for date and time for 52x16 display.
+ */
+template <>
+class DateTimeView<LAYOUT_52X16> : public DateTimeView52x16
 {
 public:
 
