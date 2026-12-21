@@ -100,8 +100,11 @@ static const size_t PACKAGE_COUNT           = sizeof(PACKAGE_FILES) / sizeof(PAC
 /** Index of the data archive in PACKAGE_FILES. */
 static const size_t PACKAGE_DATA_IDX        = 2U;
 
-/** MemAvailable in KiB, which a res image in the RAM disk needs (backup read, restore; the restore limit of milestone 3). */
-static const uint64_t READ_MEM_KIB          = 8192U + (ResRules::RES_SIZE / 1024U);
+/** MemAvailable in KiB, which the read of res into the RAM disk needs (backup, install): the res image plus room for the adb shells of the client after the copy landed in the RAM disk. */
+static const uint64_t READ_RES_MEM_KIB      = (ResRules::RES_SIZE / 1024U) + 4096U;
+
+/** MemAvailable in KiB, which the restore needs before the PC pushes the backup into the RAM disk (milestone 3 value). */
+static const uint64_t RESTORE_MEM_KIB       = 8192U + (ResRules::RES_SIZE / 1024U);
 
 /** Free space in KiB, which must remain in the RAM disk besides the backup. */
 static const uint64_t TMP_RESERVE_KIB       = 1024U;
@@ -195,9 +198,9 @@ bool JobSteps::readRes()
     uint64_t          size       = 0U;
     bool              isOk       = false;
 
-    if ((false == DeviceInfo::readMemAvailableKib(memKib)) || (READ_MEM_KIB > memKib))
+    if ((false == DeviceInfo::readMemAvailableKib(memKib)) || (READ_RES_MEM_KIB > memKib))
     {
-        fail(JobSequence::ERROR_NO_MEMORY, "MemAvailable is " + std::to_string(memKib) + " KiB, " + std::to_string(READ_MEM_KIB) + " KiB needed to read res.");
+        fail(JobSequence::ERROR_NO_MEMORY, "MemAvailable is " + std::to_string(memKib) + " KiB, " + std::to_string(READ_RES_MEM_KIB) + " KiB needed to read res.");
     }
     else if ((false == DeviceInfo::readFreeKib(m_request.jobDir, freeKib)) || (neededKib > freeKib))
     {
@@ -396,9 +399,9 @@ bool JobSteps::checkMemory()
     bool           isOk      = false;
 
     /* The backup in the RAM disk must leave adbd about 8 MiB. */
-    if ((false == DeviceInfo::readMemAvailableKib(memKib)) || (READ_MEM_KIB > memKib))
+    if ((false == DeviceInfo::readMemAvailableKib(memKib)) || (RESTORE_MEM_KIB > memKib))
     {
-        fail(JobSequence::ERROR_NO_MEMORY, "Not enough memory for the restore: MemAvailable " + std::to_string(memKib) + " KiB, " + std::to_string(READ_MEM_KIB) + " KiB needed.");
+        fail(JobSequence::ERROR_NO_MEMORY, "Not enough memory for the restore: MemAvailable " + std::to_string(memKib) + " KiB, " + std::to_string(RESTORE_MEM_KIB) + " KiB needed.");
     }
     else if ((false == DeviceInfo::readFreeKib(m_request.jobDir, freeKib)) || (neededKib > freeKib))
     {
