@@ -4,7 +4,7 @@ Pixelix runs on the Ulanzi TC002 (52x16 LED matrix) and takes the place of the U
 
 Experimental: the port is not finished (no audio, battery or microphone yet).
 
-**Status of this guide:** the browser installer is new. Everything marked "(not yet verified on a device)" was built and tested on a PC, but not yet run on a real TC002 through the browser installer. The marks are removed when the checks are done.
+**Status of this guide:** the browser installer was run on a real TC002 (Chrome on Windows 11, 2026-12-21). What is still marked "(not yet verified on a device)" was not run on a device (the Zadig steps).
 
 ## For owners: install Pixelix on the TC002
 
@@ -59,13 +59,15 @@ See also [SW-UPDATE.md](../../config/SW-UPDATE.md). The web update does not repl
 
 The clock refuses a backup of another clock and a backup which does not hold the Ulanzi app (made while Pixelix was installed). The page then explains why and offers "Restore anyway". Use that only if you know what you do.
 
+Keep the backup of the original Ulanzi firmware (the first one, made before the first installation) apart and name it clearly. Later backups, made while Pixelix was installed, have the same file name pattern and are refused by Restore (unless you choose "Restore anyway"). Chrome saves the files in the download folder.
+
 ### Rescue a stuck device
 
 Pixelix protects itself: after three starts in a row which do not reach 60 seconds of running, it gives up and starts the Ulanzi app instead.
 
 **The Ulanzi clock is shown, although Pixelix is installed.** This is that fallback. In the fallback a short helper keeps the USB connection to the PC reachable (it reconnects USB a few seconds after the power-on if the PC lost the clock), so connect with the installer as usual. Install again (this resets the counter of failed starts) or restore your backup. The helper is part of the bootstrap library of this release; an installation of this release puts it on the clock.
 
-**The stock Ulanzi firmware is on the clock and the PC does not see it** (after the reset button, after a power loss during an installation, or on a clock which never had Pixelix). The clock drops its USB connection about 2.5 seconds after power-on. The step "Rescue a device, which drops USB" of the installer catches this window (not yet verified on a device):
+**The stock Ulanzi firmware is on the clock and the PC does not see it** (after the reset button, after a power loss during an installation, or on a clock which never had Pixelix). The clock drops its USB connection about 2.5 seconds after power-on. The step "Rescue a device, which drops USB" of the installer catches this window:
 
 1. Once: click "Grant access", switch the clock off and on, and choose "Zkswe" as soon as it is listed. It disappears again after about 2.5 seconds; if it is gone, repeat.
 2. Click "Start rescue", then switch the clock off and on again. Keep the USB cable connected and the page in the foreground.
@@ -971,3 +973,16 @@ Tested with the PC script `scripts/tc002_install.py` (the browser path follows s
 - [x] Power loss during "Flashing res" (install, the backup was pulled before).
 
   Result: the owner switched the clock off hard as soon as "Flashing res" was shown. After power-on the display showed "Ulanzi" only for about a minute, USB was visible for about 1 s about 13 s after power-on; then the Ulanzi app ran (`zkdaemon` reflashed `res` from `/mnt/storage/update.img`). After the PC rescue: `res` stock, `/data/pixelix` intact (settings, state; the temporary `install/new.bin` was left, 3412 KiB free). A backup of this `res` is pristine but differs from the owner's original backup (SHA-256 `cf6ea73e…` instead of `85ec2e10…`): it is the reflash image inside the clock, not the owner's app. `install` again: done, Pixelix runs, counter 0, 6552 KiB free (the leftover image was removed). The script reported after the power cut that the device does not answer and the job keeps running (the job cannot report a power loss).
+
+## Milestone 4 browser acceptance (run on a device, 2026-12-21)
+
+Tested with Chrome on Windows 11. The installer page was built locally with a locally built TC002 package (`npm run build`, `scripts/package_tc002_release.py`, `scripts/prepare_usb_installer.py assemble`) and served from `http://127.0.0.1`.
+
+- [x] Connect: WebUSB connect without a driver installation; the page showed the device (MAC `cc:c4:b2:44:26:41`).
+- [x] Backup: the first run failed because the download offer sat in the job card below the visible part of the page. The owner did not see it, the job waited 10 minutes for the acknowledge and stopped without writing anything. Fixed: the page scrolls to the job card when a job starts and to the download button (focused) when the backup is offered. Afterwards: backup read, downloaded and done in 10 s.
+- [x] Install: done (backup downloaded, Pixelix installed, the device rebooted).
+- [x] Tab closed during `build-image`: a new tab connected, reported the running install job, continued it and ended with "Pixelix installed".
+- [x] Restore with a backup taken while Pixelix was installed: refused by the device (not the original Ulanzi firmware), nothing written. Restore with the original backup: done in 16 s, the Ulanzi app came up and USB dropped.
+- [x] Rescue: "Start rescue", the owner power-cycled the clock; the page sent the command in the USB window and the TC002 stayed connected over USB.
+- [x] Install from the original firmware again: the offered backup was recognized as the original (same SHA-256 as the first backup), Pixelix installed.
+- [x] The Ulanzi fallback was checked with the PC script (job acceptance above); connecting to it is the same as a normal connect.
