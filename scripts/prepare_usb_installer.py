@@ -27,6 +27,7 @@
 # Imports
 ################################################################################
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -53,6 +54,12 @@ TAG_PATTERN = re.compile(
 SAFE_NAME_PATTERN = re.compile(r"^[0-9A-Za-z._-]+$")
 
 SHA256_PATTERN = re.compile(r"^[0-9A-Fa-f]{64}$")
+
+# Kind of the Ulanzi TC002 package, installed over adb instead of flashed. ESP32 packages have no kind.
+TC002_KIND = "tc002-adb"
+
+# Folder of the license texts in a TC002 package.
+TC002_LICENSES = "licenses"
 
 ################################################################################
 # Classes
@@ -257,6 +264,56 @@ def validate_package(manifest: dict[str, Any], manifest_path: Path) -> None:
             raise ValueError(f"{error} ({key})")
 
 
+def validate_tc002_package(manifest: dict[str, Any], manifest_path: Path) -> None:
+    """Validate the required fields of a TC002 package manifest.
+
+    Args:
+        manifest: Parsed package manifest with the kind "tc002-adb".
+        manifest_path: Manifest file, used for error messages.
+
+    Returns:
+        None.
+
+    Raises:
+        ValueError: If a required field is missing or has an invalid value.
+    """
+    error = f"Invalid TC002 package manifest: {manifest_path}"
+    files = manifest.get("files")
+
+    if (not isinstance(manifest.get("board"), str)) or (not SAFE_NAME_PATTERN.match(manifest["board"])):
+        raise ValueError(f"{error} (board)")
+
+    if (not isinstance(manifest.get("version"), str)) or (not manifest["version"]):
+        raise ValueError(f"{error} (version)")
+
+    if (not isinstance(files, list)) or (not files):
+        raise ValueError(f"{error} (files)")
+
+    for entry in files:
+        if not isinstance(entry, dict):
+            raise ValueError(f"{error} (file)")
+
+        size = entry.get("size")
+        if (not isinstance(entry.get("name"), str)) or (not SAFE_NAME_PATTERN.match(entry["name"])):
+            raise ValueError(f"{error} (file name)")
+        if (not isinstance(entry.get("sha256"), str)) or (not SHA256_PATTERN.match(entry["sha256"])):
+            raise ValueError(f"{error} (file sha256)")
+        if (not isinstance(size, int)) or isinstance(size, bool) or (0 > size):
+            raise ValueError(f"{error} (file size)")
+
+
+def target_name(manifest: dict[str, Any]) -> str:
+    """Get the name of a target, which is its directory name in the release folder.
+
+    Args:
+        manifest: Validated package manifest.
+
+    Returns:
+        Environment of an ESP32 package, board of a TC002 package.
+    """
+    return str(manifest["board"]) if TC002_KIND == manifest.get("kind") else str(manifest["environment"])
+
+
 def read_package(package_directory: Path) -> dict[str, Any]:
     """Load and validate one flash package manifest.
 
@@ -279,7 +336,12 @@ def read_package(package_directory: Path) -> dict[str, Any]:
     if not isinstance(manifest, dict):
         raise ValueError(f"Invalid flash package manifest: {manifest_path}")
 
-    validate_package(manifest, manifest_path)
+    if "kind" not in manifest:
+        validate_package(manifest, manifest_path)
+    elif TC002_KIND == manifest["kind"]:
+        validate_tc002_package(manifest, manifest_path)
+    else:
+        raise ValueError(f"Unknown package kind in {manifest_path}")
 
     return manifest
 
@@ -315,6 +377,45 @@ def copy_package_images(
         image["url"] = f"{url_prefix}/{filename}"
 
 
+def copy_tc002_files(
+    package_directory: Path,
+    destination_directory: Path,
+    url_prefix: str,
+    manifest: dict[str, Any],
+) -> None:
+    """Verify and copy the files and license texts of a TC002 package and add the file URLs.
+
+    Args:
+        package_directory: Source directory of the TC002 package.
+        destination_directory: Destination directory of the files.
+        url_prefix: Pages-relative URL of the destination directory.
+        manifest: Package manifest, updated with the file URLs.
+
+    Returns:
+        None.
+
+    Raises:
+        FileNotFoundError: If a file is missing.
+        ValueError: If the size or SHA-256 of a file differs from the manifest.
+    """
+    for entry in manifest["files"]:
+        filename = str(entry["name"])
+        source = package_directory / filename
+        if not source.is_file():
+            raise FileNotFoundError(f"TC002 package file is missing: {source}")
+
+        content = source.read_bytes()
+        if (entry["size"] != len(content)) or (entry["sha256"].lower() != hashlib.sha256(content).hexdigest()):
+            raise ValueError(f"TC002 package file does not match its manifest: {source}")
+
+        (destination_directory / filename).write_bytes(content)
+        entry["url"] = f"{url_prefix}/{filename}"
+
+    licenses = package_directory / TC002_LICENSES
+    if licenses.is_dir():
+        shutil.copytree(licenses, destination_directory / TC002_LICENSES, dirs_exist_ok=True)
+
+
 def assemble_release(packages_directory: Path, site_directory: Path, release: dict[str, Any]) -> bool:
     """Copy all board images of one release and write its manifest.
 
@@ -340,7 +441,7 @@ def assemble_release(packages_directory: Path, site_directory: Path, release: di
 
     for package_directory in package_directories:
         manifest = read_package(package_directory)
-        environment = str(manifest["environment"])
+        environment = target_name(manifest)
 
         if environment in target_names:
             raise ValueError(
@@ -349,14 +450,22 @@ def assemble_release(packages_directory: Path, site_directory: Path, release: di
 
         destination_directory = site_directory / release_url / environment
         destination_directory.mkdir(parents=True, exist_ok=True)
-        copy_package_images(package_directory, destination_directory, f"{release_url}/{environment}", manifest)
+
+        if TC002_KIND == manifest.get("kind"):
+            if release["version"] != manifest["version"]:
+                raise ValueError(
+                    f"TC002 package version {manifest['version']} differs from release {release['tag']}")
+            copy_tc002_files(package_directory, destination_directory, f"{release_url}/{environment}", manifest)
+        else:
+            copy_package_images(package_directory, destination_directory, f"{release_url}/{environment}", manifest)
+
         targets.append(manifest)
 
     index = {
         "version": release["version"],
         "targets": sorted(
             targets,
-            key=lambda target: target["environment"].lower(),
+            key=lambda target: target_name(target).lower(),
         ),
     }
 

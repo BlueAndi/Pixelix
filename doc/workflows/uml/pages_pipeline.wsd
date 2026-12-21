@@ -5,7 +5,7 @@ start
 :Receive source_ref and optional release_tag;
 :Checkout source and build installer;
 :List non-draft releases;
-:Download available USB archives;
+:Download available USB archives\nand TC002 packages;
 :Assemble installer site and select default;
 :Check 800 MB site limit;
 :Add Home Assistant blueprints;

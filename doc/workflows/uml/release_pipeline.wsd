@@ -18,9 +18,11 @@ if (Checks passed?) then ([yes])
     end note
   fork again
     :Build, package and verify\nLinux and Windows native releases;
+  fork again
+    :Cross compile Ulanzi TC002,\nbuild squashfs tools and\npackage the TC002 release;
   end fork
   if (Builds passed?) then ([yes])
-    :Deploy USB and native archives\nto the GitHub release;
+    :Deploy USB, native and TC002\narchives to the GitHub release;
     :Call Pages workflow;
   endif
 endif

@@ -87,7 +87,7 @@ jobs:
               env:
                   GH_TOKEN: ${{ github.token }}
               run: |
-                  # Releases without USB flash packages archive are skipped by the assembly script.
+                  # Releases without USB flash packages archive and TC002 package are skipped by the assembly script.
                   for TAG in $(python scripts/prepare_usb_installer.py list-tags --releases-meta releases-meta.json); do
                     ARCHIVE_NAME="${GITHUB_REPOSITORY#*/}-${TAG}-usb-flash-packages.zip"
                     if gh release download "$TAG" \
@@ -98,6 +98,14 @@ jobs:
                       unzip -q "downloads/$TAG/$ARCHIVE_NAME" -d "releases/$TAG"
                     else
                       echo "::warning::No USB flash packages for release $TAG"
+                    fi
+                    # The Ulanzi TC002 package is optional; the assembly script adds it as target of the release.
+                    if gh release download "$TAG" \
+                      --repo "$GITHUB_REPOSITORY" \
+                      --pattern "pixelix-*-ulanzi-tc002.zip" \
+                      --dir "downloads/$TAG/tc002"; then
+                      mkdir -p "releases/$TAG"
+                      unzip -q downloads/"$TAG"/tc002/pixelix-*-ulanzi-tc002.zip -d "releases/$TAG/usb-flash-ulanzi-tc002"
                     fi
                   done
 

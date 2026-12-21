@@ -421,6 +421,49 @@ jobs:
           include-hidden-files: true
           retention-days: 7
 
+  # On a published release, package the TC002 build of this run and attach it to
+  # the release. An existing asset of the same name, e.g. from the Release
+  # Pipeline, is replaced. Only this job gets write access to the contents.
+  release_tc002:
+    needs: build_tc002
+    if: github.event_name == 'release' && needs.build_tc002.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      # The artifact keeps the folders below .pio, e.g. build/<environment>/program.
+      - name: Download the TC002 build
+        uses: actions/download-artifact@v7
+        with:
+          name: tc002-${{ github.sha }}
+          path: .pio
+
+      - name: Package the TC002 release
+        env:
+          TAG_NAME: ${{ github.event.release.tag_name }}
+        run: |
+          python scripts/package_tc002_release.py \
+            --tag "$TAG_NAME" \
+            --build-dir ".pio/build/${TC002_ENVIRONMENT}" \
+            --tools-dir .pio/tc002-tools \
+            --output-dir "$RUNNER_TEMP/tc002-package"
+
+      - name: Upload the TC002 release package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.event.release.tag_name }}
+        run: |
+          gh release upload "$TAG_NAME" "$RUNNER_TEMP"/tc002-package/pixelix-*-ulanzi-tc002.zip \
+            --repo "$GITHUB_REPOSITORY" --clobber
+
   build_gate:
     if: always() && !cancelled()
     needs: [check_gate, build, build_tc002, build_native, size_report]

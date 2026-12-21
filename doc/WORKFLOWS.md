@@ -7,7 +7,8 @@ the source of truth; this document describes their current behavior.
 Workflows default to read-only repository contents access, except the backfill
 workflow, which requires write access to update a release. Jobs that need
 additional permissions declare them explicitly: change detection reads pull
-requests, size reports read Actions data, release deployment writes contents,
+requests, size reports read Actions data, release deployment and the TC002
+release upload write contents,
 and Pages deployment uses Pages and OIDC permissions.
 
 | Workflow | Trigger | Purpose |
@@ -49,8 +50,12 @@ in parallel, but applicable later work waits for the preceding gate:
    Zig, verifies its `program`, `supervisor`, `libpixelix-boot.so` and
    `data.tar` outputs, builds the static squashfs tools with
    `scripts/build_tc002_tools.py` and uploads all of them as the 7-day
-   artifact `tc002-<commit>`. It has no filesystem image, no size metrics and
-   no release assets. `build_native` builds the Linux native application,
+   artifact `tc002-<commit>`. It has no filesystem image and no size metrics.
+   Only in Main CI and only on a published release, `release_tc002` packages
+   this artifact with `scripts/package_tc002_release.py` and uploads
+   `pixelix-<version>-ulanzi-tc002.zip` to the release with
+   `gh release upload --clobber`; it is the only job with write access to the
+   repository contents. `build_native` builds the Linux native application,
    bundles its non-system runtime libraries and uploads a short-lived
    artifact. `build_gate` waits for these builds and the size report.
 4. **Test:** `test` runs the PlatformIO `test` environment. In parallel,
@@ -135,12 +140,22 @@ full staged Main CI checks and tests itself.
   verified on their respective operating systems. Release source comes from
   the requested tag; native packaging tools are checked out from the workflow
   run's commit.
+- `build_tc002` cross compiles the Ulanzi TC002 environment from the tag with
+  Zig, builds the squashfs tools from their pinned sources (no cache, like the
+  firmware) and packages them with `scripts/package_tc002_release.py`, taken
+  from the workflow run's commit, as `pixelix-<version>-ulanzi-tc002.zip`. The
+  version is the tag without a leading `v`. The package contains
+  `manifest.json` (`board`, `kind: tc002-adb`, `version` and name, SHA-256
+  and size per file), `program`, `supervisor`, `data.tar`,
+  `libpixelix-boot.so`, `mksquashfs`, `unsquashfs` and `licenses/` with the
+  license texts and source references of the squashfs tools.
 - `size_report` starts after the firmware build and compares available metrics
   with a previous successful release run. It is **not** a dependency of
   `deploy`: a report failure does not itself block publishing assets.
-- `deploy` requires successful firmware and native builds, downloads their
-  artifacts, creates the combined USB archive and publishes it together with
-  the native archives to the selected GitHub release.
+- `deploy` requires successful firmware, native and TC002 builds, downloads
+  their artifacts, creates the combined USB archive and publishes it together
+  with the native archives and the TC002 package to the selected GitHub
+  release.
 - After deployment, `publish_installer` calls the Pages workflow with the
   release tag as `source_ref`. It does not pass `release_tag`, so Pages uses
   its default-release selection rather than necessarily selecting this tag.
@@ -162,7 +177,11 @@ no stable release exists.
 
 The workflow builds the installer with Node.js, lists up to 200 non-draft
 releases, downloads available USB package archives, and assembles the site.
-Releases without the archive are skipped. It fails if the assembled site
+If a release has the asset `pixelix-<version>-ulanzi-tc002.zip`, it is
+extracted next to the USB flash packages; the assembly verifies its files
+against its manifest and adds it as target with `kind: tc002-adb` to the
+release's target list, with its files below `firmware/<tag>/ulanzi-tc002/`.
+Releases with neither the archive nor the TC002 package are skipped. It fails if the assembled site
 exceeds 800 MB, copies the Home Assistant blueprints into the site, then
 uploads and deploys a Pages artifact. Deployments share a concurrency group
 and are serialized.

@@ -25,6 +25,7 @@
 ################################################################################
 # Imports
 ################################################################################
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -350,3 +351,171 @@ def test_same_version_with_different_tags(tmp_path: Path, monkeypatch: pytest.Mo
     catalog = json.loads((site / "releases.json").read_text(encoding="utf-8"))
     assert {"11.0.0", "v11.0.0"} == {release["tag"] for release in catalog["releases"]}
     assert (site / "firmware/v11.0.0/manifest.json").is_file()
+
+
+def create_tc002_package(releases_dir: Path, tag: str, version: str) -> Path:
+    """Create one extracted TC002 release package of a release.
+
+    Args:
+        releases_dir: Release package root.
+        tag: Release tag.
+        version: Version in the package manifest.
+
+    Returns:
+        Package directory.
+    """
+    package = releases_dir / tag / "usb-flash-ulanzi-tc002"
+    (package / "licenses").mkdir(parents=True)
+    (package / "licenses" / "SOURCES.txt").write_text("sources", encoding="utf-8")
+    files = []
+
+    for name in ("program", "supervisor", "data.tar", "libpixelix-boot.so", "mksquashfs", "unsquashfs"):
+        content = name.encode("utf-8")
+        (package / name).write_bytes(content)
+        files.append({"name": name, "sha256": hashlib.sha256(content).hexdigest(), "size": len(content)})
+
+    (package / "manifest.json").write_text(json.dumps({
+        "board": "ulanzi-tc002",
+        "kind": "tc002-adb",
+        "version": version,
+        "files": files,
+    }), encoding="utf-8")
+
+    return package
+
+
+def test_assemble_accepts_tc002_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A TC002 package becomes a target of its release, next to the ESP32 targets.
+
+    Args:
+        tmp_path: Temporary test directory.
+        monkeypatch: Pytest fixture used to replace the installer assets path.
+
+    Returns:
+        None.
+    """
+    releases_dir = tmp_path / "releases"
+    create_package(releases_dir, "11.2.0", "board-a")
+    create_tc002_package(releases_dir, "11.2.0", "11.2.0")
+    site = tmp_path / "site"
+
+    assemble_single(tmp_path, monkeypatch, releases_dir)
+
+    manifest = json.loads((site / "firmware/11.2.0/manifest.json").read_text(encoding="utf-8"))
+    assert ["board-a", None] == [target.get("environment") for target in manifest["targets"]]
+    tc002 = manifest["targets"][1]
+    assert "tc002-adb" == tc002["kind"]
+    assert "ulanzi-tc002" == tc002["board"]
+    assert "chip" not in tc002
+    assert "firmware/11.2.0/ulanzi-tc002/program" == tc002["files"][0]["url"]
+
+    for entry in tc002["files"]:
+        assert (site / entry["url"]).is_file()
+
+    assert (site / "firmware/11.2.0/ulanzi-tc002/licenses/SOURCES.txt").is_file()
+
+
+def test_assemble_tc002_package_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A release with only the TC002 package is offered too.
+
+    Args:
+        tmp_path: Temporary test directory.
+        monkeypatch: Pytest fixture used to replace the installer assets path.
+
+    Returns:
+        None.
+    """
+    releases_dir = tmp_path / "releases"
+    create_tc002_package(releases_dir, "11.2.0", "11.2.0")
+
+    assemble_single(tmp_path, monkeypatch, releases_dir)
+
+    catalog = json.loads((tmp_path / "site" / "releases.json").read_text(encoding="utf-8"))
+    assert ["11.2.0"] == [release["tag"] for release in catalog["releases"]]
+
+
+@pytest.mark.parametrize("key,value", [
+    ("kind", "tc002-other"), ("board", ""), ("board", "../x"), ("version", "11.3.0"), ("files", []),
+    ("name", "../program"), ("sha256", "0" * 64), ("sha256", "00"), ("size", 1), ("size", True), ("size", "7"),
+])
+def test_assemble_invalid_tc002_package_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str, value: Any) -> None:
+    """A TC002 package with an invalid field or a file not matching its manifest aborts the assembly.
+
+    Args:
+        tmp_path: Temporary test directory.
+        monkeypatch: Pytest fixture used to replace the installer assets path.
+        key: Manifest or file field to replace.
+        value: Invalid field value.
+
+    Returns:
+        None.
+    """
+    releases_dir = tmp_path / "releases"
+    package = create_tc002_package(releases_dir, "11.2.0", "11.2.0")
+    manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8"))
+
+    if key in manifest:
+        manifest[key] = value
+    else:
+        manifest["files"][0][key] = value
+
+    (package / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        assemble_single(tmp_path, monkeypatch, releases_dir)
+
+
+def test_assemble_tc002_missing_file_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A TC002 package with a missing file aborts the assembly.
+
+    Args:
+        tmp_path: Temporary test directory.
+        monkeypatch: Pytest fixture used to replace the installer assets path.
+
+    Returns:
+        None.
+    """
+    releases_dir = tmp_path / "releases"
+    package = create_tc002_package(releases_dir, "11.2.0", "11.2.0")
+    (package / "supervisor").unlink()
+
+    with pytest.raises(FileNotFoundError):
+        assemble_single(tmp_path, monkeypatch, releases_dir)
+
+
+def test_esp32_validation_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An ESP32 package still needs its chip and gets the same site manifest as before.
+
+    Args:
+        tmp_path: Temporary test directory.
+        monkeypatch: Pytest fixture used to replace the installer assets path.
+
+    Returns:
+        None.
+    """
+    releases_dir = tmp_path / "releases"
+    create_package(releases_dir, "11.2.0", "board-a")
+    create_tc002_package(releases_dir, "11.2.0", "11.2.0")
+    site = tmp_path / "site"
+
+    assemble_single(tmp_path, monkeypatch, releases_dir)
+
+    manifest = json.loads((site / "firmware/11.2.0/manifest.json").read_text(encoding="utf-8"))
+    assert {
+        "environment": "board-a",
+        "chip": "ESP32",
+        "board": "board",
+        "eraseAll": True,
+        "flashMode": "keep",
+        "flashFrequency": "keep",
+        "flashSize": "detect",
+        "images": [{"file": "firmware.bin", "sha256": "0" * 64, "offset": 0, "url": "firmware/11.2.0/board-a/firmware.bin"}],
+    } == manifest["targets"][0]
+
+    package_manifest = releases_dir / "11.2.0" / "usb-flash-board-a" / "manifest.json"
+    esp32 = json.loads(package_manifest.read_text(encoding="utf-8"))
+    del esp32["chip"]
+    package_manifest.write_text(json.dumps(esp32), encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        pui.assemble(releases_dir, [meta("11.2.0")], tmp_path / "site2", "")

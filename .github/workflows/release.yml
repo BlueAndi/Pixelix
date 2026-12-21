@@ -27,6 +27,8 @@ env:
   SDL3_VERSION: "release-3.4.18"
   PYLINT_VERSION: "4.1.3"
   YAMLLINT_VERSION: "1.37.1"
+  # Ulanzi TC002, cross compiled with Zig and therefore not part of the build matrix.
+  TC002_ENVIRONMENT: "ulanzi-tc002-LED-52x16"
 
 # A workflow run is made up of one or more jobs that can run sequentially or in parallel.
 jobs:
@@ -289,6 +291,69 @@ jobs:
           if-no-files-found: error
           retention-days: 5
 
+  # Build the Ulanzi TC002 release package for the browser installer. Like the
+  # firmware, it is a clean build of the tag; the squashfs tools are built from
+  # their pinned and verified sources. The package script comes from the
+  # workflow run's commit, like the native packaging tools.
+  build_tc002:
+    needs: [check_python, check_yaml]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.inputs.tag_name }}
+
+      - name: Checkout release packaging tools
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          path: release-tooling
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache PlatformIO core and packages
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: ${{ runner.os }}-pio-${{ env.PIO_CACHE_EPOCH }}-${{ env.PIO_VERSION }}-${{ hashFiles('platformio.ini', 'config/*.ini') }}
+          restore-keys: |
+            ${{ runner.os }}-pio-${{ env.PIO_CACHE_EPOCH }}-${{ env.PIO_VERSION }}-
+
+      - name: Install PlatformIO
+        run: pip install --disable-pip-version-check platformio==${{ env.PIO_VERSION }}
+
+      # The build runs scripts/build_tc002_extras.py, which writes supervisor,
+      # libpixelix-boot.so and the filesystem archive data.tar next to program.
+      - name: Compile ${{ env.TC002_ENVIRONMENT }}
+        run: platformio run --environment "${TC002_ENVIRONMENT}"
+
+      - name: Build the TC002 squashfs tools
+        run: python scripts/build_tc002_tools.py
+
+      - name: Package the TC002 release
+        env:
+          TAG_NAME: ${{ github.event.inputs.tag_name }}
+        run: |
+          python release-tooling/scripts/package_tc002_release.py \
+            --tag "$TAG_NAME" \
+            --build-dir ".pio/build/${TC002_ENVIRONMENT}" \
+            --tools-dir .pio/tc002-tools \
+            --output-dir "$RUNNER_TEMP/tc002-package"
+
+      - name: Upload TC002 release package
+        uses: actions/upload-artifact@v6
+        with:
+          name: tc002-release
+          path: ${{ runner.temp }}/tc002-package/pixelix-*-ulanzi-tc002.zip
+          if-no-files-found: error
+          retention-days: 5
+
   # Show firmware and filesystem size changes against the prior release run.
   size_report:
     runs-on: ubuntu-latest
@@ -357,7 +422,7 @@ jobs:
   deploy:
     # The type of runner that the job will run on.
     runs-on: ubuntu-latest
-    needs: [build, build_native, check_python]
+    needs: [build, build_native, build_tc002, check_python]
     permissions:
       contents: write
     steps:
@@ -377,6 +442,12 @@ jobs:
         with:
           pattern: native-*
           path: ${{ github.workspace }}/native-artifacts
+
+      - name: Download TC002 release package
+        uses: actions/download-artifact@v7
+        with:
+          name: tc002-release
+          path: ${{ github.workspace }}/tc002-artifacts
 
       - name: Archive USB flash packages
         env:
@@ -400,6 +471,7 @@ jobs:
           files: |
             ${{ github.workspace }}/${{ github.event.repository.name }}-${{ github.event.inputs.tag_name }}-usb-flash-packages.zip
             ${{ github.workspace }}/native-artifacts/native-*/*
+            ${{ github.workspace }}/tc002-artifacts/pixelix-*-ulanzi-tc002.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
