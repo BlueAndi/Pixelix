@@ -44,6 +44,7 @@
 #include <Wire.h>
 #include <IconTextPlugin.h>
 #include <ViewConfig.h>
+#include <Layouts.h>
 #include <ScrollContainer.h>
 
 #include "ButtonDrv.h"
@@ -108,7 +109,12 @@ static const char WELCOME_PLUGIN_TYPE[]    = "IconTextPlugin";
  * Icon of the welcome plugin, incl. the full path. The plugins load the icon
  * exactly from the given path, therefore it must be complete.
  */
+#if LAYOUT_52X16 == LAYOUT_TYPE
+/* The 52x16 layout has a 16x16 icon area, therefore the welcome icon in 16x16 is used. */
+static const char WELCOME_ICON_FILE_NAME[] = "/configuration/smiley16x16.bmp";
+#else
 static const char WELCOME_ICON_FILE_NAME[] = "/configuration/smiley.bmp";
+#endif
 
 /* Full path of the animated logo, copied by the build to fit the display layout. */
 const char* InitState::LOGO_FILE_NAME      = "/images/LogoStartup.gif";
