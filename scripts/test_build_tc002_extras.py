@@ -109,7 +109,8 @@ def test_supervisor_sources_exclude_arduino_units() -> None:
 
     assert "main.cpp" in names
     core_units = ("SupervisorPolicy.cpp", "TarReader.cpp", "ManifestKeys.cpp", "DataMerger.cpp", "ElfCheck.cpp")
-    for core in core_units + ("MemWatchPolicy.cpp", "UploadStager.cpp"):
+    job_units = ("JobStatus.cpp", "JobPolicy.cpp", "JobSequence.cpp", "ResRules.cpp", "BackupMeta.cpp", "DeviceText.cpp", "Sha256.cpp")
+    for core in core_units + ("MemWatchPolicy.cpp", "UploadStager.cpp") + job_units:
         assert core in names
     assert "LinuxFileOps.cpp" in names
     assert "NetConfigText.cpp" not in names

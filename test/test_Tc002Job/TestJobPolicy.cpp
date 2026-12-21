@@ -64,6 +64,9 @@ static void testAckMismatchFails();
 static void testAckChecksumCaseAndNewline();
 static void testAckTimeoutWraps();
 
+extern void runJobSequenceTests();
+extern void runDeviceTextTests();
+
 /******************************************************************************
  * Local Variables
  *****************************************************************************/
@@ -110,6 +113,8 @@ int main(int argc, char** argv)
     RUN_TEST(testAckMismatchFails);
     RUN_TEST(testAckChecksumCaseAndNewline);
     RUN_TEST(testAckTimeoutWraps);
+    runJobSequenceTests();
+    runDeviceTextTests();
 
     return UNITY_END();
 }

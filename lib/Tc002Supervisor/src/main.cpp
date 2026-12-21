@@ -33,6 +33,8 @@
 /******************************************************************************
  * Includes
  *****************************************************************************/
+#include "DeviceInfo.h"
+#include "JobRunner.h"
 #include "LinuxFileOps.h"
 #include "MemWatch.h"
 #include "MemWatchPolicy.h"
@@ -40,10 +42,15 @@
 #include "Supervisor.h"
 #include "SupervisorLog.h"
 
+#include <BootPolicy.h>
+#include <JobSequence.h>
+#include <JobStatus.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <string.h>
 #include <string>
 #include <unistd.h>
+#include <vector>
 
 /******************************************************************************
  * Compiler Switches
@@ -64,6 +71,8 @@
 static void        ensureStandardFds();
 static int         runCommand(int argc, char* argv[]);
 static int         runMemWatch(int argc, char* argv[]);
+static int         runJob(int argc, char* argv[]);
+static int         runStatus();
 static std::string stripTrailingSlash(const char* path);
 static void        logFileOpsLine(const char* line);
 
@@ -72,19 +81,31 @@ static void        logFileOpsLine(const char* line);
  *****************************************************************************/
 
 /** Work directory of Pixelix. */
-static const char* WORK_DIR        = "/data/pixelix";
+static const char* WORK_DIR           = "/data/pixelix";
 
 /** Exit code: successful. */
-static const int EXIT_CODE_OK      = 0;
+static const int EXIT_CODE_OK         = 0;
 
 /** Exit code: the command failed. */
-static const int EXIT_CODE_ERROR   = 1;
+static const int EXIT_CODE_ERROR      = 1;
 
 /** Exit code: invalid command line. */
-static const int EXIT_CODE_USAGE   = 2;
+static const int EXIT_CODE_USAGE      = 2;
+
+/** Boot attempt counter of the bootstrap library. */
+static const char* BOOT_ATTEMPTS_PATH = "/data/pixelix/state/boot-attempts";
+
+/** Filesystem of the work directory. */
+static const char* DATA_MOUNT         = "/data";
+
+/**
+ * Version of the supervisor command line (jobs, job-status, status). It is
+ * increased, when a command changes in a way the clients have to know.
+ */
+static const char* SUPERVISOR_VERSION = "1";
 
 /** Minimum number of arguments of memwatch: program, "memwatch", limit, "--" and the command. */
-static const int MEMWATCH_MIN_ARGC = 5;
+static const int MEMWATCH_MIN_ARGC    = 5;
 
 /** Usage text. */
 static const char* USAGE =
@@ -96,7 +117,11 @@ static const char* USAGE =
     "  supervisor apply-data <tar> <work-dir>       Merge a filesystem archive\n"
     "  supervisor memwatch <limit-KiB> -- <path> [args...]\n"
     "                                               Run a command, kill it if MemAvailable drops below the limit\n"
-    "                                               Exit code: the one of the command, 125 killed, 126/127 not started\n";
+    "                                               Exit code: the one of the command, 125 killed, 126/127 not started\n"
+    "  supervisor job <backup|install|restore|update> <job-dir> [--dry-run|--force|--wipe-data]\n"
+    "                                               Start a detached job, exit code 3 if another job runs\n"
+    "  supervisor job-status <job-dir>              Print the status of the last job\n"
+    "  supervisor status                            Print the state of the device\n";
 
 /******************************************************************************
  * External Functions
@@ -108,7 +133,7 @@ static const char* USAGE =
  * @param[in] argc  Number of arguments
  * @param[in] argv  Arguments
  *
- * @return Exit code: 0 ok, 1 failure, 2 usage; memwatch see MemWatchPolicy
+ * @return Exit code: 0 ok, 1 failure, 2 usage, 3 job busy; memwatch see MemWatchPolicy
  */
 int main(int argc, char* argv[])
 {
@@ -127,6 +152,18 @@ int main(int argc, char* argv[])
     else if (0 == strcmp(argv[1], "memwatch"))
     {
         exitCode = runMemWatch(argc, argv);
+    }
+    else if (0 == strcmp(argv[1], "job"))
+    {
+        exitCode = runJob(argc, argv);
+    }
+    else if ((3 == argc) && (0 == strcmp(argv[1], "job-status")))
+    {
+        exitCode = JobRunner::printStatus(stripTrailingSlash(argv[2]));
+    }
+    else if ((2 == argc) && (0 == strcmp(argv[1], "status")))
+    {
+        exitCode = runStatus();
     }
     else
     {
@@ -246,6 +283,89 @@ static int runMemWatch(int argc, char* argv[])
     }
 
     return exitCode;
+}
+
+/**
+ * Run the job command: "job \<name\> \<job-dir\> [options]".
+ *
+ * @param[in] argc  Number of arguments
+ * @param[in] argv  Arguments
+ *
+ * @return Exit code of JobRunner::start(), 2 usage
+ */
+static int runJob(int argc, char* argv[])
+{
+    int                      exitCode = EXIT_CODE_USAGE;
+    std::vector<std::string> args;
+    JobRequest               request;
+
+    for (int idx = 2; idx < argc; ++idx)
+    {
+        args.push_back(argv[idx]);
+    }
+
+    if (false == JobSequence::parseRequest(args, request))
+    {
+        (void)write(STDERR_FILENO, USAGE, strlen(USAGE));
+    }
+    else
+    {
+        exitCode = JobRunner::start(request);
+    }
+
+    return exitCode;
+}
+
+/**
+ * Run the status command: print the state of the device as "key=value" lines.
+ * A value, which cannot be read, is empty.
+ *
+ * @return Exit code 0
+ */
+static int runStatus()
+{
+    std::string attempts;
+    std::string job = "none";
+    std::string memKib;
+    std::string freeKib;
+    std::string mac;
+    std::string text;
+    uint64_t    value = 0U;
+    JobStatus   status;
+
+    if (true == DeviceInfo::readText(BOOT_ATTEMPTS_PATH, text))
+    {
+        attempts = std::to_string(bootPolicyParseAttempts(text.c_str(), static_cast<int>(text.size())));
+    }
+
+    if (true == JobRunner::readStatus(JobRunner::JOB_DIR, status))
+    {
+        job = status.job + " " + status.state;
+    }
+
+    if (true == DeviceInfo::readMemAvailableKib(value))
+    {
+        memKib = std::to_string(value);
+    }
+
+    if (true == DeviceInfo::readFreeKib(DATA_MOUNT, value))
+    {
+        freeKib = std::to_string(value);
+    }
+
+    (void)DeviceInfo::readMac(mac);
+
+    /* The program has no version option, therefore its version stays empty. */
+    (void)printf("supervisor-version=%s\n", SUPERVISOR_VERSION);
+    (void)printf("program-version=\n");
+    (void)printf("boot-attempts=%s\n", attempts.c_str());
+    (void)printf("res=%s\n", DeviceInfo::readResState());
+    (void)printf("job=%s\n", job.c_str());
+    (void)printf("mem-available-kib=%s\n", memKib.c_str());
+    (void)printf("data-free-kib=%s\n", freeKib.c_str());
+    (void)printf("mac=%s\n", mac.c_str());
+
+    return EXIT_CODE_OK;
 }
 
 /**

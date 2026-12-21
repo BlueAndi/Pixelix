@@ -75,6 +75,13 @@ _CORE_SOURCES: tuple[str, ...] = (
     "ElfCheck.cpp",
     "MemWatchPolicy.cpp",
     "UploadStager.cpp",
+    "JobStatus.cpp",
+    "JobPolicy.cpp",
+    "JobSequence.cpp",
+    "ResRules.cpp",
+    "BackupMeta.cpp",
+    "DeviceText.cpp",
+    "Sha256.cpp",
 )
 
 # HalTc002 units, which the supervisor uses. They need only the C++ standard library and POSIX.
