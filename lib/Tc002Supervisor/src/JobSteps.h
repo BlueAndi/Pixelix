@@ -194,9 +194,10 @@ public:
     bool startServices();
 
     /**
-     * Write the boot attempt counter back, so that it equals the value from
-     * before the job once the bootstrap counted the start, unless the job
-     * reset it itself. The restart of the services is no boot attempt, so
+     * Write the boot attempt counter back as one less than before the job,
+     * at least 0, unless the job reset it itself. The bootstrap adds one when
+     * the services start again, so the counter ends at its value from before
+     * the job (at 1 if it was 0, reset by the healthy mark). The restart of the services is no boot attempt, so
      * every path which starts them again after a job calls this before. A
      * failure is logged only.
      */

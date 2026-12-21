@@ -308,7 +308,7 @@ static void testPushFitsBesideImage()
 }
 
 /**
- * The counter of before the job is written back, if the job did not reset it.
+ * One less than the counter before the job, at least 0, is written back, if the job did not reset it.
  */
 static void testAttemptsRestoredAfterJob()
 {

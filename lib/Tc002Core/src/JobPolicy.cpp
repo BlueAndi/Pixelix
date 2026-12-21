@@ -136,7 +136,7 @@ int32_t JobPolicy::attemptsToRestore(int32_t savedAttempts, bool isResetByJob)
 
     if ((0 <= savedAttempts) && (false == isResetByJob))
     {
-        /* The bootstrap counts the start of zkswe, one less leaves the value of before the job. */
+        /* One less than before the job, at least 0: the bootstrap adds one when zkswe starts again. */
         attempts = (0 < savedAttempts) ? (savedAttempts - 1) : 0;
     }
 
