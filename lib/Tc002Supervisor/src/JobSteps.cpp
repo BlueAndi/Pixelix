@@ -350,7 +350,12 @@ bool JobSteps::pushPixelix()
     {
         fail(JobSequence::ERROR_INPUT_MISSING, "The package is incomplete.");
     }
-    else if ((true == DeviceInfo::readFreeKib(JobPaths::DATA_MOUNT, freeKib)) && (neededKib > freeKib))
+    else if (false == DeviceInfo::readFreeKib(JobPaths::DATA_MOUNT, freeKib))
+    {
+        fail(JobSequence::ERROR_NO_SPACE, "Reading the free space of /data failed, " + std::to_string(neededKib) + " KiB needed.");
+        isOk = false;
+    }
+    else if (neededKib > freeKib)
     {
         fail(JobSequence::ERROR_NO_SPACE, "/data has " + std::to_string(freeKib) + " KiB free, " + std::to_string(neededKib) + " KiB needed.");
         isOk = false;
