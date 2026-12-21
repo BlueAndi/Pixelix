@@ -31,6 +31,7 @@ import { Adb, AdbDaemonTransport } from "@yume-chan/adb";
 import AdbWebCredentialStore from "@yume-chan/adb-credential-web";
 import { AdbDaemonWebUsbDevice, AdbDaemonWebUsbDeviceManager } from "@yume-chan/adb-daemon-webusb";
 import { ReadableStream } from "@yume-chan/stream-extra";
+import { closeSync } from "./syncClose.js";
 import { splitExitCode, withExitCode } from "./jobClient.js";
 
 /** USB gadget of the TC002 stock firmware ("Zkswe", Google vendor ID). */
@@ -367,7 +368,7 @@ export class Tc002AdbTransport {
         try {
             await sync.write({ filename: remotePath, file, permission: 0o644 });
         } finally {
-            await sync.dispose();
+            await closeSync(sync);
         }
     }
 
@@ -385,7 +386,7 @@ export class Tc002AdbTransport {
 
             return await readAll(sync.read(remotePath), (done) => onProgress?.(done, total));
         } finally {
-            await sync.dispose();
+            await closeSync(sync);
         }
     }
 
