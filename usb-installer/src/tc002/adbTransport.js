@@ -77,6 +77,78 @@ export function isWebUsbSupported() {
 }
 
 /**
+ * Check whether a WebUSB device is the TC002 gadget.
+ * @param {USBDevice} device WebUSB device
+ * @returns {boolean} True for the TC002
+ */
+function isTc002Device(device) {
+    return (TC002_USB_FILTER.vendorId === device.vendorId) && (TC002_USB_FILTER.productId === device.productId);
+}
+
+/**
+ * Let the owner allow the browser to use the TC002, without opening it.
+ * The device is listed in the browser dialog only while it is on USB.
+ * @returns {Promise<boolean>} True if a device was chosen
+ */
+export async function requestUsbPermission() {
+    const manager = AdbDaemonWebUsbDeviceManager.BROWSER;
+
+    if (undefined === manager) {
+        throw new AdbConnectError(ConnectFailure.NOT_SUPPORTED, "This browser has no WebUSB. Use Chrome or Edge on a desktop computer.");
+    }
+
+    return undefined !== await manager.requestDevice({ filters: [TC002_USB_FILTER] });
+}
+
+/**
+ * Wait for a USB connect event of the TC002 (the browser reports only allowed devices).
+ * @param {number} timeoutMs Maximum time to wait in ms
+ * @param {AbortSignal} [signal] Ends the wait early
+ * @returns {Promise<boolean>} True if the device was attached, false on timeout or abort
+ */
+export function waitForUsbConnect(timeoutMs, signal) {
+    return new Promise((resolve) => {
+        let timer = null;
+
+        /**
+         * End the wait.
+         * @param {boolean} isConnected Result
+         * @returns {void}
+         */
+        function finish(isConnected) {
+            window.clearTimeout(timer);
+            navigator.usb.removeEventListener("connect", onConnect);
+            signal?.removeEventListener("abort", onAbort);
+            resolve(isConnected);
+        }
+
+        /**
+         * Handle a USB connect event.
+         * @param {USBConnectionEvent} event Connect event
+         * @returns {void}
+         */
+        function onConnect(event) {
+            if (isTc002Device(event.device)) {
+                finish(true);
+            }
+        }
+
+        /** End the wait on abort. */
+        function onAbort() {
+            finish(false);
+        }
+
+        if (true === signal?.aborted) {
+            resolve(false);
+        } else {
+            timer = window.setTimeout(() => finish(false), timeoutMs);
+            navigator.usb.addEventListener("connect", onConnect);
+            signal?.addEventListener("abort", onAbort);
+        }
+    });
+}
+
+/**
  * Translate a connect error into an AdbConnectError.
  * @param {Error} error Error of WebUSB or the adb library
  * @returns {AdbConnectError} Error with its kind
@@ -228,6 +300,39 @@ export class Tc002AdbTransport {
         const bytes = await readAll(socket.readable);
 
         return splitExitCode(new TextDecoder().decode(bytes));
+    }
+
+    /**
+     * Send a shell command without waiting for its end (the rescue command,
+     * whose background part outlives the USB connection). The output is read
+     * in the background, so the adb connection never stalls.
+     * @param {string} command Shell command, sent as it is
+     * @returns {Promise<void>} Resolves when the device accepted the shell
+     */
+    async sendDetached(command) {
+        const socket = await this.adb.createSocket(`shell:${command}`);
+
+        readAll(socket.readable).catch(() => {
+            // The device drops USB during the command, as intended.
+        });
+    }
+
+    /**
+     * Wait until the connection is lost.
+     * @param {number} timeoutMs Maximum time to wait in ms
+     * @returns {Promise<boolean>} True if the connection was lost, false if it still stands after the time
+     */
+    waitForDisconnect(timeoutMs) {
+        return new Promise((resolve) => {
+            const timer = window.setTimeout(() => resolve(false), timeoutMs);
+
+            this.adb.disconnected.finally(() => {
+                window.clearTimeout(timer);
+                resolve(true);
+            }).catch(() => {
+                // Handled by finally.
+            });
+        });
     }
 
     /**

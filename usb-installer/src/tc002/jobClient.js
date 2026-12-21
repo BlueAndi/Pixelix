@@ -167,6 +167,56 @@ const ERROR_TEXTS = Object.freeze({
 /** Errors of a restore, which the owner may override (--force). */
 const RESTORE_OVERRIDABLE = ["restore-mac", "restore-not-pristine"];
 
+/** Time in ms between two status polls while the backup offer is open. */
+const OFFER_POLL_MS = POLL_INTERVAL_MS;
+
+/** Boot attempts, from which on the bootstrap starts the Ulanzi app (see the TC002 README). */
+const FALLBACK_BOOT_ATTEMPTS = 3;
+
+/**
+ * Rescue command, sent within the USB window of about 2.5 s after power-on.
+ * In the background on the device it waits about 4 s (the stock busybox has
+ * no sleep) and toggles the soft connect of the USB device controller, which
+ * brings USB back for good. Provisional until the device spike confirms it.
+ */
+export const RESCUE_COMMAND = "sh -c '( ping -c 5 127.0.0.1 > /dev/null; echo disconnect > /sys/class/udc/soc:Sstar-udc/soft_connect; echo connect > /sys/class/udc/soc:Sstar-udc/soft_connect ) &'";
+
+/** Time in ms the rescue waits for the power-cycled device. */
+export const RESCUE_WAIT_DEVICE_MS = 120000;
+
+/** Time in ms the rescue waits for the device to drop USB after the command; a device, which keeps USB, is used at once. */
+export const RESCUE_WAIT_GONE_MS = 10000;
+
+/** Time in ms the rescue waits for the device to come back after the soft reconnect. */
+export const RESCUE_WAIT_RETURN_MS = 30000;
+
+/** Phases of one rescue attempt. */
+export const RescuePhase = Object.freeze({
+    IDLE: "idle",
+    WAIT_DEVICE: "wait-device",
+    SENDING: "sending",
+    WAIT_RETURN: "wait-return",
+    CONNECTING: "connecting",
+    DONE: "done",
+    FAILED: "failed",
+});
+
+/** Rescue phase transitions: event -> phases, in which it is accepted, and the next phase. */
+const RESCUE_TRANSITIONS = Object.freeze({
+    "device-seen": { from: [RescuePhase.WAIT_DEVICE], to: RescuePhase.SENDING },
+    "sent": { from: [RescuePhase.SENDING], to: RescuePhase.WAIT_RETURN },
+    "device-back": { from: [RescuePhase.WAIT_RETURN], to: RescuePhase.CONNECTING },
+    "connected": { from: [RescuePhase.WAIT_RETURN, RescuePhase.CONNECTING], to: RescuePhase.DONE },
+});
+
+/** Owner reasons of a rescue timeout per phase. */
+const RESCUE_TIMEOUT_REASONS = Object.freeze({
+    [RescuePhase.WAIT_DEVICE]: "The TC002 did not show up. Check the cable and that the browser may use the device (Grant access).",
+    [RescuePhase.SENDING]: "The TC002 did not take the command in time.",
+    [RescuePhase.WAIT_RETURN]: "The TC002 did not come back after the command.",
+    [RescuePhase.CONNECTING]: "The TC002 came back, but it could not be connected.",
+});
+
 /**
  * Parse the key=value lines of a job status (the format of JobStatus::parse on the device).
  * @param {string} text Output of "supervisor job-status" or "supervisor status"
@@ -400,6 +450,99 @@ export function pickBackupFiles(files) {
 }
 
 /**
+ * Describe the installation of a device for the owner.
+ * @param {Object<string, string>} state Parsed "supervisor status"
+ * @param {boolean} hasInstalledSupervisor True if /data/pixelix/bin/supervisor exists
+ * @returns {string} Owner text
+ */
+export function installationText(state, hasInstalledSupervisor) {
+    const res = state.res ?? "";
+    let text = `res is unknown ("${res}"): Pixelix cannot be installed on this firmware, a backup restore is still possible.`;
+
+    if (("stock" === res) && !hasInstalledSupervisor) {
+        text = "Stock device: the Ulanzi app runs, Pixelix is not installed.";
+    } else if ("stock" === res) {
+        text = "res holds the stock firmware (e.g. after a reflash by the device), but Pixelix files are in /data/pixelix. Install again to start Pixelix.";
+    } else if (("pixelix" === res) && !hasInstalledSupervisor) {
+        text = "res starts Pixelix, but /data/pixelix is missing (e.g. after a reset), so the Ulanzi app runs. Install again or restore your backup.";
+    } else if (("pixelix" === res) && (FALLBACK_BOOT_ATTEMPTS <= Number.parseInt(state["boot-attempts"] ?? "0", 10))) {
+        text = "Pixelix is installed, but it failed to start several times, so the Ulanzi fallback runs. Install again (resets the counter) or restore your backup.";
+    } else if ("pixelix" === res) {
+        text = "Pixelix is installed.";
+    } else {
+        // Unknown res, see above.
+    }
+
+    return text;
+}
+
+/**
+ * Create the state of the rescue (no attempt yet).
+ * @returns {{phase: string, attempt: number, reason: string}} Rescue state
+ */
+export function createRescue() {
+    return { phase: RescuePhase.IDLE, attempt: 0, reason: "" };
+}
+
+/**
+ * Check whether a rescue attempt runs.
+ * @param {{phase: string}} rescue Rescue state
+ * @returns {boolean} True while an attempt runs
+ */
+export function isRescueActive(rescue) {
+    return ![RescuePhase.IDLE, RescuePhase.DONE, RescuePhase.FAILED].includes(rescue.phase);
+}
+
+/**
+ * Advance the rescue by an event. Events, which do not fit the phase, are ignored.
+ * @param {{phase: string, attempt: number, reason: string}} rescue Rescue state
+ * @param {string} event start, device-seen, sent, device-back, connected, fail, timeout or cancel
+ * @param {string} [reason] Owner text of a failure
+ * @returns {{phase: string, attempt: number, reason: string}} New rescue state
+ */
+export function rescueStep(rescue, event, reason = "") {
+    const isActive = isRescueActive(rescue);
+    const transition = RESCUE_TRANSITIONS[event];
+    let next = rescue;
+
+    if (("start" === event) && !isActive) {
+        next = { phase: RescuePhase.WAIT_DEVICE, attempt: rescue.attempt + 1, reason: "" };
+    } else if ((undefined !== transition) && transition.from.includes(rescue.phase)) {
+        next = { ...rescue, phase: transition.to };
+    } else if (("fail" === event) && isActive) {
+        next = { ...rescue, phase: RescuePhase.FAILED, reason };
+    } else if (("timeout" === event) && isActive) {
+        next = { ...rescue, phase: RescuePhase.FAILED, reason: RESCUE_TIMEOUT_REASONS[rescue.phase] ?? "Timeout." };
+    } else if (("cancel" === event) && isActive) {
+        next = { ...rescue, phase: RescuePhase.IDLE, reason: "" };
+    } else {
+        // Not accepted in this phase.
+    }
+
+    return next;
+}
+
+/**
+ * Get the owner text of the rescue state.
+ * @param {{phase: string, attempt: number, reason: string}} rescue Rescue state
+ * @returns {string} Owner text
+ */
+export function rescueText(rescue) {
+    const attempt = (1 < rescue.attempt) ? ` (attempt ${rescue.attempt})` : "";
+    const texts = {
+        [RescuePhase.IDLE]: "",
+        [RescuePhase.WAIT_DEVICE]: `Waiting for the TC002${attempt}: switch it off and on again now, keep the USB cable connected.`,
+        [RescuePhase.SENDING]: "The TC002 is there, sending the reconnect command…",
+        [RescuePhase.WAIT_RETURN]: "Command sent. The TC002 drops USB and comes back in a few seconds…",
+        [RescuePhase.CONNECTING]: "The TC002 is back, connecting…",
+        [RescuePhase.DONE]: "Rescued: the TC002 stays connected over USB.",
+        [RescuePhase.FAILED]: `${rescue.reason} Try again: start the rescue and power-cycle the device once more.`,
+    };
+
+    return (texts[rescue.phase] ?? "").trim();
+}
+
+/**
  * Get the package files, which a job needs in the job directory before it starts (besides the supervisor).
  * @param {string} name Name of the job
  * @returns {{tools: string[], extra: string[]}} Programs and further files
@@ -542,6 +685,15 @@ export async function readDeviceState(transport) {
 }
 
 /**
+ * Check whether Pixelix is installed in /data/pixelix (its supervisor exists).
+ * @param {object} transport Device transport
+ * @returns {Promise<boolean>} True if the installed supervisor exists
+ */
+export async function hasInstalledSupervisor(transport) {
+    return 0 === (await transport.shell("[ -x /data/pixelix/bin/supervisor ]")).exitCode;
+}
+
+/**
  * Write a hand-over acknowledge atomically (tmp + rename).
  * @param {object} transport Device transport
  * @param {string} token Hand-over token
@@ -595,7 +747,10 @@ export async function startJob(transport, request) {
         const command = [JOB_SUPERVISOR, "job", request.name, JOB_DIR, ...request.options].join(" ");
         const { exitCode, output } = await transport.shell(command);
 
-        result = { started: JOB_EXIT.STARTED === exitCode, busy: JOB_EXIT.BUSY === exitCode, mac, status: null, exitCode, output };
+        // The lock refused the job: a job started between the status check and the start, read it to follow it.
+        const status = (JOB_EXIT.BUSY === exitCode) ? await readJobStatus(transport) : null;
+
+        result = { started: JOB_EXIT.STARTED === exitCode, busy: JOB_EXIT.BUSY === exitCode, mac, status, exitCode, output };
     }
 
     return result;
@@ -620,7 +775,9 @@ export class JobFollower {
      * @param {object} handlers Inputs and owner interaction
      * @param {(name: string) => Promise<Uint8Array>} handlers.getFile Package file source
      * @param {() => ({bin: Uint8Array, json: Uint8Array}|null)} [handlers.getRestoreBackup] Backup to restore
-     * @param {(offer: object) => Promise<boolean>} [handlers.offerBackup] Show the pulled backup; resolves true after the download was triggered
+     * @param {(offer: object, signal: AbortSignal) => Promise<boolean>} [handlers.offerBackup] Show the pulled backup; resolves true
+     *        after the download was triggered, false when the signal withdraws the offer
+     * @param {number} [handlers.offerPollMs] Time in ms between two status polls while the offer is open
      * @param {(text: string, status: object) => void} [handlers.onStep] Step change
      * @param {(done: number, total: number) => void} [handlers.onProgress] Transfer progress
      * @param {(message: string) => void} [handlers.onMessage] Note for the owner
@@ -634,6 +791,7 @@ export class JobFollower {
         this.handled = new Set();
         this.shown = null;
         this.previousStep = "";
+        this.isOfferWithdrawn = false;
     }
 
     /**
@@ -723,9 +881,19 @@ export class JobFollower {
      * @returns {Promise<void>}
      */
     async handOver(token, action, status) {
-        const isAcknowledged = 0 === (await this.transport.shell(`[ -f ${JOB_DIR}/ack-${token} ]`)).exitCode;
+        let isAcknowledged = false;
+        let isChecked = false;
 
-        if (isAcknowledged) {
+        try {
+            isAcknowledged = 0 === (await this.transport.shell(`[ -f ${JOB_DIR}/ack-${token} ]`)).exitCode;
+            isChecked = true;
+        } catch {
+            // The device was lost: not acknowledged, the next status ends the follow or repeats the hand-over.
+        }
+
+        if (!isChecked) {
+            this.handled.delete(token);
+        } else if (isAcknowledged) {
             this.handlers.onMessage?.(`The ${token} hand-over was already done by another client.`);
         } else {
             let content = ACK_DONE;
@@ -744,8 +912,11 @@ export class JobFollower {
             }
 
             if (null === content) {
-                // Not to be acknowledged now (the owner did not download the backup); the job times out.
-                this.handlers.onMessage?.("The backup was not downloaded, so the job is not continued. It ends by itself after 10 minutes without writing anything.");
+                // Not to be acknowledged (the owner did not download the backup). A lost device or a job,
+                // which ended meanwhile, needs no text: the next status reports it.
+                if ((true !== this.handlers.isCancelled?.()) && !this.isOfferWithdrawn) {
+                    this.handlers.onMessage?.("The backup was not downloaded, so the job is not continued. It ends by itself after 10 minutes without writing anything.");
+                }
             } else if (!(await writeAck(this.transport, token, content))) {
                 this.handlers.onMessage?.(`Writing the ${token} acknowledge failed, it is repeated.`);
                 this.handled.delete(token);
@@ -776,7 +947,7 @@ export class JobFollower {
 
         if (decision.offerDownload) {
             const mac = status.mac || this.handlers.mac || "";
-            const isTriggered = await this.handlers.offerBackup?.({
+            const isTriggered = await this.awaitOffer({
                 bin,
                 json,
                 sha256: pulledSha256,
@@ -791,6 +962,56 @@ export class JobFollower {
         }
 
         return decision.ack;
+    }
+
+    /**
+     * Offer the pulled backup and wait until the owner triggered the download.
+     * The job status is polled meanwhile: if the job no longer waits for the
+     * backup (ack timeout, another client acknowledged) or the device is lost,
+     * the offer is withdrawn through its abort signal.
+     * @param {object} offer Pulled backup, see the offerBackup handler
+     * @returns {Promise<boolean>} True if the download was triggered
+     */
+    async awaitOffer(offer) {
+        const controller = new AbortController();
+        const pollMs = this.handlers.offerPollMs ?? OFFER_POLL_MS;
+        let isSettled = false;
+        let timer = null;
+        let wake = null;
+
+        this.isOfferWithdrawn = false;
+
+        const offered = Promise.resolve(this.handlers.offerBackup?.(offer, controller.signal)).then((isTriggered) => {
+            isSettled = true;
+            clearTimeout(timer);
+            wake?.();
+            return true === isTriggered;
+        }, () => {
+            isSettled = true;
+            clearTimeout(timer);
+            wake?.();
+            return false;
+        });
+
+        while (!isSettled && !controller.signal.aborted) {
+            await new Promise((resolve) => {
+                wake = resolve;
+                timer = setTimeout(resolve, pollMs);
+            });
+
+            if (!isSettled) {
+                const current = (true === this.handlers.isCancelled?.()) ? null : await readJobStatus(this.transport);
+                const isLost = true === this.handlers.isCancelled?.();
+
+                if (isLost || ((null !== current) && (ClientAction.PULL_BACKUP !== nextClientAction(current)))) {
+                    this.isOfferWithdrawn = true;
+                    controller.abort();
+                }
+            }
+        }
+
+        // A withdrawn offer is never acknowledged, also if the download was triggered meanwhile.
+        return controller.signal.aborted ? false : offered;
     }
 
     /**

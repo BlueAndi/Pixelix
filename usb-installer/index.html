@@ -149,7 +149,7 @@
                                     <li>Close a running adb server on this computer with <code>adb kill-server</code>, and other tools which use adb (e.g. Android Studio). They hold the adb interface.</li>
                                     <li>Use Chrome or Edge. Other browsers have no WebUSB.</li>
                                     <li>Use a USB cable that transfers data. Many cables only charge.</li>
-                                    <li>The stock firmware drops USB about 2.5 s after the device was switched on. A device with Pixelix brings USB back by itself after a few seconds; for a stock device see the <a href="https://github.com/BlueAndi/Pixelix/blob/master/doc/boards/ulanzi-tc002/README.md" target="_blank" rel="noopener">TC002 documentation</a>.</li>
+                                    <li>The stock firmware drops USB about 2.5 s after the device was switched on. A device with Pixelix brings USB back by itself after a few seconds; for a stock device use the rescue (step 08).</li>
                                 </ul>
                             </details>
                         </div>
@@ -210,6 +210,26 @@
                             </div>
                         </div>
                         <span class="step-state" id="tc002-restore-state">WAITING</span>
+                    </article>
+
+                    <article class="step" id="step-tc002-rescue">
+                        <div class="step-number">08</div>
+                        <div class="step-body">
+                            <h2>Rescue a device, which drops USB</h2>
+                            <p>A TC002 with the stock firmware, or one which lost Pixelix (e.g. after a reset), disconnects from the computer about 2.5 s after it was switched on. Within this window the page sends one command, which reconnects USB a few seconds later for good. Then the device can be backed up, installed or restored as usual.</p>
+                            <ol class="tc002-rescue-steps">
+                                <li>Once: allow the browser to use the TC002. Click "Grant access", switch the device off and on and choose "Zkswe" as soon as it is listed (it disappears again after about 2.5 s; if it is gone, repeat).</li>
+                                <li>Click "Start rescue", then switch the TC002 off and on again. Keep the USB cable connected and this page in the foreground.</li>
+                                <li>If it does not work at once, start the rescue again: hitting the window may need a second attempt.</li>
+                            </ol>
+                            <div class="tc002-actions">
+                                <button class="btn button button-dark" id="tc002-grant-button" type="button" disabled>Grant access</button>
+                                <button class="btn button button-accent" id="tc002-rescue-button" type="button" disabled>Start rescue</button>
+                                <button class="btn button button-dark" id="tc002-rescue-cancel-button" type="button" hidden>Cancel</button>
+                            </div>
+                            <p class="step-note" id="tc002-rescue-status" role="status"></p>
+                        </div>
+                        <span class="step-state" id="tc002-rescue-state">WAITING</span>
                     </article>
 
                     <article class="step" id="step-tc002-job" hidden>

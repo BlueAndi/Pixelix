@@ -28,10 +28,13 @@
  * (see jobClient.js).
  */
 
-import { AdbConnectError, ConnectFailure, isWebUsbSupported, Tc002AdbTransport } from "./adbTransport.js";
+import { AdbConnectError, ConnectFailure, isWebUsbSupported, requestUsbPermission, Tc002AdbTransport, waitForUsbConnect } from "./adbTransport.js";
 import {
     checkDevice,
+    createRescue,
     endReport,
+    hasInstalledSupervisor,
+    installationText,
     JOB_EXIT,
     JOB_LOG,
     JobFollower,
@@ -39,6 +42,13 @@ import {
     pushSupervisor,
     readDeviceState,
     readJobStatus,
+    RESCUE_COMMAND,
+    RESCUE_WAIT_DEVICE_MS,
+    RESCUE_WAIT_GONE_MS,
+    RESCUE_WAIT_RETURN_MS,
+    RescuePhase,
+    rescueStep,
+    rescueText,
     restoreNeedsConfirmation,
     sha256Hex,
     startJob,
@@ -55,6 +65,12 @@ const DOWNLOAD_URL_LIFETIME_MS = 60000;
 
 /** Time in ms to wait after a USB connect event, until the device is opened. */
 const RECONNECT_DELAY_MS = 1500;
+
+/** Attempts to open the device after it came back from the rescue reconnect. */
+const RESCUE_CONNECT_TRIES = 5;
+
+/** Time in ms between two attempts to open the device after the rescue reconnect. */
+const RESCUE_CONNECT_RETRY_MS = 1000;
 
 /** Owner names of the jobs. */
 const JOB_TITLES = Object.freeze({
@@ -137,10 +153,13 @@ export class Tc002Page {
         this.isWorking = false;
         this.isFollowing = false;
         this.isResumePending = false;
+        this.isRescuing = false;
         this.lastStep = "";
         this.restoreBackup = null;
         this.offerResolve = null;
         this.offer = null;
+        this.rescue = createRescue();
+        this.rescueAbort = null;
         this.elements = {
             flow: document.getElementById("tc002-flow"),
             connectButton: document.getElementById("tc002-connect-button"),
@@ -173,6 +192,10 @@ export class Tc002Page {
             report: document.getElementById("tc002-report"),
             reportTitle: document.getElementById("tc002-report-title"),
             reportLines: document.getElementById("tc002-report-lines"),
+            grantButton: document.getElementById("tc002-grant-button"),
+            rescueButton: document.getElementById("tc002-rescue-button"),
+            rescueCancelButton: document.getElementById("tc002-rescue-cancel-button"),
+            rescueStatus: document.getElementById("tc002-rescue-status"),
         };
 
         this.elements.connectButton.addEventListener("click", () => this.connect());
@@ -184,6 +207,9 @@ export class Tc002Page {
         this.elements.restoreForceButton.addEventListener("click", () => this.restore(true));
         this.elements.restoreFiles.addEventListener("change", () => this.updateControls());
         this.elements.downloadButton.addEventListener("click", () => this.downloadBackup());
+        this.elements.grantButton.addEventListener("click", () => this.grantAccess());
+        this.elements.rescueButton.addEventListener("click", () => this.startRescue());
+        this.elements.rescueCancelButton.addEventListener("click", () => this.rescueAbort?.abort());
         window.addEventListener("beforeunload", (event) => this.handleBeforeUnload(event));
 
         if (isWebUsbSupported()) {
@@ -196,7 +222,7 @@ export class Tc002Page {
      * @returns {boolean} True if busy
      */
     isBusy() {
-        return this.isWorking || this.isFollowing;
+        return this.isWorking || this.isFollowing || this.isRescuing;
     }
 
     /**
@@ -236,6 +262,9 @@ export class Tc002Page {
         this.elements.restoreFiles.disabled = !isReady;
         this.elements.restoreButton.disabled = !isReady || (0 === this.elements.restoreFiles.files.length);
         this.elements.restoreForceButton.disabled = !isReady;
+        this.elements.grantButton.disabled = (null === this.target) || this.isBusy() || !isWebUsbSupported();
+        this.elements.rescueButton.disabled = (null === this.target) || (null !== this.transport) || this.isBusy() || !isWebUsbSupported();
+        this.elements.rescueCancelButton.hidden = !this.isRescuing;
     }
 
     /**
@@ -344,7 +373,12 @@ export class Tc002Page {
         this.elements.connectStatus.textContent = `Connected to the TC002 ${this.mac}.`;
         this.context.setStepState("tc002-connect", "Connected");
         this.context.addStatus(`Connected to the Ulanzi TC002 ${this.mac}.`, "success");
-        await this.showState();
+
+        try {
+            await this.showState();
+        } catch (error) {
+            this.context.addStatus(`Reading the device state failed: ${error.message}`, "error");
+        }
 
         if ("running" === status?.state) {
             this.context.addStatus(`A ${status.job} job runs on the device, continuing it.`);
@@ -456,7 +490,7 @@ export class Tc002Page {
 
         this.elements.stateList.replaceChildren(...items);
         this.elements.stateList.hidden = false;
-        this.elements.stateIntro.textContent = "State of the device, as its supervisor reports it.";
+        this.elements.stateIntro.textContent = installationText(state, await hasInstalledSupervisor(this.transport));
         this.context.setStepState("tc002-state", "Ready");
     }
 
@@ -590,7 +624,7 @@ export class Tc002Page {
         const follower = new JobFollower(transport, {
             getFile: (file) => this.getFile(file),
             getRestoreBackup: () => this.restoreBackup,
-            offerBackup: (offer) => this.offerBackup(offer),
+            offerBackup: (offer, signal) => this.offerBackup(offer, signal),
             onStep: (text, status) => {
                 this.lastStep = status.step ?? "";
                 this.setJobStep(text, null);
@@ -746,11 +780,13 @@ export class Tc002Page {
     }
 
     /**
-     * Offer the pulled backup for download. Resolves after the owner started the download.
+     * Offer the pulled backup for download. Resolves after the owner started the
+     * download, or with false when the job no longer waits for it (signal).
      * @param {{bin: Uint8Array, json: Uint8Array, sha256: string, isPristine: boolean, names: {bin: string, json: string}}} offer Pulled backup
+     * @param {AbortSignal} [signal] Withdraws the offer
      * @returns {Promise<boolean>} True after the download was triggered
      */
-    offerBackup(offer) {
+    offerBackup(offer, signal) {
         this.offer = offer;
         this.elements.backupNames.textContent = `${offer.names.bin}, ${offer.names.json} (${offer.isPristine ? "original Ulanzi firmware" : "taken with Pixelix installed"})`;
         this.elements.backupSha.textContent = offer.sha256;
@@ -761,6 +797,12 @@ export class Tc002Page {
 
         return new Promise((resolve) => {
             this.offerResolve = resolve;
+            signal?.addEventListener("abort", () => {
+                if (this.offerResolve === resolve) {
+                    this.context.addStatus("The job no longer waits for the backup, the download offer was withdrawn.");
+                    this.hideBackupOffer();
+                }
+            });
         });
     }
 
@@ -791,13 +833,141 @@ export class Tc002Page {
         this.offer = null;
         this.elements.backupOffer.hidden = true;
     }
-}
+    /**
+     * Let the owner allow the browser to use the TC002, which the rescue needs once.
+     * @returns {Promise<void>}
+     */
+    async grantAccess() {
+        try {
+            const isGranted = await requestUsbPermission();
 
-/**
- * Placeholder of the rescue of a device, which drops USB 2.5 s after power-on (Task 11).
- * @returns {Promise<void>}
- * @throws {Error} Always, the rescue is not available yet
- */
-export async function rescueDevice() {
-    throw new Error("The rescue of a TC002 is not available yet.");
+            this.elements.rescueStatus.textContent = isGranted
+                ? "Access granted. Start the rescue now."
+                : "No device was chosen. The TC002 is listed only during about 2.5 s after power-on; try again.";
+        } catch (error) {
+            this.elements.rescueStatus.textContent = error.message;
+        }
+    }
+
+    /**
+     * Advance the rescue and show its state.
+     * @param {string} event Rescue event, see rescueStep()
+     * @param {string} [reason] Owner text of a failure
+     * @returns {void}
+     */
+    setRescue(event, reason = "") {
+        const labels = { [RescuePhase.IDLE]: "Waiting", [RescuePhase.DONE]: "Complete", [RescuePhase.FAILED]: "Failed" };
+
+        this.rescue = rescueStep(this.rescue, event, reason);
+        this.elements.rescueStatus.textContent = rescueText(this.rescue);
+        this.context.setStepState("tc002-rescue", labels[this.rescue.phase] ?? "Running");
+
+        if (RescuePhase.FAILED === this.rescue.phase) {
+            this.context.addStatus(this.rescue.reason, "error");
+        }
+    }
+
+    /**
+     * Rescue a device, which drops USB about 2.5 s after power-on: wait for it,
+     * send the reconnect command within the window, wait for it to come back,
+     * connect it and show its state.
+     * @returns {Promise<void>}
+     */
+    async startRescue() {
+        const controller = new AbortController();
+        let transport = null;
+
+        this.rescueAbort = controller;
+        this.isRescuing = true;
+        this.setRescue("start");
+        this.updateControls();
+        this.context.onBusyChange();
+
+        try {
+            await this.disconnect();
+
+            if (!(await waitForUsbConnect(RESCUE_WAIT_DEVICE_MS, controller.signal))) {
+                this.setRescue(controller.signal.aborted ? "cancel" : "timeout");
+            } else {
+                // Within the USB window: open the device and send the command at once.
+                this.setRescue("device-seen");
+                transport = await Tc002AdbTransport.reconnect();
+
+                if (null === transport) {
+                    throw new Error("the TC002 was gone before it could be opened.");
+                }
+
+                await transport.sendDetached(RESCUE_COMMAND);
+                this.setRescue("sent");
+                this.context.addStatus("Rescue command sent to the TC002.");
+                transport = await this.awaitRescueReturn(transport, controller.signal);
+
+                if (null !== transport) {
+                    this.setRescue("connected");
+                    this.context.addStatus("The TC002 stays connected over USB.", "success");
+                }
+            }
+        } catch (error) {
+            await transport?.close();
+            transport = null;
+            this.setRescue("fail", `The attempt failed: ${error.message}`);
+        } finally {
+            this.isRescuing = false;
+            this.rescueAbort = null;
+            this.updateControls();
+            this.context.onBusyChange();
+        }
+
+        if (null !== transport) {
+            this.setWorking(true);
+
+            try {
+                await this.attach(transport);
+            } catch (error) {
+                this.reportConnectError(error);
+            } finally {
+                this.setWorking(false);
+            }
+        }
+    }
+
+    /**
+     * Wait until the device dropped USB after the rescue command and came back, then open it.
+     * @param {Tc002AdbTransport} transport Transport, over which the command was sent
+     * @param {AbortSignal} signal Cancels the wait
+     * @returns {Promise<Tc002AdbTransport|null>} Connected transport, null on timeout or cancel
+     * @throws {Error} If the device came back, but could not be opened
+     */
+    async awaitRescueReturn(transport, signal) {
+        let result = null;
+
+        if (!(await transport.waitForDisconnect(RESCUE_WAIT_GONE_MS))) {
+            // The device kept USB (e.g. a device in the Ulanzi fallback with the USB keeper).
+            result = transport;
+        } else if (!(await waitForUsbConnect(RESCUE_WAIT_RETURN_MS, signal))) {
+            await transport.close();
+            this.setRescue(signal.aborted ? "cancel" : "timeout");
+        } else {
+            let lastError = null;
+
+            await transport.close();
+            this.setRescue("device-back");
+
+            for (let tries = 0; (null === result) && (RESCUE_CONNECT_TRIES > tries); tries += 1) {
+                await new Promise((resolve) => window.setTimeout(resolve, RESCUE_CONNECT_RETRY_MS));
+
+                try {
+                    result = await Tc002AdbTransport.reconnect();
+                } catch (error) {
+                    lastError = error;
+                }
+            }
+
+            if (null === result) {
+                throw lastError ?? new Error("the TC002 came back, but it could not be opened.");
+            }
+        }
+
+        return result;
+    }
 }

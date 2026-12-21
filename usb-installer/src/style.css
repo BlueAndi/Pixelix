@@ -561,6 +561,22 @@ progress {
     color: inherit !important;
 }
 
+.tc002-rescue-steps {
+    max-width: 590px;
+    margin: 0 0 15px;
+    padding-left: 20px;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.6;
+}
+
+.step-state[data-state="needed"],
+.step-state[data-state="lost"] {
+    border-color: #e9cf8f;
+    background: #fff7e3;
+    color: #8a5a00;
+}
+
 .step-state[data-state="running"] {
     border-color: #b9c8e8;
     background: #eef2fb;

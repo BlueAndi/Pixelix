@@ -33,13 +33,19 @@ import {
     ackDecision,
     backupFileNames,
     ClientAction,
+    createRescue,
     endReport,
     errorText,
+    installationText,
     JOB_DIR,
     JobFollower,
     nextClientAction,
     parseJobStatus,
     pickBackupFiles,
+    RESCUE_COMMAND,
+    RescuePhase,
+    rescueStep,
+    rescueText,
     resIsSquashfs,
     restoreNeedsConfirmation,
     sha256Hex,
@@ -71,6 +77,7 @@ class FakeTransport {
     constructor(statuses, options = {}) {
         this.statuses = statuses;
         this.index = 0;
+        this.isAckCheckBroken = options.isAckCheckBroken ?? false;
         this.jobExitCode = options.jobExitCode ?? 0;
         this.files = new Map(Object.entries(options.files ?? {}));
         this.commands = [];
@@ -101,6 +108,8 @@ class FakeTransport {
             result = { exitCode: 0, output: "/dev/mtdblock3 /res squashfs ro,relatime 0 0\n" };
         } else if (command.startsWith("cat /sys/class/net/wlan0/address")) {
             result = { exitCode: 0, output: "AA:BB:CC:00:11:22\n" };
+        } else if (command.startsWith("[ -f ") && this.isAckCheckBroken) {
+            throw new Error("USB device lost");
         } else if (command.startsWith("[ -f ")) {
             result = { exitCode: this.files.has(command.slice(5, command.indexOf(" ]"))) ? 0 : 1, output: "" };
         } else {
@@ -379,6 +388,18 @@ test("the job lock is the final authority", async () => {
 
     assert.equal(start.started, false);
     assert.equal(start.busy, true);
+    assert.equal(start.status, null);
+});
+
+test("a job, which the lock reports, is read to be followed", async () => {
+    const running = statusText({ job: "restore", state: "running", step: "stop-services" });
+    const transport = new FakeTransport([null, running], { jobExitCode: 3 });
+
+    const start = await startJob(transport, { name: "backup", options: [], getFile });
+
+    assert.equal(start.busy, true);
+    assert.equal(start.status.job, "restore");
+    assert.equal(start.status.state, "running");
 });
 
 test("maps failed state to message", () => {
@@ -435,4 +456,130 @@ test("a disconnect after the reboot step counts as rebooted, otherwise as cancel
     const buildFollower = createFollower(building, { isCancelled: () => 1 < building.index });
 
     assert.equal((await buildFollower.follow()).result, "cancelled");
+});
+
+test("rescue command is the verified one", () => {
+    assert.equal(RESCUE_COMMAND, "sh -c '( ping -c 5 127.0.0.1 > /dev/null; echo disconnect > /sys/class/udc/soc:Sstar-udc/soft_connect; echo connect > /sys/class/udc/soc:Sstar-udc/soft_connect ) &'");
+});
+
+test("rescue attempts follow the USB window", () => {
+    let rescue = createRescue();
+
+    assert.equal(rescue.phase, RescuePhase.IDLE);
+    // Events out of order are ignored.
+    assert.deepEqual(rescueStep(rescue, "sent"), rescue);
+
+    rescue = rescueStep(rescue, "start");
+    assert.deepEqual([rescue.phase, rescue.attempt], [RescuePhase.WAIT_DEVICE, 1]);
+    rescue = rescueStep(rescue, "device-seen");
+    assert.equal(rescue.phase, RescuePhase.SENDING);
+    rescue = rescueStep(rescue, "fail", "The device was gone before the command was sent.");
+    assert.equal(rescue.phase, RescuePhase.FAILED);
+    assert.match(rescueText(rescue), /gone before the command/);
+    assert.match(rescueText(rescue), /Try again/);
+
+    // The second attempt.
+    rescue = rescueStep(rescue, "start");
+    assert.deepEqual([rescue.phase, rescue.attempt, rescue.reason], [RescuePhase.WAIT_DEVICE, 2, ""]);
+    assert.match(rescueText(rescue), /attempt 2/);
+    rescue = rescueStep(rescueStep(rescue, "device-seen"), "sent");
+    assert.equal(rescue.phase, RescuePhase.WAIT_RETURN);
+    rescue = rescueStep(rescue, "device-back");
+    assert.equal(rescue.phase, RescuePhase.CONNECTING);
+    rescue = rescueStep(rescue, "connected");
+    assert.equal(rescue.phase, RescuePhase.DONE);
+
+    // A device, which keeps USB after the command, is connected at once.
+    const kept = rescueStep(rescueStep(rescueStep(rescueStep(createRescue(), "start"), "device-seen"), "sent"), "connected");
+
+    assert.equal(kept.phase, RescuePhase.DONE);
+
+    // A timeout while waiting fails the attempt, a cancel ends it.
+    const waiting = rescueStep(createRescue(), "start");
+
+    assert.equal(rescueStep(waiting, "timeout").phase, RescuePhase.FAILED);
+    assert.equal(rescueStep(waiting, "cancel").phase, RescuePhase.IDLE);
+    assert.equal(rescueStep(rescueStep(waiting, "timeout"), "timeout").attempt, 1);
+});
+
+test("installation text tells a stock device from an installed one", () => {
+    assert.match(installationText({ "res": "stock" }, false), /Stock device/);
+    assert.match(installationText({ "res": "pixelix", "boot-attempts": "0" }, true), /Pixelix is installed/);
+    assert.match(installationText({ "res": "pixelix", "boot-attempts": "3" }, true), /Ulanzi fallback/);
+    assert.match(installationText({ "res": "pixelix" }, false), /\/data\/pixelix is missing/);
+    assert.match(installationText({ "res": "stock" }, true), /res holds the stock firmware/);
+    assert.match(installationText({ "res": "unknown" }, false), /unknown/);
+});
+
+test("a USB drop at the acknowledge check ends the follow as cancelled", async () => {
+    let isGone = false;
+    const transport = new FakeTransport([
+        statusText({ job: "install", state: "running", step: "wait-client", wait: "package-pushed" }),
+        null,
+    ], { isAckCheckBroken: true });
+    const follower = createFollower(transport, {
+        isCancelled: () => isGone,
+        onStep: () => {
+            isGone = true;
+        },
+    });
+
+    const outcome = await follower.follow();
+
+    assert.equal(outcome.result, "cancelled");
+    assert.deepEqual(transport.pushed, []);
+    assert.equal(transport.files.has(`${JOB_DIR}/ack-package-pushed`), false);
+});
+
+test("a backup offer, which ends by a disconnect, writes no acknowledge and no timeout text", async () => {
+    const backup = new TextEncoder().encode("res image");
+    const sha = await sha256Hex(backup);
+    let isGone = false;
+    const transport = new FakeTransport([
+        statusText({ job: "install", state: "running", step: "wait-client", wait: "backup-pulled", sha256: sha }),
+        null,
+    ], { files: { [`${JOB_DIR}/backup.bin`]: backup, [`${JOB_DIR}/backup.json`]: new Uint8Array() } });
+    const messages = [];
+    const follower = createFollower(transport, {
+        isCancelled: () => isGone,
+        onMessage: (message) => messages.push(message),
+        offerBackup: async () => {
+            isGone = true;
+            return false;
+        },
+    });
+
+    const outcome = await follower.follow();
+
+    assert.equal(outcome.result, "cancelled");
+    assert.equal(transport.files.has(`${JOB_DIR}/ack-backup-pulled`), false);
+    assert.equal(messages.some((message) => message.includes("10 minutes")), false);
+});
+
+test("an ack timeout on the device withdraws the open backup offer", async () => {
+    const backup = new TextEncoder().encode("res image");
+    const sha = await sha256Hex(backup);
+    const transport = new FakeTransport([
+        statusText({ job: "install", state: "running", step: "wait-client", wait: "backup-pulled", sha256: sha }),
+        statusText({ job: "install", state: "running", step: "wait-client", wait: "backup-pulled", sha256: sha }),
+        statusText({ job: "install", state: "failed", step: "wait-client", error: "ack-timeout", flash: "none" }),
+    ], { files: { [`${JOB_DIR}/backup.bin`]: backup, [`${JOB_DIR}/backup.json`]: new Uint8Array() } });
+    let isWithdrawn = false;
+    const follower = createFollower(transport, {
+        offerPollMs: 1,
+        // The owner never downloads; only the withdrawal ends the offer.
+        offerBackup: (offer, signal) => new Promise((resolve) => {
+            signal.addEventListener("abort", () => {
+                isWithdrawn = true;
+                resolve(false);
+            });
+        }),
+    });
+
+    const outcome = await follower.follow();
+
+    assert.equal(isWithdrawn, true);
+    assert.equal(outcome.result, "failed");
+    assert.equal(outcome.status.error, "ack-timeout");
+    assert.equal(transport.files.has(`${JOB_DIR}/ack-backup-pulled`), false);
 });
