@@ -80,6 +80,18 @@
  * Macros
  *****************************************************************************/
 
+/**
+ * Path of the welcome icon. The 52x16 layout has a 16x16 icon area, therefore
+ * the welcome icon in 16x16 is used there. The layout enum can not be used in
+ * the preprocessor (enumerators are unknown there), therefore the same compile
+ * switch as in Layouts.h is used.
+ */
+#if (52U == CONFIG_LED_MATRIX_WIDTH) && (16U == CONFIG_LED_MATRIX_HEIGHT)
+#define WELCOME_ICON_PATH "/configuration/smiley16x16.bmp"
+#else
+#define WELCOME_ICON_PATH "/configuration/smiley.bmp"
+#endif
+
 /******************************************************************************
  * Types and classes
  *****************************************************************************/
@@ -108,15 +120,7 @@ static const char WELCOME_PLUGIN_TYPE[]    = "IconTextPlugin";
  * Icon of the welcome plugin, incl. the full path. The plugins load the icon
  * exactly from the given path, therefore it must be complete.
  */
-/* The 52x16 layout has a 16x16 icon area, therefore the welcome icon in 16x16 is used.
- * The layout enum can not be used in the preprocessor (enumerators are unknown there),
- * therefore the same compile switch as in Layouts.h is used.
- */
-#if (52U == CONFIG_LED_MATRIX_WIDTH) && (16U == CONFIG_LED_MATRIX_HEIGHT)
-static const char WELCOME_ICON_FILE_NAME[] = "/configuration/smiley16x16.bmp";
-#else
-static const char WELCOME_ICON_FILE_NAME[] = "/configuration/smiley.bmp";
-#endif
+static const char WELCOME_ICON_FILE_NAME[] = WELCOME_ICON_PATH;
 
 /* Full path of the animated logo, copied by the build to fit the display layout. */
 const char* InitState::LOGO_FILE_NAME      = "/images/LogoStartup.gif";
