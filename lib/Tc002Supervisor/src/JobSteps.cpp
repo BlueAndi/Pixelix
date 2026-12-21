@@ -44,6 +44,7 @@
 
 #include <BackupMeta.h>
 #include <BootPolicy.h>
+#include <JobPolicy.h>
 #include <LinuxFileOps.h>
 #include <Sha256.h>
 #include <dirent.h>
@@ -108,9 +109,6 @@ static const uint64_t RESTORE_MEM_KIB       = 8192U + (ResRules::RES_SIZE / 1024
 
 /** Free space in KiB, which must remain in the RAM disk besides the backup. */
 static const uint64_t TMP_RESERVE_KIB       = 1024U;
-
-/** Free space in KiB, which must remain on /data besides the pushed files. */
-static const uint64_t DATA_RESERVE_KIB      = 1024U;
 
 /** Upper bound of the open directories, while the work directory is removed. */
 static const int MAX_WALK_FDS               = 16;
@@ -330,21 +328,20 @@ bool JobSteps::checkImage()
 
 bool JobSteps::pushPixelix()
 {
-    uint64_t  totalBytes = 0U;
-    uint64_t  freeKib    = 0U;
-    bool      isOk       = true;
+    uint64_t  sizes[PACKAGE_COUNT] = { 0U };
+    uint64_t  freeKib              = 0U;
+    bool      isOk                 = true;
     char      counter[16U];
     const int counterLen = bootPolicyFormatAttempts(0, counter, static_cast<int>(sizeof(counter)));
 
     for (size_t idx = 0U; (idx < PACKAGE_COUNT) && (true == isOk); ++idx)
     {
-        uint64_t size  = 0U;
-
-        isOk           = LinuxFileOps::getFileSize(packagePath(PACKAGE_FILES[idx]), size);
-        totalBytes    += size;
+        isOk = LinuxFileOps::getFileSize(packagePath(PACKAGE_FILES[idx]), sizes[idx]);
     }
 
-    const uint64_t neededKib = ((totalBytes + 1023U) / 1024U) + DATA_RESERVE_KIB;
+    /* The steps replace existing content one after the other, the largest one decides. */
+    const uint64_t neededBytes = JobPolicy::pushNeededBytes(sizes[0U], sizes[1U], sizes[PACKAGE_DATA_IDX]);
+    const uint64_t neededKib   = (neededBytes + 1023U) / 1024U;
 
     if (false == isOk)
     {

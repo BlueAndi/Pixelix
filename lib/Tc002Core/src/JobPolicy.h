@@ -115,6 +115,20 @@ public:
      */
     static bool isAckTimedOut(uint32_t waitStartMs, uint32_t nowMs);
 
+    /**
+     * Free space in byte, which the push of Pixelix into /data needs. The
+     * steps run one after the other and each replaces existing content, so
+     * the largest step with its reserve decides: program and supervisor with
+     * PROGRAM_DATA_RESERVE, the data archive with ARCHIVE_DATA_RESERVE.
+     *
+     * @param[in] programBytes      Size of the program in byte
+     * @param[in] supervisorBytes   Size of the supervisor in byte
+     * @param[in] archiveBytes      Size of the data archive in byte
+     *
+     * @return Needed free space in byte
+     */
+    static uint64_t pushNeededBytes(uint64_t programBytes, uint64_t supervisorBytes, uint64_t archiveBytes);
+
 private:
 
     JobPolicy();

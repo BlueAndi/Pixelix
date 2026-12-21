@@ -34,6 +34,7 @@
  * Includes
  *****************************************************************************/
 #include "JobPolicy.h"
+#include "Tc002UpdatePaths.h"
 
 #include <stddef.h>
 
@@ -107,6 +108,26 @@ bool JobPolicy::isAckValid(const std::string& token, const std::string& content,
 bool JobPolicy::isAckTimedOut(uint32_t waitStartMs, uint32_t nowMs)
 {
     return (ACK_TIMEOUT_MS <= static_cast<uint32_t>(nowMs - waitStartMs));
+}
+
+uint64_t JobPolicy::pushNeededBytes(uint64_t programBytes, uint64_t supervisorBytes, uint64_t archiveBytes)
+{
+    const uint64_t programNeeded    = programBytes + Tc002UpdatePaths::PROGRAM_DATA_RESERVE;
+    const uint64_t supervisorNeeded = supervisorBytes + Tc002UpdatePaths::PROGRAM_DATA_RESERVE;
+    const uint64_t archiveNeeded    = archiveBytes + Tc002UpdatePaths::ARCHIVE_DATA_RESERVE;
+    uint64_t       needed           = programNeeded;
+
+    if (needed < supervisorNeeded)
+    {
+        needed = supervisorNeeded;
+    }
+
+    if (needed < archiveNeeded)
+    {
+        needed = archiveNeeded;
+    }
+
+    return needed;
 }
 
 /******************************************************************************

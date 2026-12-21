@@ -63,6 +63,8 @@ static void testStaleLockTakenOver();
 static void testAckMismatchFails();
 static void testAckChecksumCaseAndNewline();
 static void testAckTimeoutWraps();
+static void testPushNeedsLargestStep();
+static void testPushFitsBesideImage();
 
 extern void runJobSequenceTests();
 extern void runDeviceTextTests();
@@ -114,6 +116,8 @@ int main(int argc, char** argv)
     RUN_TEST(testAckMismatchFails);
     RUN_TEST(testAckChecksumCaseAndNewline);
     RUN_TEST(testAckTimeoutWraps);
+    RUN_TEST(testPushNeedsLargestStep);
+    RUN_TEST(testPushFitsBesideImage);
     runJobSequenceTests();
     runDeviceTextTests();
     runResImagePlanTests();
@@ -266,4 +270,35 @@ static void testAckTimeoutWraps()
     TEST_ASSERT_TRUE(JobPolicy::isAckTimedOut(1000U, 1000U + 600000U));
     TEST_ASSERT_FALSE(JobPolicy::isAckTimedOut(0xFFFFFF00U, 0x00000100U));
     TEST_ASSERT_TRUE(JobPolicy::isAckTimedOut(0xFFFFFF00U, 0xFFFFFF00U + 600000U));
+}
+
+/**
+ * The space needed for the push is the maximum over the three steps, each with its own reserve.
+ */
+static void testPushNeedsLargestStep()
+{
+    const uint64_t KIB = 1024U;
+
+    /* Program is the largest step. */
+    TEST_ASSERT_EQUAL_UINT64((3000U * KIB) + (64U * KIB), JobPolicy::pushNeededBytes(3000U * KIB, 100U * KIB, 200U * KIB));
+
+    /* Supervisor is the largest step. */
+    TEST_ASSERT_EQUAL_UINT64((4000U * KIB) + (64U * KIB), JobPolicy::pushNeededBytes(100U * KIB, 4000U * KIB, 200U * KIB));
+
+    /* Data archive is the largest step, with the larger archive reserve. */
+    TEST_ASSERT_EQUAL_UINT64((5000U * KIB) + (512U * KIB), JobPolicy::pushNeededBytes(100U * KIB, 200U * KIB, 5000U * KIB));
+
+    /* The archive reserve decides although the archive is smaller than the program. */
+    TEST_ASSERT_EQUAL_UINT64((1000U * KIB) + (512U * KIB), JobPolicy::pushNeededBytes(1000U * KIB - 400U * KIB, 100U * KIB, 1000U * KIB));
+}
+
+/**
+ * Device finding: 3464 KiB free beside the new res image, the package of the finding fits.
+ */
+static void testPushFitsBesideImage()
+{
+    const uint64_t needed    = JobPolicy::pushNeededBytes(1209216U, 250316U, 1085440U);
+    const uint64_t neededKib = (needed + 1023U) / 1024U;
+
+    TEST_ASSERT_TRUE(neededKib <= 3464U);
 }
