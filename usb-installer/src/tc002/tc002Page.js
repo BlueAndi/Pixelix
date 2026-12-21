@@ -224,7 +224,7 @@ export class Tc002Page {
         this.elements.installButton.addEventListener("click", () => this.runJob("install", []));
         this.elements.restoreButton.addEventListener("click", () => this.restore(false));
         this.elements.restoreForceButton.addEventListener("click", () => this.restore(true));
-        this.elements.restoreFiles.addEventListener("change", () => this.updateControls());
+        this.elements.restoreFiles.addEventListener("change", () => this.handleRestoreSelection());
         this.elements.downloadButtons.bin.addEventListener("click", () => this.downloadBackupFile("bin"));
         this.elements.downloadButtons.json.addEventListener("click", () => this.downloadBackupFile("json"));
         this.elements.grantButton.addEventListener("click", () => this.grantAccess());
@@ -571,6 +571,15 @@ export class Tc002Page {
         } catch (error) {
             this.context.addStatus(`Reading the job log failed: ${error.message}`, "error");
         }
+    }
+
+    /**
+     * A new backup selection withdraws the confirmation, which was asked for the previous one.
+     * @returns {void}
+     */
+    handleRestoreSelection() {
+        this.elements.restoreConfirm.hidden = true;
+        this.updateControls();
     }
 
     /**
