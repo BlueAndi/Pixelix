@@ -63,7 +63,7 @@ The clock refuses a backup of another clock and a backup which does not hold the
 
 Pixelix protects itself: after three starts in a row which do not reach 60 seconds of running, it gives up and starts the Ulanzi app instead.
 
-**The Ulanzi clock is shown, although Pixelix is installed.** This is that fallback. In the fallback a short helper keeps the USB connection to the PC reachable (it reconnects USB a few seconds after the power-on if the PC lost the clock; not yet verified on a device), so connect with the installer as usual. Install again (this resets the counter of failed starts) or restore your backup. The helper is part of the bootstrap library of this release; an installation of this release puts it on the clock.
+**The Ulanzi clock is shown, although Pixelix is installed.** This is that fallback. In the fallback a short helper keeps the USB connection to the PC reachable (it reconnects USB a few seconds after the power-on if the PC lost the clock), so connect with the installer as usual. Install again (this resets the counter of failed starts) or restore your backup. The helper is part of the bootstrap library of this release; an installation of this release puts it on the clock.
 
 **The stock Ulanzi firmware is on the clock and the PC does not see it** (after the reset button, after a power loss during an installation, or on a clock which never had Pixelix). The clock drops its USB connection about 2.5 seconds after power-on. The step "Rescue a device, which drops USB" of the installer catches this window (not yet verified on a device):
 
@@ -73,7 +73,7 @@ Pixelix protects itself: after three starts in a row which do not reach 60 secon
 
 Then the clock can be backed up, installed or restored as usual.
 
-**Power loss during the installation.** Rewriting `res` takes a few seconds ("Flashing res"; the page says not to power off). If the power fails in this moment, the clock is expected to come up with an older stock app after a while, from the reflash image inside the clock, with `/data/pixelix` intact (not yet verified on a device). Use the rescue above if the PC does not see the clock, then restore your backup (Ulanzi app) or install again (Pixelix).
+**Power loss during the installation.** Rewriting `res` takes a few seconds ("Flashing res"; the page says not to power off). If the power fails in this moment, the clock comes up with an older stock app, from the reflash image inside the clock, with `/data/pixelix` intact. This takes about a minute, with only "Ulanzi" on the display. Use the rescue above if the PC does not see the clock, then restore your backup (Ulanzi app) or install again (Pixelix). The restored backup of your own app is still the better choice than the older app from the clock: restore your backup to get your app back.
 
 ### Do not press the reset button
 
@@ -947,3 +947,27 @@ Result (2026-12-21): 5 of 5 attempts. The shell was accepted 66 to 75 ms after t
 Controls: without the command the device stayed off USB after the power-on (not listed by Windows nor adb). The command without `trap '' HUP` (`sh -c '( ... ) &'`) also worked once: here the shell does not end before USB drops, so no SIGHUP arrives. The installer uses the variant with `trap '' HUP`, which also holds if the shell ends first.
 
 Restored afterwards: `boot-attempts` `0`, reboot into Pixelix, `/tmp/spike-*` removed.
+
+## Milestone 4 job acceptance (run on a device, 2026-12-21)
+
+Tested with the PC script `scripts/tc002_install.py` (the browser path follows separately).
+
+- [x] Jobs: `status`, `backup`, `install --dry-run`, `install` over an installed Pixelix, `update`.
+
+  Result: `status` OK. `backup` done in 6 s (MemAvailable minimum 6944 KiB). `install --dry-run` 38 s (minimum during the build 6288 KiB). `install` over an installed Pixelix 53 s (minimum 6676 KiB). `update` 7 s. Found and fixed during the run: the res read required 16384 KiB MemAvailable (16152 available with the backup services stopped) and now needs res + 4096 KiB (12288); the push needed the sum of all parts (3510 KiB, 3464 free beside the new image) and now needs the largest step plus its reserve; every job raised the boot counter (each service restart counts as a boot attempt), so the job now writes the counter back before the services start (one less, the bootstrap counts the start). After the fix: update plus three backups in a row left the counter at 1.
+
+- [x] USB pulled during `build-image` of an install.
+
+  Result: the script reported that the device does not answer and the job keeps running. After the reconnect `status` showed the running job waiting for `package-pushed`; the restarted script pushed the package, the job installed and flashed, the device booted Pixelix. Found and fixed: the script reported "does not answer any more" after the flash, because the supervisor rebooted directly after the final status and the clients poll once per second. The supervisor now waits 3 s after the final status before the reboot; a reinstall afterwards ended with "Pixelix installed", exit code 0.
+
+- [x] Ulanzi fallback: `boot-attempts` set to 3, power-cycled, then `install` from the fallback.
+
+  Result: the Ulanzi app came up (`zkgui` and `supervisor usb-keeper` running, counter stays 3). The PC saw the device about 4 s after power-on, lost it shortly, and had it stable from about 12 s uptime (limit 35 s). `install` from the fallback: done; Pixelix runs, counter 0.
+
+- [x] `restore` of the pristine backup, then `install` again.
+
+  Result: `restore` done, Ulanzi app on the display, USB drops as usual with the stock app. USB came back with the rescue command sent from the PC in the power-on window (`adb wait-for-usb-device shell '<rescue command>'` while the clock is power-cycled, first attempt; free memory with the stock app 17680 KiB, above the 16384 KiB of the restore). `install` again: done, it recognized the existing backup.
+
+- [x] Power loss during "Flashing res" (install, the backup was pulled before).
+
+  Result: the owner switched the clock off hard as soon as "Flashing res" was shown. After power-on the display showed "Ulanzi" only for about a minute, USB was visible for about 1 s about 13 s after power-on; then the Ulanzi app ran (`zkdaemon` reflashed `res` from `/mnt/storage/update.img`). After the PC rescue: `res` stock, `/data/pixelix` intact (settings, state; the temporary `install/new.bin` was left, 3412 KiB free). A backup of this `res` is pristine but differs from the owner's original backup (SHA-256 `cf6ea73e…` instead of `85ec2e10…`): it is the reflash image inside the clock, not the owner's app. `install` again: done, Pixelix runs, counter 0, 6552 KiB free (the leftover image was removed). The script reported after the power cut that the device does not answer and the job keeps running (the job cannot report a power loss).
