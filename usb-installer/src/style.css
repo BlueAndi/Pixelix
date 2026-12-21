@@ -494,6 +494,79 @@ progress {
     margin-top: 17px;
 }
 
+/* Ulanzi TC002 path (adb over WebUSB). */
+.tc002-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.tc002-state-list {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 4px 16px;
+    max-width: 520px;
+    margin: 0 0 15px;
+    font-family: "DM Mono", monospace;
+    font-size: 12px;
+}
+
+.tc002-state-list dt {
+    color: var(--muted);
+    font-weight: 400;
+}
+
+.tc002-state-list dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.tc002-log {
+    max-width: 640px;
+    max-height: 320px;
+    margin: 15px 0 0;
+    padding: 12px;
+    overflow: auto;
+    background: #1b2325;
+    color: #dfe8e1;
+    font-family: "DM Mono", monospace;
+    font-size: 11px;
+    white-space: pre-wrap;
+}
+
+.tc002-offer,
+.tc002-report,
+.tc002-confirm {
+    max-width: 590px;
+    margin-top: 16px;
+}
+
+.tc002-sha {
+    overflow-wrap: anywhere;
+}
+
+.tc002-report-title {
+    margin: 0 0 8px !important;
+    color: inherit !important;
+    font-weight: 700;
+}
+
+.tc002-report ul {
+    margin: 0;
+    padding-left: 20px;
+    font-size: 14px;
+}
+
+.tc002-confirm p {
+    color: inherit !important;
+}
+
+.step-state[data-state="running"] {
+    border-color: #b9c8e8;
+    background: #eef2fb;
+    color: #2f4f8f;
+}
+
 .terminal-panel {
     margin-top: 24px;
     border: 1px solid rgb(230 239 230 / 18%);

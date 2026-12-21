@@ -74,6 +74,7 @@ jobs:
               working-directory: usb-installer
               run: |
                   npm ci
+                  npm test
                   npm run build
 
             - name: List releases

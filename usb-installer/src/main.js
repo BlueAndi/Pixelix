@@ -25,6 +25,7 @@ import { ESPLoader, Transport } from "esptool-js";
 import { ImprovSerial } from "improv-wifi-serial-sdk/dist/serial.js";
 import "bootstrap/dist/css/bootstrap.min.css";
 import "./style.css";
+import { Tc002Page } from "./tc002/tc002Page.js";
 
 const IMPROV_AUTHORIZED_STATE = 0x02;
 const AUTHORIZATION_TIMEOUT_MS = 60000;
@@ -110,6 +111,8 @@ const FACTORY_ACTIVATION_TIMEOUT_MS = 4000;
 const FACTORY_RESTART_DELAY_MS = 3000;
 /** Time in ms to hold the ESP32 in reset (EN low) when leaving the flasher. */
 const HARD_RESET_PULSE_MS = 100;
+/** Kind of a release target, which is installed over adb (Ulanzi TC002) instead of flashed over Web Serial. */
+const TC002_KIND = "tc002-adb";
 
 const elements = {
     versionSelect: document.getElementById("version-select"),
@@ -146,6 +149,13 @@ const elements = {
     terminalForm: document.getElementById("terminal-form"),
     terminalCommand: document.getElementById("terminal-command"),
     statusList: document.getElementById("status-list"),
+    esp32Steps: [
+        document.getElementById("step-connect"),
+        document.getElementById("step-flash"),
+        document.getElementById("step-wifi"),
+        document.getElementById("terminal-panel"),
+        document.getElementById("wifi-fallback"),
+    ],
 };
 
 let catalog;
@@ -169,6 +179,8 @@ let terminalDisconnectRequested = false;
 let lastResetAt = 0;
 /** Whether the background tab warning was already shown for the running flash. */
 let isBackgroundWarningShown = false;
+/** Steps of the Ulanzi TC002 path, shown instead of the ESP32 steps for a TC002 target. */
+const tc002Page = new Tc002Page({ addStatus, setStepState, onBusyChange: updateSerialControls });
 
 /**
  * Add a timestamped message to the installer status list.
@@ -241,8 +253,8 @@ function updateSerialControls() {
     elements.flashButton.textContent = elements.keepSettings.checked ? "Install, keep settings" : "Erase and install";
     elements.keepSettings.disabled = isFlashing;
     elements.wifiConnectButton.disabled = !devicePortReady || Boolean(improv || isFlashing);
-    elements.boardSelect.disabled = !manifest || isFlashing;
-    elements.versionSelect.disabled = !catalog || isFlashing;
+    elements.boardSelect.disabled = !manifest || isFlashing || tc002Page.isBusy();
+    elements.versionSelect.disabled = !catalog || isFlashing || tc002Page.isBusy();
 }
 
 /**
@@ -311,14 +323,48 @@ function expectedChipMatches(expectedChip, detectedChip) {
 }
 
 /**
+ * Get the identifier of a manifest target: the PlatformIO environment of an
+ * ESP32 target, the board of a TC002 target.
+ * @param {{environment?: string, board?: string}} target Manifest target
+ * @returns {string} Target identifier
+ */
+function getTargetId(target) {
+    return target.environment ?? target.board;
+}
+
+/**
+ * Check whether a target is installed over adb (Ulanzi TC002).
+ * @param {{kind?: string}|null|undefined} target Manifest target
+ * @returns {boolean} True for a TC002 target
+ */
+function isTc002Target(target) {
+    return TC002_KIND === target?.kind;
+}
+
+/**
+ * Show the steps of the selected target's kind: the TC002 steps for a TC002
+ * target, the ESP32 steps otherwise.
+ * @returns {Promise<void>}
+ */
+async function applyTargetKind() {
+    const isTc002 = isTc002Target(selectedTarget);
+
+    for (const step of elements.esp32Steps) {
+        step.hidden = isTc002;
+    }
+
+    await tc002Page.setTarget(isTc002 ? selectedTarget : null);
+}
+
+/**
  * Find the selected manifest target for a board environment.
- * @param {string} environment PlatformIO environment identifier
+ * @param {string} environment PlatformIO environment identifier (board of a TC002 target)
  * @returns {object|undefined} Matching firmware target
  */
 function findTarget(environment) {
     let selectedTarget;
     for (const target of manifest.targets) {
-        if (target.environment === environment) {
+        if (getTargetId(target) === environment) {
             selectedTarget = target;
             break;
         }
@@ -456,14 +502,15 @@ async function loadRelease(release, requestId) {
 
     for (const target of manifest.targets) {
         const option = document.createElement("option");
-        option.value = target.environment;
-        option.textContent = target.environment;
+        option.value = getTargetId(target);
+        option.textContent = getTargetId(target);
         elements.boardSelect.append(option);
     }
 
     // A board chosen for another version stays chosen, if this version supports it.
     selectedTarget = findTarget(preferredEnvironment);
-    elements.boardSelect.value = selectedTarget?.environment ?? "";
+    elements.boardSelect.value = selectedTarget ? getTargetId(selectedTarget) : "";
+    await applyTargetKind();
     updateBootloaderInstructions(selectedTarget);
     setStepState("board", selectedTarget ? "Ready" : "Waiting");
     elements.chipStatus.textContent = selectedTarget ? "Select the USB device to detect its chip." : "Choose your board first.";
@@ -486,7 +533,7 @@ async function handleVersionSelection(event) {
     const selector = /** @type {HTMLSelectElement} */ (event.currentTarget);
     const release = catalog.releases.find((entry) => entry.tag === selector.value);
 
-    if (isFlashing) {
+    if (isFlashing || tc002Page.isBusy()) {
         selector.value = selectedRelease.tag;
         return;
     }
@@ -509,6 +556,8 @@ async function handleVersionSelection(event) {
         if (improv) {
             await closeImprovSession();
         }
+        // A TC002 connection belongs to the package of the previous version.
+        await applyTargetKind();
         if (requestId !== releaseRequestId) {
             return;
         }
@@ -542,10 +591,11 @@ async function handleBoardSelection(event) {
     selectedTarget = findTarget(selector.value);
     if (!selectedTarget) {
         setStepState("board", "Waiting");
+        await applyTargetKind();
         updateSerialControls();
         return;
     }
-    preferredEnvironment = selectedTarget.environment;
+    preferredEnvironment = getTargetId(selectedTarget);
     devicePortReady = false;
     setStepState("board", "Ready");
 
@@ -558,8 +608,9 @@ async function handleBoardSelection(event) {
     setStepState("flash", "Waiting");
     elements.chipStatus.textContent = "Select the USB device to detect its chip.";
     updateBootloaderInstructions(selectedTarget);
+    await applyTargetKind();
     updateSerialControls();
-    addStatus(`Selected ${selectedTarget.environment}.`);
+    addStatus(`Selected ${getTargetId(selectedTarget)}.`);
 }
 
 /**
