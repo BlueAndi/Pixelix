@@ -902,3 +902,48 @@ If the copy of the fallback configuration fails, the library removes a partly wr
 Recovery notes (ruling R14): in the Ulanzi fallback the supervisor does not run. Without help nothing restores USB after a cold boot (the PC loses the device about 2.5 s after power-on, see "USB adb after boot"). Therefore the bootstrap library starts, if the supervisor is present, `supervisor usb-keeper` before it executes `zkgui`: a double fork with raw system calls (fork, the intermediate child forks the keeper and exits at once and is reaped with wait4, so no zombie stays with `zkgui`, which never waits for children); the keeper gets an own session (setsid) and the work directory `/`. A failed fork or execve does not stop the fallback. The keeper runs the USB checks of the supervisor (shared `UsbKeeper`/`UsbCheckSchedule`: 5/15/30 s, reconnect only on `UNKNOWN`) and exits after about 30 s; it does not set `sys.zkapp.state`, does not touch the boot counter or `/data` and logs to stderr only. Not yet verified on a device. Without the keeper (or if it does not help) the device is reached either over the stock app's Wi-Fi adb (`adb connect <device-ip>:5555`, then the `soft_connect` disconnect/connect from there brings USB back) or by catching the about 2.5 s USB window after power-on with a waiting adb command (e.g. `adb wait-for-device shell ...`).
 
 Restored afterwards: zkswe stopped, `/tmp/EasyUI.cfg`, the libraries, `EasyUI-ulanzi.cfg`, the trace and `/tmp/pixelix` removed, `boot-attempts` `0`, zkswe started. The stock app runs with `libzkgui.so` and USB adb is present.
+
+## Milestone 4 device findings
+
+Spikes for the device jobs and the browser installer, run on 2026-12-21 over USB with the Milestone 3 installation of Pixelix on the device. Nothing was flashed.
+
+### Background processes and the end of the adb shell
+
+The adbd of the TC002 knows neither the shell protocol v2 nor `exec:`; every shell gets a pseudo terminal (`adb shell -T`: "device only supports allocating a pty"). There is no `setsid`, `nohup`, `sleep`, `grep` or `awk` on the device (`busybox` has no applets).
+
+```sh
+adb shell "sh -c '( ping -c 90 127.0.0.1 > /tmp/spike.log 2>&1; echo rc=\$? >> /tmp/spike.log ) &'"
+```
+
+Result (2026-12-21): the background subshell is killed when the adb shell ends. While the shell was kept open for 3 s the log got 3 ping lines; after its end `ping` was gone and the `rc=` line was never written. The cause is SIGHUP: with `trap '' HUP; ( ... ) &` or with `set -m; ( ... ) &` (own process group) the background part finished and wrote its marker after the shell had ended.
+
+`supervisor job update /tmp/spike-job` (the double fork with `setsid` of the device jobs) returned at once, and the job kept running after the shell had ended (`job-status`: `state=running`, `step=wait-client`, `wait=package-pushed`). It also survived pulling the USB cable for about 10 s and plugging it in again: same pid, same status. The device has a battery and did not restart (uptime 75419 s).
+
+### Delay with stock tools
+
+`sh -c '( ping -c 5 127.0.0.1 > /dev/null; date +%s > /tmp/spike-delay ) &'`: the marker was written 4 s after the start.
+
+### WebUSB on Windows
+
+Spike page with `@yume-chan/adb` 2.6.4 and the transport of the installer, Chrome on Windows 11.
+
+- Driver: Windows 11 had bound the TC002 ("Zkswe", `USB\VID_18D1&PID_D002`) by itself to the Microsoft driver `winusb.inf` (service `WINUSB`); the owner never installed a driver for it (no Zadig, no Google USB driver). WebUSB worked with it, so Zadig was not needed and not tested. Checked on one PC only.
+- `ro.adb.secure` is empty: no authorization on the device. `ro.product.model` is `Zkswe_SSD21X_SPINOR`.
+- With a running `adb` server the connect fails: "The device is already in used by another program" (the installer reports "busy"). After `adb kill-server` the connect took 1 to 3.4 s.
+- Push 1 MiB: about 2.8 MB/s. Pull 8 MiB: about 2.4 MB/s, the SHA-256 in the browser was the same in two runs.
+- **adbd restarts if a sync session is closed without `QUIT`.** `sync.dispose()` of the library only closes the socket. After a push, and even after a single `lstat`, the next request failed with "transferOut: A transfer error has occurred", and the adbd pid had changed (605 -> 1457, 1457 -> 1479). With `QUIT` (`51 55 49 54 00 00 00 00`) sent before closing, `lstat`, push and pull worked and the pid stayed. The adb command line client sends `QUIT` itself. Consequence: the installer sends `QUIT` before it closes a sync session.
+- After the two adbd restarts and a pull of 8 MiB into `/tmp`, adbd refused every new shell ("Socket open failed"), also after a new connect, until a power cycle. It did not happen again after the power cycle (same pull, then a shell), and over the command line a shell started with 9 MiB in `/tmp` and 7 MB `MemAvailable`. Cause unknown; observed once.
+
+### USB window after power-on
+
+Ulanzi fallback (`boot-attempts` `3`, the Milestone 3 bootstrap library without the USB keeper). The spike page waited for the `connect` event of the allowed device, opened it and sent the rescue command.
+
+```sh
+trap '' HUP; ( ping -c 5 127.0.0.1 > /dev/null; echo disconnect > /sys/class/udc/soc:Sstar-udc/soft_connect; echo connect > /sys/class/udc/soc:Sstar-udc/soft_connect ) &
+```
+
+Result (2026-12-21): 5 of 5 attempts. The shell was accepted 66 to 75 ms after the `connect` event, the device dropped USB 1.4 s later (the drop of the stock boot) and was back on USB for good: `adb devices` listed it 23 to 32 s after the power-on, the stock app ran (`zkgui`), the counter stayed `3`, `current_speed` `high-speed`.
+
+Controls: without the command the device stayed off USB after the power-on (not listed by Windows nor adb). The command without `trap '' HUP` (`sh -c '( ... ) &'`) also worked once: here the shell does not end before USB drops, so no SIGHUP arrives. The installer uses the variant with `trap '' HUP`, which also holds if the shell ends first.
+
+Restored afterwards: `boot-attempts` `0`, reboot into Pixelix, `/tmp/spike-*` removed.
