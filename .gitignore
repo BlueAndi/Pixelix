@@ -19,6 +19,7 @@ scripts/servicesSubMenu.js
 data/js/app-menu.js
 data/js/*SubMenu.js
 data/images/LogoStartup.gif
+data/configuration/*.bmp
 data/plugins/
 data/services/
 doc/doxygen/html/
