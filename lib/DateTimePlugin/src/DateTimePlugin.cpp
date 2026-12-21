@@ -585,7 +585,7 @@ bool DateTimePlugin::getTimeAsString(String& time, const String& format, const t
         const uint32_t MAX_TIME_BUFFER_SIZE = 128U;
         char           buffer[MAX_TIME_BUFFER_SIZE];
 
-        if (0U != strftime(buffer, sizeof(buffer), format.c_str(), currentTime))
+        if (0U != strftime(buffer, sizeof(buffer), format.c_str(), timeStructPtr))
         {
             time         = buffer;
             isSuccessful = true;
