@@ -66,6 +66,7 @@ static void testAckTimeoutWraps();
 
 extern void runJobSequenceTests();
 extern void runDeviceTextTests();
+extern void runResImagePlanTests();
 
 /******************************************************************************
  * Local Variables
@@ -115,6 +116,7 @@ int main(int argc, char** argv)
     RUN_TEST(testAckTimeoutWraps);
     runJobSequenceTests();
     runDeviceTextTests();
+    runResImagePlanTests();
 
     return UNITY_END();
 }

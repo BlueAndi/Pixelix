@@ -26,7 +26,7 @@
 *******************************************************************************/
 /**
  * @file   JobSteps.h
- * @brief  Steps of the device jobs: read, check and push
+ * @brief  Steps of the device jobs: read, check, build, push and flash
  * @author Andreas Merkle <web@blue-andi.de>
  *
  * @addtogroup HAL
@@ -45,9 +45,11 @@
  * Includes
  *****************************************************************************/
 #include <stdint.h>
+#include <map>
 #include <string>
 #include <JobSequence.h>
 #include <JobStatus.h>
+#include <ResRules.h>
 
 /******************************************************************************
  * Macros
@@ -76,7 +78,11 @@ public:
         m_request(request),
         m_status(status),
         m_mtdChar(),
-        m_mtdBlock()
+        m_mtdBlock(),
+        m_resEntries(),
+        m_cfgText(),
+        m_resInfo(),
+        m_isImageIdentical(false)
     {
     }
 
@@ -86,14 +92,17 @@ public:
     ~JobSteps();
 
     /**
-     * Check the inputs and the device.
+     * Check the inputs and the device: update checks the package; backup,
+     * install and restore read the MAC of wlan0, check the pushed tools and
+     * find the MTD devices of res.
      *
      * @return If successful, it returns true otherwise false.
      */
     bool checkInput();
 
     /**
-     * Stop the services and remove the program copy of the run script.
+     * Stop the services (install also the build services, restore the
+     * restore services) and remove the program copy of the run script.
      *
      * @return If successful, it returns true otherwise false.
      */
@@ -108,7 +117,8 @@ public:
 
     /**
      * Check the backup (squashfs, listing, EasyUI.cfg), set checksum and
-     * pristine in the status and write the side file.
+     * pristine in the status and write the side file. The listing,
+     * EasyUI.cfg and the superblock are kept for the image build.
      *
      * @return If successful, it returns true otherwise false.
      */
@@ -120,12 +130,59 @@ public:
     void removeBackup();
 
     /**
+     * Build the new res image (install).
+     *
+     * @return If successful, it returns true otherwise false.
+     */
+    bool buildImage();
+
+    /**
+     * Check the new res image and decide, whether it is identical to res
+     * (install). A dry run writes the listing into the job log.
+     *
+     * @return If the image is fine, it returns true otherwise false.
+     */
+    bool checkImage();
+
+    /**
      * Put program, supervisor and data archive of the package into the work
      * directory, remove the web update state and reset the boot counter.
      *
      * @return If successful, it returns true otherwise false.
      */
     bool pushPixelix();
+
+    /**
+     * Check memory and space in the RAM disk for the backup of a restore.
+     *
+     * @return If enough, it returns true otherwise false.
+     */
+    bool checkMemory();
+
+    /**
+     * Check the pushed backup of a restore: checksum (never overridable),
+     * superblock and size, MAC and pristine state (overridable by --force).
+     *
+     * @return If it may be restored, it returns true otherwise false.
+     */
+    bool checkRestore();
+
+    /**
+     * Write res: the new image (install) or the backup (restore). The write
+     * erases, writes, reads back and compares. SIGTERM, SIGINT, SIGQUIT and
+     * SIGHUP are blocked meanwhile, a running flash is never interrupted.
+     * The caller marks the flash as started before.
+     *
+     * @return If res is written and verified, it returns true otherwise false.
+     */
+    bool flash();
+
+    /**
+     * Remove the work directory of Pixelix (restore --wipe-data).
+     *
+     * @return If successful, it returns true otherwise false.
+     */
+    bool wipeData();
 
     /**
      * Start the stopped services again.
@@ -135,9 +192,31 @@ public:
     bool startServices();
 
     /**
-     * Remove the working files of the job (backup, listing, package).
+     * Is the new image identical to res? Valid after checkImage().
+     *
+     * @return If identical, it returns true otherwise false.
      */
-    void removeWorkFiles();
+    bool isImageIdentical() const
+    {
+        return m_isImageIdentical;
+    }
+
+    /**
+     * Remove the working files of the job (backup, listing, package, staged
+     * files, new image).
+     */
+    void removeWorkFiles() const
+    {
+        removeWorkFiles(m_request.jobDir);
+    }
+
+    /**
+     * Remove the working files of a job, also the leftovers of a killed one.
+     * The pushed tools stay.
+     *
+     * @param[in] jobDir    Job directory
+     */
+    static void removeWorkFiles(const std::string& jobDir);
 
     /**
      * Mark the job as failed in the status (written at the end of the job).
@@ -161,31 +240,38 @@ public:
 
 private:
 
-    /** Maximum run time of the listing of res in ms. */
-    static constexpr uint32_t LISTING_TIMEOUT_MS = 120000U;
-
-    const JobRequest&         m_request;  /**< Job request */
-    JobStatus&                m_status;   /**< Status of the job */
-    std::string               m_mtdChar;  /**< MTD character device of res */
-    std::string               m_mtdBlock; /**< MTD block device of res */
+    const JobRequest&                   m_request;          /**< Job request */
+    JobStatus&                          m_status;           /**< Status of the job */
+    std::string                         m_mtdChar;          /**< MTD character device of res */
+    std::string                         m_mtdBlock;         /**< MTD block device of res */
+    std::map<std::string, ListingEntry> m_resEntries;       /**< Listing of the current res */
+    std::string                         m_cfgText;          /**< EasyUI.cfg of the current res */
+    SquashfsInfo                        m_resInfo;          /**< Superblock of the current res */
+    bool                                m_isImageIdentical; /**< Is the new image identical to res? */
 
     /**
-     * Compute the SHA-256 of the backup and check its superblock.
+     * Check the tools and files, which the client pushed before the start.
+     *
+     * @return If complete, it returns true otherwise false.
+     */
+    bool checkTools();
+
+    /**
+     * Check, that the package is complete (update).
+     *
+     * @return If complete, it returns true otherwise false.
+     */
+    bool checkPackage();
+
+    /**
+     * Compute the SHA-256 of the backup into the status and read its superblock.
      *
      * @param[out] isSquashfs   Does the backup hold a squashfs?
+     * @param[out] size         Size of the backup in byte
      *
      * @return If the backup could be read, it returns true otherwise false.
      */
-    bool hashBackup(bool& isSquashfs);
-
-    /**
-     * List res with unsquashfs.
-     *
-     * @param[out] listing  Output of unsquashfs -lln
-     *
-     * @return If successful, it returns true otherwise false.
-     */
-    bool listRes(std::string& listing);
+    bool hashBackup(bool& isSquashfs, uint64_t& size);
 
     /**
      * Copy a file of the package into bin/ of the work directory (copy to

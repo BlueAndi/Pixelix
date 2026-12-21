@@ -56,7 +56,8 @@
 
 static bool jobSequenceFindKind(const std::string& name, JobKind& kind);
 static bool jobSequenceApplyOption(const std::string& option, JobRequest& request);
-static void jobSequenceGetSteps(JobKind kind, const JobStep*& steps, size_t& count);
+static void jobSequenceGetSteps(const JobRequest& request, const JobStep*& steps, size_t& count);
+static bool jobSequenceIsSkipped(const JobRequest& request, JobStep step, bool isImageIdentical);
 
 /******************************************************************************
  * Local Variables
@@ -82,6 +83,47 @@ static const JobStep UPDATE_STEPS[] = {
     JobStep::StartServices
 };
 
+/** Steps of the install job: backup, image, package, flash (order of the spec). */
+static const JobStep INSTALL_STEPS[] = {
+    JobStep::CheckInput,
+    JobStep::StopServices,
+    JobStep::ReadRes,
+    JobStep::CheckBackup,
+    JobStep::WaitBackupPulled,
+    JobStep::RemoveBackup,
+    JobStep::BuildImage,
+    JobStep::CheckImage,
+    JobStep::WaitPackagePushed,
+    JobStep::PushPixelix,
+    JobStep::Flash,
+    JobStep::Reboot
+};
+
+/** Steps of the install job on a dry run: it ends after the image check. */
+static const JobStep INSTALL_DRY_RUN_STEPS[] = {
+    JobStep::CheckInput,
+    JobStep::StopServices,
+    JobStep::ReadRes,
+    JobStep::CheckBackup,
+    JobStep::WaitBackupPulled,
+    JobStep::RemoveBackup,
+    JobStep::BuildImage,
+    JobStep::CheckImage,
+    JobStep::StartServices
+};
+
+/** Steps of the restore job. */
+static const JobStep RESTORE_STEPS[] = {
+    JobStep::CheckInput,
+    JobStep::StopServices,
+    JobStep::CheckMemory,
+    JobStep::WaitBackupPushed,
+    JobStep::CheckRestore,
+    JobStep::Flash,
+    JobStep::WipeData,
+    JobStep::Reboot
+};
+
 /** Names of the steps, index is the step (see JobStep). */
 static const char* const STEP_NAMES[] = {
     "check-input",
@@ -93,6 +135,14 @@ static const char* const STEP_NAMES[] = {
     JobSequence::STEP_WAIT_CLIENT,
     "push-pixelix",
     "start-services",
+    "build-image",
+    "check-image",
+    "flash",
+    "check-memory",
+    JobSequence::STEP_WAIT_CLIENT,
+    "check-restore",
+    "wipe-data",
+    "reboot",
     "done"
 };
 
@@ -155,44 +205,54 @@ const char* JobSequence::jobName(JobKind kind)
     return (JOB_COUNT > index) ? JOB_NAMES[index] : "";
 }
 
-bool JobSequence::isSupported(JobKind kind)
-{
-    return ((JobKind::Backup == kind) || (JobKind::Update == kind));
-}
-
 JobStep JobSequence::firstStep(const JobRequest& request)
 {
     const JobStep* steps = nullptr;
     size_t         count = 0U;
 
-    jobSequenceGetSteps(request.kind, steps, count);
+    jobSequenceGetSteps(request, steps, count);
 
     return (0U < count) ? steps[0U] : JobStep::Done;
 }
 
-JobStep JobSequence::nextStep(const JobRequest& request, JobStep current)
+JobStep JobSequence::nextStep(const JobRequest& request, JobStep current, bool isImageIdentical)
 {
-    const JobStep* steps = nullptr;
-    size_t         count = 0U;
-    JobStep        next  = JobStep::Done;
-    bool           found = false;
+    const JobStep* steps   = nullptr;
+    size_t         count   = 0U;
+    size_t         nextIdx = 0U;
+    JobStep        next    = JobStep::Done;
+    bool           isFound = false;
 
-    jobSequenceGetSteps(request.kind, steps, count);
+    jobSequenceGetSteps(request, steps, count);
 
-    for (size_t idx = 0U; (idx < count) && (false == found); ++idx)
+    for (size_t idx = 0U; (idx < count) && (false == isFound); ++idx)
     {
         if (current == steps[idx])
         {
-            found = true;
-
-            if ((idx + 1U) < count)
-            {
-                next = steps[idx + 1U];
-            }
+            isFound = true;
+            nextIdx = idx + 1U;
         }
     }
 
+    /* Bounded by the steps of the table. */
+    while ((true == isFound) && (nextIdx < count) && (true == jobSequenceIsSkipped(request, steps[nextIdx], isImageIdentical)))
+    {
+        ++nextIdx;
+    }
+
+    if ((true == isFound) && (nextIdx < count))
+    {
+        next = steps[nextIdx];
+    }
+
     return next;
+}
+
+bool JobSequence::isRebootRequired(const JobRequest& request)
+{
+    const bool isInstall = (JobKind::Install == request.kind) && (false == request.isDryRun);
+
+    return (true == isInstall) || (JobKind::Restore == request.kind);
 }
 
 const char* JobSequence::stepName(JobStep step)
@@ -213,6 +273,10 @@ const char* JobSequence::waitToken(JobStep step)
     else if (JobStep::WaitPackagePushed == step)
     {
         token = JobPolicy::ACK_PACKAGE_PUSHED;
+    }
+    else if (JobStep::WaitBackupPushed == step)
+    {
+        token = JobPolicy::ACK_BACKUP_PUSHED;
     }
     else
     {
@@ -249,6 +313,16 @@ void JobSequence::fail(JobStatus& status, const char* error, const std::string& 
     status.wait    = "";
     status.error   = (nullptr != error) ? error : ERROR_INTERNAL;
     status.message = message;
+}
+
+void JobSequence::markFlashStarted(JobStatus& status)
+{
+    status.flash = FLASH_STARTED;
+}
+
+void JobSequence::markFlashWritten(JobStatus& status)
+{
+    status.flash = FLASH_WRITTEN;
 }
 
 void JobSequence::finish(JobStatus& status)
@@ -395,25 +469,58 @@ static bool jobSequenceApplyOption(const std::string& option, JobRequest& reques
 /**
  * Get the step table of a job.
  *
- * @param[in]  kind     Kind of the job
- * @param[out] steps    Steps, nullptr if the job is not supported
+ * @param[in]  request  Job request
+ * @param[out] steps    Steps, nullptr for an unknown job
  * @param[out] count    Number of steps
  */
-static void jobSequenceGetSteps(JobKind kind, const JobStep*& steps, size_t& count)
+static void jobSequenceGetSteps(const JobRequest& request, const JobStep*& steps, size_t& count)
 {
-    if (JobKind::Backup == kind)
+    if (JobKind::Backup == request.kind)
     {
         steps = BACKUP_STEPS;
         count = sizeof(BACKUP_STEPS) / sizeof(BACKUP_STEPS[0U]);
     }
-    else if (JobKind::Update == kind)
+    else if (JobKind::Update == request.kind)
     {
         steps = UPDATE_STEPS;
         count = sizeof(UPDATE_STEPS) / sizeof(UPDATE_STEPS[0U]);
+    }
+    else if ((JobKind::Install == request.kind) && (true == request.isDryRun))
+    {
+        steps = INSTALL_DRY_RUN_STEPS;
+        count = sizeof(INSTALL_DRY_RUN_STEPS) / sizeof(INSTALL_DRY_RUN_STEPS[0U]);
+    }
+    else if (JobKind::Install == request.kind)
+    {
+        steps = INSTALL_STEPS;
+        count = sizeof(INSTALL_STEPS) / sizeof(INSTALL_STEPS[0U]);
+    }
+    else if (JobKind::Restore == request.kind)
+    {
+        steps = RESTORE_STEPS;
+        count = sizeof(RESTORE_STEPS) / sizeof(RESTORE_STEPS[0U]);
     }
     else
     {
         steps = nullptr;
         count = 0U;
     }
+}
+
+/**
+ * Is a step of the table skipped? install skips the flash of an image, which
+ * is identical to res; restore removes the work directory only on request.
+ *
+ * @param[in] request           Job request
+ * @param[in] step              Step of the table
+ * @param[in] isImageIdentical  Is the new image identical to res?
+ *
+ * @return If skipped, it returns true otherwise false.
+ */
+static bool jobSequenceIsSkipped(const JobRequest& request, JobStep step, bool isImageIdentical)
+{
+    const bool isIdenticalFlash = (JobKind::Install == request.kind) && (JobStep::Flash == step) && (true == isImageIdentical);
+    const bool isUnwantedWipe   = (JobKind::Restore == request.kind) && (JobStep::WipeData == step) && (false == request.isWipeData);
+
+    return (true == isIdenticalFlash) || (true == isUnwantedWipe);
 }

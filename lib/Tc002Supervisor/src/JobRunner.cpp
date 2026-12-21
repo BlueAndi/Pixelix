@@ -34,6 +34,7 @@
  * Includes
  *****************************************************************************/
 #include "JobRunner.h"
+#include "ChildProcess.h"
 #include "DeviceInfo.h"
 #include "JobPaths.h"
 #include "Services.h"
@@ -76,10 +77,13 @@
  *****************************************************************************/
 
 /** Upper bound (exclusive) of the file descriptors, which the job process closes. */
-static const int MAX_FD      = 1024;
+static const int MAX_FD        = 1024;
 
 /** Byte, which the job process sends to the starter after its first status. */
-static const char READY_BYTE = 'R';
+static const char READY_BYTE   = 'R';
+
+/** Program, which reboots the device. */
+static const char* REBOOT_PATH = "/bin/reboot";
 
 /******************************************************************************
  * Public Methods
@@ -89,11 +93,7 @@ int JobRunner::start(const JobRequest& request)
 {
     int exitCode = EXIT_FAILED;
 
-    if (false == JobSequence::isSupported(request.kind))
-    {
-        (void)fprintf(stderr, "The job %s is not supported by this supervisor.\n", JobSequence::jobName(request.kind));
-    }
-    else if (false == LinuxFileOps::makeDirectories(request.jobDir))
+    if (false == LinuxFileOps::makeDirectories(request.jobDir))
     {
         (void)fprintf(stderr, "Failed to create %s.\n", request.jobDir.c_str());
     }
@@ -158,7 +158,8 @@ int JobRunner::printStatus(const std::string& jobDir)
 JobRunner::JobRunner(const JobRequest& request) :
     m_request(request),
     m_status(JobSequence::startStatus(request)),
-    m_steps(m_request, m_status)
+    m_steps(m_request, m_status),
+    m_isRebootDue(false)
 {
 }
 
@@ -188,7 +189,7 @@ void JobRunner::run(int readyFd)
     while ((true == isOk) && (JobStep::Done != step) && (MAX_STEPS > count))
     {
         isOk = executeStep(step);
-        step = JobSequence::nextStep(m_request, step);
+        step = JobSequence::nextStep(m_request, step, m_steps.isImageIdentical());
         ++count;
     }
 
@@ -219,8 +220,15 @@ void JobRunner::run(int readyFd)
     }
 
     (void)writeStatus();
-    (void)LinuxFileOps::removeFile(jobPath(JobPaths::LOCK_NAME));
     SupervisorLog::write("Job %s ended: %s %s", m_status.job.c_str(), m_status.state.c_str(), m_status.error.c_str());
+
+    /* The reboot follows the final status, the client sees done first. */
+    if ((true == isOk) && (true == m_isRebootDue))
+    {
+        reboot();
+    }
+
+    (void)LinuxFileOps::removeFile(jobPath(JobPaths::LOCK_NAME));
 }
 
 bool JobRunner::executeStep(JobStep step)
@@ -256,6 +264,7 @@ bool JobRunner::executeStep(JobStep step)
 
         case JobStep::WaitBackupPulled:
         case JobStep::WaitPackagePushed:
+        case JobStep::WaitBackupPushed:
             isOk = waitAck(step);
             break;
 
@@ -270,6 +279,36 @@ bool JobRunner::executeStep(JobStep step)
 
         case JobStep::StartServices:
             isOk = m_steps.startServices();
+            break;
+
+        case JobStep::BuildImage:
+            isOk = m_steps.buildImage();
+            break;
+
+        case JobStep::CheckImage:
+            isOk = m_steps.checkImage();
+            break;
+
+        case JobStep::Flash:
+            isOk = flash();
+            break;
+
+        case JobStep::CheckMemory:
+            isOk = m_steps.checkMemory();
+            break;
+
+        case JobStep::CheckRestore:
+            isOk = m_steps.checkRestore();
+            break;
+
+        case JobStep::WipeData:
+            isOk = m_steps.wipeData();
+            break;
+
+        case JobStep::Reboot:
+            /* The reboot runs after the final status. */
+            m_isRebootDue = true;
+            isOk          = true;
             break;
 
         default:
@@ -318,7 +357,7 @@ bool JobRunner::waitAck(JobStep step)
 
         if ((false == isDone) && (true == JobPolicy::isAckTimedOut(startMs, SystemOps::getUptimeMs())))
         {
-            fail(JobSequence::ERROR_ACK_TIMEOUT, std::string("No acknowledge ") + token + " within 600 s.");
+            fail(JobSequence::ERROR_ACK_TIMEOUT, std::string("No acknowledge ") + token + " within " + std::to_string(JobPolicy::ACK_TIMEOUT_MS / 1000U) + " s.");
             isDone = true;
         }
 
@@ -331,6 +370,53 @@ bool JobRunner::waitAck(JobStep step)
     (void)LinuxFileOps::removeFile(path);
 
     return isOk;
+}
+
+bool JobRunner::flash()
+{
+    bool isOk = false;
+
+    /* The client offers the restore, once the status says started: it is written before the first erase. */
+    JobSequence::markFlashStarted(m_status);
+
+    if (false == writeStatus())
+    {
+        m_status.flash = JobSequence::FLASH_NONE;
+        fail(JobSequence::ERROR_INTERNAL, "Failed to write the status file, nothing was flashed.");
+    }
+    else
+    {
+        isOk = m_steps.flash();
+
+        if (true == isOk)
+        {
+            JobSequence::markFlashWritten(m_status);
+        }
+    }
+
+    return isOk;
+}
+
+void JobRunner::reboot()
+{
+    const char*  argv[] = { REBOOT_PATH, nullptr };
+    ChildProcess rebooter;
+    bool         isOk = false;
+
+    sync();
+    SupervisorLog::write("Rebooting.");
+
+    if (ChildProcess::START_OK == rebooter.start(argv, "/", -1))
+    {
+        isOk = rebooter.waitExit(REBOOT_TIMEOUT_MS);
+    }
+
+    if (false == isOk)
+    {
+        m_status.message = (JobSequence::FLASH_WRITTEN == m_status.flash) ? "res was written and verified, but the reboot command failed: power-cycle the device." : "The reboot command failed: power-cycle the device.";
+        SupervisorLog::write("%s", m_status.message.c_str());
+        (void)writeStatus();
+    }
 }
 
 void JobRunner::fail(const char* error, const std::string& message)
@@ -425,6 +511,9 @@ void JobRunner::removeOldFiles(const std::string& jobDir)
     DIR* dir = opendir(jobDir.c_str());
 
     (void)LinuxFileOps::removeFile(jobDir + "/" + JobPaths::STATUS_NAME);
+
+    /* A killed job leaves its working files behind. */
+    JobSteps::removeWorkFiles(jobDir);
 
     if (nullptr != dir)
     {

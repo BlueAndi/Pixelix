@@ -78,6 +78,14 @@ enum class JobStep
     WaitPackagePushed, /**< Wait until the client pushed the package. */
     PushPixelix,       /**< Put program, supervisor and data archive into the work directory. */
     StartServices,     /**< Start the stopped services again. */
+    BuildImage,        /**< Build the new res image under the memory watch. */
+    CheckImage,        /**< Check the new res image and compare it with res. */
+    Flash,             /**< Write res and verify it (skipped for an identical image). */
+    CheckMemory,       /**< Check memory and space for the backup of a restore. */
+    WaitBackupPushed,  /**< Wait until the client pushed the backup to restore. */
+    CheckRestore,      /**< Check checksum, MAC and pristine state of the backup. */
+    WipeData,          /**< Remove the work directory of Pixelix (restore --wipe-data). */
+    Reboot,            /**< Reboot after the final status was written. */
     Done               /**< The job is complete. */
 };
 
@@ -205,32 +213,50 @@ public:
     static const char* jobName(JobKind kind);
 
     /**
-     * Is a job implemented by the supervisor?
-     *
-     * @param[in] kind  Kind of the job
-     *
-     * @return If implemented, it returns true otherwise false.
-     */
-    static bool isSupported(JobKind kind);
-
-    /**
      * Get the first step of a job.
      *
      * @param[in] request   Job request
      *
-     * @return First step, Done for a job which is not supported
+     * @return First step
      */
     static JobStep firstStep(const JobRequest& request);
 
     /**
-     * Get the step after a successful step.
+     * Get the step after a successful step. install skips the flash, if the
+     * new image is identical to res, a dry run ends after the image check;
+     * restore removes the work directory only with --wipe-data.
+     *
+     * @param[in] request           Job request
+     * @param[in] current           Step, which succeeded
+     * @param[in] isImageIdentical  Is the new image identical to res? Only used by install.
+     *
+     * @return Next step, Done at the end
+     */
+    static JobStep nextStep(const JobRequest& request, JobStep current, bool isImageIdentical);
+
+    /**
+     * Get the step after a successful step of a job, whose image is not
+     * identical to res (or which builds none).
      *
      * @param[in] request   Job request
      * @param[in] current   Step, which succeeded
      *
      * @return Next step, Done at the end
      */
-    static JobStep nextStep(const JobRequest& request, JobStep current);
+    static JobStep nextStep(const JobRequest& request, JobStep current)
+    {
+        return nextStep(request, current, false);
+    }
+
+    /**
+     * Does a successful job reboot the device after its final status? Only
+     * install (not on a dry run) and restore do.
+     *
+     * @param[in] request   Job request
+     *
+     * @return If it reboots, it returns true otherwise false.
+     */
+    static bool isRebootRequired(const JobRequest& request);
 
     /**
      * Get the machine name of a step, as reported in the status.
@@ -275,6 +301,21 @@ public:
      * @param[in]      message  One English line
      */
     static void fail(JobStatus& status, const char* error, const std::string& message);
+
+    /**
+     * Mark the start of the write of res, just before the first erase. From
+     * now on a failure leaves the services stopped.
+     *
+     * @param[in, out] status   Status
+     */
+    static void markFlashStarted(JobStatus& status);
+
+    /**
+     * Mark res as written and verified.
+     *
+     * @param[in, out] status   Status
+     */
+    static void markFlashWritten(JobStatus& status);
 
     /**
      * Mark the job as done.

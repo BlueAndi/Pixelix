@@ -55,7 +55,7 @@
  * Prototypes
  *****************************************************************************/
 
-static std::vector<std::string> walkSteps(const JobRequest& request);
+static std::vector<std::string> walkSteps(const JobRequest& request, bool isImageIdentical = false);
 static JobRequest               makeRequest(JobKind kind);
 
 static void                     testBackupSteps();
@@ -67,6 +67,11 @@ static void                     testStatusHelpers();
 static void                     testServiceRestartOnlyBeforeFlash();
 static void                     testParseRequest();
 static void                     testParseRequestRejects();
+static void                     testInstallSteps();
+static void                     testInstallDryRunStopsAfterCheck();
+static void                     testInstallIdenticalSkipsFlash();
+static void                     testRestoreSteps();
+static void                     testFailureAfterFlashStartKeepsServicesStopped();
 
 /******************************************************************************
  * Local Variables
@@ -93,6 +98,11 @@ void runJobSequenceTests()
     RUN_TEST(testServiceRestartOnlyBeforeFlash);
     RUN_TEST(testParseRequest);
     RUN_TEST(testParseRequestRejects);
+    RUN_TEST(testInstallSteps);
+    RUN_TEST(testInstallDryRunStopsAfterCheck);
+    RUN_TEST(testInstallIdenticalSkipsFlash);
+    RUN_TEST(testRestoreSteps);
+    RUN_TEST(testFailureAfterFlashStartKeepsServicesStopped);
 }
 
 /******************************************************************************
@@ -102,11 +112,12 @@ void runJobSequenceTests()
 /**
  * Walk the steps of a job from the first one until done.
  *
- * @param[in] request   Job request
+ * @param[in] request           Job request
+ * @param[in] isImageIdentical  Is the rebuilt image identical to res?
  *
  * @return Step names, a waiting step as "wait-client:\<token\>"
  */
-static std::vector<std::string> walkSteps(const JobRequest& request)
+static std::vector<std::string> walkSteps(const JobRequest& request, bool isImageIdentical)
 {
     std::vector<std::string> names;
     JobStep                  step = JobSequence::firstStep(request);
@@ -123,7 +134,7 @@ static std::vector<std::string> walkSteps(const JobRequest& request)
         }
 
         names.push_back(name);
-        step = JobSequence::nextStep(request, step);
+        step = JobSequence::nextStep(request, step, isImageIdentical);
     }
 
     return names;
@@ -367,4 +378,143 @@ static void testParseRequestRejects()
     TEST_ASSERT_FALSE(JobSequence::parseRequest({ "update", "/tmp/pixelix-job", "--dry-run" }, request));
     TEST_ASSERT_FALSE(JobSequence::parseRequest({ "install", "/tmp/pixelix-job", "--wipe-data" }, request));
     TEST_ASSERT_FALSE(JobSequence::parseRequest({ "restore", "/tmp/pixelix-job", "--unknown" }, request));
+}
+
+/**
+ * The install job backs res up first, builds and checks the image, waits for
+ * the package, pushes Pixelix, flashes res and reboots (order of the spec).
+ */
+static void testInstallSteps()
+{
+    const std::vector<std::string> steps = walkSteps(makeRequest(JobKind::Install));
+
+    TEST_ASSERT_EQUAL_UINT32(12U, steps.size());
+    TEST_ASSERT_EQUAL_STRING("check-input", steps[0U].c_str());
+    TEST_ASSERT_EQUAL_STRING("stop-services", steps[1U].c_str());
+    TEST_ASSERT_EQUAL_STRING("read-res", steps[2U].c_str());
+    TEST_ASSERT_EQUAL_STRING("check-backup", steps[3U].c_str());
+    TEST_ASSERT_EQUAL_STRING("wait-client:backup-pulled", steps[4U].c_str());
+    TEST_ASSERT_EQUAL_STRING("remove-backup", steps[5U].c_str());
+    TEST_ASSERT_EQUAL_STRING("build-image", steps[6U].c_str());
+    TEST_ASSERT_EQUAL_STRING("check-image", steps[7U].c_str());
+    TEST_ASSERT_EQUAL_STRING("wait-client:package-pushed", steps[8U].c_str());
+    TEST_ASSERT_EQUAL_STRING("push-pixelix", steps[9U].c_str());
+    TEST_ASSERT_EQUAL_STRING("flash", steps[10U].c_str());
+    TEST_ASSERT_EQUAL_STRING("reboot", steps[11U].c_str());
+}
+
+/**
+ * A dry run ends after the image check: no package, no push, no flash, no
+ * reboot; the services are started again.
+ */
+static void testInstallDryRunStopsAfterCheck()
+{
+    JobRequest               request = makeRequest(JobKind::Install);
+    std::vector<std::string> steps;
+
+    request.isDryRun = true;
+    steps            = walkSteps(request);
+
+    TEST_ASSERT_EQUAL_UINT32(9U, steps.size());
+    TEST_ASSERT_EQUAL_STRING("wait-client:backup-pulled", steps[4U].c_str());
+    TEST_ASSERT_EQUAL_STRING("remove-backup", steps[5U].c_str());
+    TEST_ASSERT_EQUAL_STRING("build-image", steps[6U].c_str());
+    TEST_ASSERT_EQUAL_STRING("check-image", steps[7U].c_str());
+    TEST_ASSERT_EQUAL_STRING("start-services", steps[8U].c_str());
+
+    /* The identical decision does not change a dry run. */
+    TEST_ASSERT_EQUAL_UINT32(9U, walkSteps(request, true).size());
+}
+
+/**
+ * An image identical to res is not flashed: Pixelix is pushed and the device
+ * reboots.
+ */
+static void testInstallIdenticalSkipsFlash()
+{
+    const JobRequest               request = makeRequest(JobKind::Install);
+    const std::vector<std::string> steps   = walkSteps(request, true);
+
+    TEST_ASSERT_EQUAL_UINT32(11U, steps.size());
+    TEST_ASSERT_EQUAL_STRING("check-image", steps[7U].c_str());
+    TEST_ASSERT_EQUAL_STRING("wait-client:package-pushed", steps[8U].c_str());
+    TEST_ASSERT_EQUAL_STRING("push-pixelix", steps[9U].c_str());
+    TEST_ASSERT_EQUAL_STRING("reboot", steps[10U].c_str());
+    TEST_ASSERT_EQUAL(JobStep::Reboot, JobSequence::nextStep(request, JobStep::PushPixelix, true));
+    TEST_ASSERT_EQUAL(JobStep::Flash, JobSequence::nextStep(request, JobStep::PushPixelix, false));
+}
+
+/**
+ * The restore job stops the services, checks the memory, waits for the
+ * backup, checks it, flashes and reboots; --wipe-data removes the work
+ * directory after the verified flash.
+ */
+static void testRestoreSteps()
+{
+    JobRequest               request = makeRequest(JobKind::Restore);
+    std::vector<std::string> steps   = walkSteps(request);
+    JobStatus                status;
+
+    TEST_ASSERT_EQUAL_UINT32(7U, steps.size());
+    TEST_ASSERT_EQUAL_STRING("check-input", steps[0U].c_str());
+    TEST_ASSERT_EQUAL_STRING("stop-services", steps[1U].c_str());
+    TEST_ASSERT_EQUAL_STRING("check-memory", steps[2U].c_str());
+    TEST_ASSERT_EQUAL_STRING("wait-client:backup-pushed", steps[3U].c_str());
+    TEST_ASSERT_EQUAL_STRING("check-restore", steps[4U].c_str());
+    TEST_ASSERT_EQUAL_STRING("flash", steps[5U].c_str());
+    TEST_ASSERT_EQUAL_STRING("reboot", steps[6U].c_str());
+
+    request.isWipeData = true;
+    steps              = walkSteps(request);
+    TEST_ASSERT_EQUAL_UINT32(8U, steps.size());
+    TEST_ASSERT_EQUAL_STRING("flash", steps[5U].c_str());
+    TEST_ASSERT_EQUAL_STRING("wipe-data", steps[6U].c_str());
+    TEST_ASSERT_EQUAL_STRING("reboot", steps[7U].c_str());
+
+    /* A restore never skips its flash. */
+    TEST_ASSERT_EQUAL(JobStep::Flash, JobSequence::nextStep(request, JobStep::CheckRestore, true));
+
+    /* The client pushes the backup at the waiting step. */
+    status = JobSequence::startStatus(request);
+    JobSequence::enterStep(status, JobStep::WaitBackupPushed);
+    TEST_ASSERT_EQUAL(ClientAction::PushBackup, JobSequence::clientAction(status));
+}
+
+/**
+ * Once the flash started, a failure keeps the flash state: the services stay
+ * stopped and the client offers the restore. After the verified write the
+ * state is written. Only install and restore reboot, a dry run never.
+ */
+static void testFailureAfterFlashStartKeepsServicesStopped()
+{
+    JobStatus  status = JobSequence::startStatus(makeRequest(JobKind::Install));
+    JobStatus  parsed;
+    JobRequest dryRun = makeRequest(JobKind::Install);
+
+    JobSequence::enterStep(status, JobStep::Flash);
+    TEST_ASSERT_EQUAL_STRING("none", status.flash.c_str());
+    TEST_ASSERT_TRUE(JobSequence::isServiceRestartAllowed(status));
+
+    JobSequence::markFlashStarted(status);
+    JobSequence::fail(status, JobSequence::ERROR_FLASH_FAILED, "Writing res failed.");
+    TEST_ASSERT_TRUE(JobStatus::parse(status.serialize(), parsed));
+    TEST_ASSERT_EQUAL_STRING("started", parsed.flash.c_str());
+    TEST_ASSERT_EQUAL_STRING("flash", parsed.step.c_str());
+    TEST_ASSERT_EQUAL_STRING("flash-failed", parsed.error.c_str());
+    TEST_ASSERT_FALSE(JobSequence::isServiceRestartAllowed(parsed));
+    TEST_ASSERT_EQUAL(ClientAction::Failed, JobSequence::clientAction(parsed));
+
+    status = JobSequence::startStatus(makeRequest(JobKind::Restore));
+    JobSequence::markFlashStarted(status);
+    JobSequence::markFlashWritten(status);
+    TEST_ASSERT_EQUAL_STRING("written", status.flash.c_str());
+    TEST_ASSERT_FALSE(JobSequence::isServiceRestartAllowed(status));
+
+    TEST_ASSERT_TRUE(JobSequence::isRebootRequired(makeRequest(JobKind::Restore)));
+    TEST_ASSERT_TRUE(JobSequence::isRebootRequired(makeRequest(JobKind::Install)));
+    TEST_ASSERT_FALSE(JobSequence::isRebootRequired(makeRequest(JobKind::Backup)));
+    TEST_ASSERT_FALSE(JobSequence::isRebootRequired(makeRequest(JobKind::Update)));
+
+    dryRun.isDryRun = true;
+    TEST_ASSERT_FALSE(JobSequence::isRebootRequired(dryRun));
 }

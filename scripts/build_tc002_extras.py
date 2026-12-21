@@ -78,6 +78,7 @@ _CORE_SOURCES: tuple[str, ...] = (
     "JobStatus.cpp",
     "JobPolicy.cpp",
     "JobSequence.cpp",
+    "ResImagePlan.cpp",
     "ResRules.cpp",
     "BackupMeta.cpp",
     "DeviceText.cpp",

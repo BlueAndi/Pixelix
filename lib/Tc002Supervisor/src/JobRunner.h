@@ -121,17 +121,21 @@ public:
 private:
 
     /** Time in ms, which the starter waits for the first status of the job. */
-    static constexpr uint32_t START_TIMEOUT_MS = 10000U;
+    static constexpr uint32_t START_TIMEOUT_MS  = 10000U;
 
     /** Poll period of an acknowledge in ms. */
-    static constexpr uint32_t ACK_POLL_MS      = 500U;
+    static constexpr uint32_t ACK_POLL_MS       = 500U;
 
     /** Upper bound of the steps of a job. */
-    static constexpr size_t MAX_STEPS          = 32U;
+    static constexpr size_t MAX_STEPS           = 32U;
 
-    JobRequest              m_request; /**< Job request */
-    JobStatus               m_status;  /**< Status of the job */
-    JobSteps                m_steps;   /**< Steps, they use request and status */
+    /** Maximum run time of the reboot command in ms. */
+    static constexpr uint32_t REBOOT_TIMEOUT_MS = 10000U;
+
+    JobRequest                m_request;     /**< Job request */
+    JobStatus                 m_status;      /**< Status of the job */
+    JobSteps                  m_steps;       /**< Steps, they use request and status */
+    bool                      m_isRebootDue; /**< Reboot after the final status? */
 
     /**
      * Constructs the runner of a job.
@@ -169,6 +173,20 @@ private:
      * @return If a valid acknowledge arrived in time, it returns true otherwise false.
      */
     bool waitAck(JobStep step);
+
+    /**
+     * Write res: mark the flash as started and write the status before the
+     * first erase, then write and verify res and mark it as written.
+     *
+     * @return If res is written and verified, it returns true otherwise false.
+     */
+    bool flash();
+
+    /**
+     * Reboot the device with the reboot command, after the final status was
+     * written. If the command fails, the status message asks for a power-cycle.
+     */
+    void reboot();
 
     /**
      * Mark the job as failed in the status (written at the end of the job).
@@ -227,7 +245,8 @@ private:
     static bool isProcessAlive(int32_t pid);
 
     /**
-     * Remove the status and acknowledges of a finished job.
+     * Remove the status, the acknowledges and the working files of a finished
+     * or killed job.
      *
      * @param[in] jobDir    Job directory
      */

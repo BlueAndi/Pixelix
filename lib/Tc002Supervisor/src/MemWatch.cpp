@@ -87,6 +87,15 @@ static const char* COMMAND_WORK_DIR     = ".";
 
 int MemWatch::run(uint64_t limitKib, const char* const* argv)
 {
+    MemWatchResult result;
+
+    run(limitKib, argv, result);
+
+    return result.exitCode;
+}
+
+void MemWatch::run(uint64_t limitKib, const char* const* argv, MemWatchResult& result)
+{
     MemWatchPolicy                  policy(limitKib);
     ChildProcess                    child;
     const ChildProcess::StartResult startResult = child.start(argv, COMMAND_WORK_DIR, -1);
@@ -112,7 +121,10 @@ int MemWatch::run(uint64_t limitKib, const char* const* argv)
     length   = policy.formatSummary(summary, sizeof(summary), childResult);
     writeStdout(summary, length);
 
-    return exitCode;
+    result.isKilled        = policy.isKilled();
+    result.hasMinAvailable = policy.hasMinAvailable();
+    result.minAvailableKib = policy.getMinAvailableKib();
+    result.exitCode        = exitCode;
 }
 
 /******************************************************************************

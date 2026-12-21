@@ -54,6 +54,26 @@
  * Types and Classes
  *****************************************************************************/
 
+/** Result of a watched command. */
+struct MemWatchResult
+{
+    bool     isKilled;        /**< Did the watch kill the command? */
+    bool     hasMinAvailable; /**< Was at least one sample valid? */
+    uint64_t minAvailableKib; /**< Lowest MemAvailable in KiB, 0 if no sample was valid */
+    int      exitCode;        /**< Exit code of the watch, see MemWatchPolicy */
+
+    /**
+     * Constructs a result of a command, which did not run.
+     */
+    MemWatchResult() :
+        isKilled(false),
+        hasMinAvailable(false),
+        minAvailableKib(0U),
+        exitCode(0)
+    {
+    }
+};
+
 /**
  * Runs a command as child and kills it, if the available memory gets too low
  * ("supervisor memwatch <limit-KiB> -- <command> [args...]"). It replaces a
@@ -82,6 +102,16 @@ public:
      * @return Exit code, see MemWatchPolicy
      */
     static int run(uint64_t limitKib, const char* const* argv);
+
+    /**
+     * Run a command and watch the memory until it ended, like run(), and
+     * report the result of the watch.
+     *
+     * @param[in]  limitKib Lowest allowed MemAvailable in KiB
+     * @param[in]  argv     Null-terminated argument vector of the command, argv[0] is its path
+     * @param[out] result   Result of the watch
+     */
+    static void run(uint64_t limitKib, const char* const* argv, MemWatchResult& result);
 
 private:
 

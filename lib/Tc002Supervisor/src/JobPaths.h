@@ -75,6 +75,12 @@ static constexpr const char* STATE_DIR          = "/data/pixelix/state";
 /** Boot attempt counter of the bootstrap library. */
 static constexpr const char* BOOT_ATTEMPTS_PATH = "/data/pixelix/state/boot-attempts";
 
+/** Folder of the new res image: /data (flash), because the image in the RAM disk leaves too little memory for adbd. */
+static constexpr const char* INSTALL_DIR        = "/data/pixelix/install";
+
+/** New res image, written by mksquashfs. */
+static constexpr const char* NEW_IMAGE_PATH     = "/data/pixelix/install/new.bin";
+
 /** Lock of the job directory, holds the PID of the job process. */
 static constexpr const char* LOCK_NAME          = "lock";
 
@@ -95,6 +101,15 @@ static constexpr const char* LISTING_NAME       = "res-listing.txt";
 
 /** unsquashfs, pushed by the client. */
 static constexpr const char* UNSQUASHFS_NAME    = "unsquashfs";
+
+/** mksquashfs, pushed by the client. */
+static constexpr const char* MKSQUASHFS_NAME    = "mksquashfs";
+
+/** Bootstrap library, pushed by the client together with the tools (the image build needs it). */
+static constexpr const char* BOOT_LIB_NAME      = "libpixelix-boot.so";
+
+/** Folder of the files, which the new image adds. */
+static constexpr const char* STAGE_DIR          = "stage";
 
 /** Prefix of an acknowledge file, followed by its token. */
 static constexpr const char* ACK_PREFIX         = "ack-";
