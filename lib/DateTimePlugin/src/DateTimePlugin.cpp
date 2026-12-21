@@ -399,7 +399,20 @@ void DateTimePlugin::updateDateTime(bool force)
              * there is no need to switch between them. This is decided on every
              * update, because it depends on the font, which can change at any time.
              */
-            if (true == m_view.canShowDateAndTimeTogether())
+            bool canShowTogether = m_view.canShowDateAndTimeTogether();
+
+            /* A font change at runtime can switch between together and alternating
+             * mode. Redraw immediately, otherwise the old text would stay until the
+             * next scheduled change. Start the alternating sequence from the beginning.
+             */
+            if (canShowTogether != m_wasShownTogether)
+            {
+                m_wasShownTogether = canShowTogether;
+                m_durationCounter  = 0U;
+                force              = true;
+            }
+
+            if (true == canShowTogether)
             {
                 showTime = true;
                 showDate = true;
@@ -479,13 +492,12 @@ void DateTimePlugin::updateDateTime(bool force)
                 (m_shownSecond != timeInfo.tm_sec) ||
                 (m_shownDayOfTheYear != timeInfo.tm_yday))
             {
-                String timeAsStr;
-                String dateAsStr;
+                String timeAndDateAsStr;
 
-                if ((true == getTimeAsString(timeAsStr, m_timeFormat, &timeInfo)) &&
-                    (true == getTimeAsString(dateAsStr, m_dateFormat, &timeInfo)))
+                /* Format both parts in one call, so an empty part does not suppress the other. */
+                if (true == getTimeAsString(timeAndDateAsStr, "{hc}" + m_timeFormat + "\n" + m_dateFormat, &timeInfo))
                 {
-                    m_view.setFormatText("{hc}" + timeAsStr + "\n" + dateAsStr);
+                    m_view.setFormatText(timeAndDateAsStr);
 
                     m_shownSecond       = timeInfo.tm_sec;
                     m_shownDayOfTheYear = timeInfo.tm_yday;
