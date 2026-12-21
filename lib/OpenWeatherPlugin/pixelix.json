@@ -68,6 +68,26 @@
                     "./web/icon8x8/wind.bmp"
                 ]
             }, {
+                "name": "LAYOUT_52X16",
+                "files": [
+                    "./web/icon16x16/01d_16x16.gif",
+                    "./web/icon16x16/01n_16x16.gif",
+                    "./web/icon16x16/02d_16x16.gif",
+                    "./web/icon16x16/02n_16x16.gif",
+                    "./web/icon16x16/03_16x16.gif",
+                    "./web/icon16x16/04_16x16.gif",
+                    "./web/icon16x16/09_16x16.gif",
+                    "./web/icon16x16/10d_16x16.gif",
+                    "./web/icon16x16/10n_16x16.gif",
+                    "./web/icon16x16/11_16x16.gif",
+                    "./web/icon16x16/13_16x16.gif",
+                    "./web/icon16x16/50_16x16.gif",
+                    "./web/icon16x16/hum_16x16.gif",
+                    "./web/icon16x16/std_16x16.gif",
+                    "./web/icon16x16/uvi_16x16.gif",
+                    "./web/icon16x16/wind_16x16.gif"
+                ]
+            }, {
                 "name": "LAYOUT_64X64",
                 "files": [
                     "./web/icon8x8/01d.bmp",

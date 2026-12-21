@@ -47,6 +47,7 @@
 // #include "./layout/generic/OpenWeatherViewGeneric.h"
 #include "./layout/32x8/OpenWeatherView32x8.h"
 #include "./layout/32x16/OpenWeatherView32x16.h"
+#include "./layout/52x16/OpenWeatherView52x16.h"
 #include "./layout/64x64/OpenWeatherView64x64.h"
 
 /******************************************************************************
@@ -92,6 +93,20 @@ public:
  */
 template <>
 class OpenWeatherView<LAYOUT_32X16> : public OpenWeatherView32x16
+{
+public:
+
+    /**
+     * Destroys the view.
+     */
+    virtual ~OpenWeatherView() = default;
+};
+
+/**
+ * View for OpenWeather for 52x16 display.
+ */
+template <>
+class OpenWeatherView<LAYOUT_52X16> : public OpenWeatherView52x16
 {
 public:
 
