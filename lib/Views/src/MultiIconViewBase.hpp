@@ -47,6 +47,7 @@
 #include "./layout/generic/MultiIconViewGeneric.h"
 #include "./layout/32x8/MultiIconView32x8.h"
 #include "./layout/32x16/MultiIconView32x16.h"
+#include "./layout/52x16/MultiIconView52x16.h"
 #include "./layout/64x64/MultiIconView64x64.h"
 
 /******************************************************************************
@@ -92,6 +93,20 @@ public:
  */
 template <>
 class MultiIconView<LAYOUT_32X16> : public MultiIconView32x16
+{
+public:
+
+    /**
+     * Destroys the view.
+     */
+    virtual ~MultiIconView() = default;
+};
+
+/**
+ * View for multiple icons for 52x16 display.
+ */
+template <>
+class MultiIconView<LAYOUT_52X16> : public MultiIconView52x16
 {
 public:
 
