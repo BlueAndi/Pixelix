@@ -661,6 +661,56 @@ def test_main_reports_missing_files(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert str(files.mksquashfs) in capsys.readouterr().err
 
 
+def test_main_starts_adb_server_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The adb server is started before the first device command."""
+    cmds: list[list[str]] = []
+
+    def runner(cmd: list[str]) -> tuple[int, str]:
+        """Record a command line and stop the command after it.
+
+        Args:
+            cmd: Command line.
+
+        Returns:
+            tuple[int, str]: Exit code and output.
+        """
+        cmds.append(cmd)
+
+        return (0, "* daemon started successfully") if len(cmds) == 1 else (1, "no device")
+
+    monkeypatch.setattr(tc002_install.LocalFiles, "from_build", staticmethod(lambda: make_files(tmp_path)))
+    monkeypatch.setattr(tc002_install, "Device", lambda serial: Device(serial, runner))
+
+    assert tc002_install.main(["status"]) == 1
+    assert cmds[0] == ["adb", "start-server"]
+    assert len(cmds) > 1
+
+
+def test_main_reports_adb_start_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """A failing adb start ends the command with a message and the error exit code."""
+    cmds: list[list[str]] = []
+
+    def runner(cmd: list[str]) -> tuple[int, str]:
+        """Record a command line and fail.
+
+        Args:
+            cmd: Command line.
+
+        Returns:
+            tuple[int, str]: Exit code and output.
+        """
+        cmds.append(cmd)
+
+        return 1, "adb: not found"
+
+    monkeypatch.setattr(tc002_install.LocalFiles, "from_build", staticmethod(lambda: make_files(tmp_path)))
+    monkeypatch.setattr(tc002_install, "Device", lambda serial: Device(serial, runner))
+
+    assert tc002_install.main(["status"]) == 1
+    assert cmds == [["adb", "start-server"]]
+    assert "adb could not be started: adb: not found" in capsys.readouterr().err
+
+
 def test_restore_failure_repeats_its_options(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """A restore, which failed after the flash started, prints its own command again, with --force if it was given."""
     backup_file = tmp_path / "tc002-res-ccc4b2442641-20261220.bin"

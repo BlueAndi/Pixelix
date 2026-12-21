@@ -967,6 +967,8 @@ def main(argv: list[str] | None = None) -> int:
         device = Device(args.serial)
 
         try:
+            device.start_server()
+
             if args.command == "status":
                 ret = status(device, files, args.backup_dir)
             else:

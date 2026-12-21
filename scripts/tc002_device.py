@@ -99,6 +99,25 @@ class Device:
         """
         return self._runner(_adb(self.serial, *args))
 
+    def start_server(self) -> None:
+        """Start the adb server, if it is not running.
+
+        The first adb call without a server starts it and adb prints the start messages, which must not be taken for device output.
+
+        Args:
+            self: The device.
+
+        Returns:
+            None.
+
+        Raises:
+            InstallError: adb could not be started.
+        """
+        ret, output = self._runner(["adb", "start-server"])
+
+        if ret != 0:
+            raise InstallError(f"adb could not be started: {output.strip()}")
+
     def shell(self, command: str) -> str:
         """Run a shell command, its exit code is not known.
 
