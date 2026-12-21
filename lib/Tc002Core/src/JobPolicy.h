@@ -131,8 +131,10 @@ public:
 
     /**
      * Which boot attempt counter shall a job write back before it starts the
-     * services again? The restart of the services is no boot attempt, so the
-     * value of before the job is restored, unless the job reset it itself.
+     * services again? The restart of the services is no boot attempt. The
+     * bootstrap adds 1 when zkswe starts, so max(saved - 1, 0) is written and
+     * the counter equals its value from before the job after the start.
+     * Nothing is written, if the job reset the counter itself.
      *
      * @param[in] savedAttempts     Counter read before the services stopped, negative if there was none or it was invalid
      * @param[in] isResetByJob      Did the job reset the counter itself?

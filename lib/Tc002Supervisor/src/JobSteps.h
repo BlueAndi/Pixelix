@@ -194,7 +194,8 @@ public:
     bool startServices();
 
     /**
-     * Write the boot attempt counter of before the job back, unless the job
+     * Write the boot attempt counter back, so that it equals the value from
+     * before the job once the bootstrap counted the start, unless the job
      * reset it itself. The restart of the services is no boot attempt, so
      * every path which starts them again after a job calls this before. A
      * failure is logged only.
@@ -258,7 +259,7 @@ private:
     std::string                         m_cfgText;          /**< EasyUI.cfg of the current res */
     SquashfsInfo                        m_resInfo;          /**< Superblock of the current res */
     bool                                m_isImageIdentical; /**< Is the new image identical to res? */
-    int32_t                             m_savedAttempts;    /**< Boot attempt counter of before the job, negative if unknown */
+    int32_t                             m_savedAttempts;    /**< Boot attempt counter from before the job, negative if unknown */
     bool                                m_isCounterReset;   /**< Did the job reset the boot attempt counter? */
 
     /**

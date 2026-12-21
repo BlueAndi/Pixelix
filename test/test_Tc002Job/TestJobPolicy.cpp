@@ -312,9 +312,10 @@ static void testPushFitsBesideImage()
  */
 static void testAttemptsRestoredAfterJob()
 {
-    TEST_ASSERT_EQUAL_INT32(1, JobPolicy::attemptsToRestore(1, false));
+    /* The bootstrap adds 1 when zkswe starts, so one less is written. */
     TEST_ASSERT_EQUAL_INT32(0, JobPolicy::attemptsToRestore(0, false));
-    TEST_ASSERT_EQUAL_INT32(2, JobPolicy::attemptsToRestore(2, false));
+    TEST_ASSERT_EQUAL_INT32(0, JobPolicy::attemptsToRestore(1, false));
+    TEST_ASSERT_EQUAL_INT32(1, JobPolicy::attemptsToRestore(2, false));
 }
 
 /**
