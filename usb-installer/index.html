@@ -145,7 +145,7 @@
                             <details class="driver-help" id="tc002-driver-help">
                                 <summary>No device found or the connection is refused?</summary>
                                 <ul>
-                                    <li>Windows: the browser needs the WinUSB driver for the adb interface of the TC002 ("Zkswe", USB ID 18D1 D002). Install it once with <a href="https://zadig.akeo.ie/" target="_blank" rel="noopener">Zadig</a>: Options → List All Devices, choose "Zkswe", driver WinUSB, Replace Driver. Then plug the device in again.</li>
+                                    <li>Windows normally installs the needed WinUSB driver by itself. Only if the browser reports that it may not open the device ("Zkswe", USB ID 18D1 D002), install WinUSB once with <a href="https://zadig.akeo.ie/" target="_blank" rel="noopener">Zadig</a>: Options → List All Devices, choose "Zkswe", driver WinUSB, Replace Driver. Then plug the device in again.</li>
                                     <li>Close a running adb server on this computer with <code>adb kill-server</code>, and other tools which use adb (e.g. Android Studio). They hold the adb interface.</li>
                                     <li>Use Chrome or Edge. Other browsers have no WebUSB.</li>
                                     <li>Use a USB cable that transfers data. Many cables only charge.</li>

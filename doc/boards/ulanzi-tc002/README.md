@@ -12,22 +12,22 @@ Experimental: the port is not finished (no audio, battery or microphone yet).
 
 - The Ulanzi TC002 and a USB cable which transfers data (many cables only charge).
 - A PC with **Chrome or Edge** (desktop). Other browsers have no WebUSB and cannot talk to the clock.
-- **Windows only:** a one-time driver for the clock, see "Windows: install the driver once" below (not yet verified on a device).
+- **Windows:** normally nothing to install, Windows 11 sets up the needed WinUSB driver by itself. Only if the browser is refused access, see "Windows: if the browser is refused access" below.
 - No running `adb` server on the PC: it blocks the browser. Close it with `adb kill-server` and quit other tools which use adb (e.g. Android Studio).
 - A Pixelix release which contains the TC002 package `pixelix-<version>-ulanzi-tc002.zip`. The installer takes it from the release; you do not download it for the installation.
 
 The installation takes a few minutes. Keep the clock powered and connected until the page reports the end.
 
-### Windows: install the driver once
+### Windows: if the browser is refused access
 
-For the adb interface of the clock ("Zkswe", USB ID `18D1 D002`) Windows needs the generic WinUSB driver, otherwise the browser is refused access (not yet verified on a device):
+For the adb interface of the clock ("Zkswe", USB ID `18D1 D002`) the browser needs the generic WinUSB driver. Windows normally installs it by itself (checked on Windows 11). Only if the browser reports that it may not open the device, install WinUSB with Zadig (these steps are not yet verified on a device):
 
 1. Connect the clock.
 2. Download and start [Zadig](https://zadig.akeo.ie/).
 3. Choose Options, List All Devices, and select "Zkswe".
 4. Choose the driver `WinUSB` and click Replace Driver. Then plug the clock in again.
 
-This is done once per PC. If the browser still refuses the connection, close a running `adb` (see above) and try another USB port.
+This is needed only once per PC. If the browser still refuses the connection, close a running `adb` (see above) and try another USB port.
 
 ### Install
 
