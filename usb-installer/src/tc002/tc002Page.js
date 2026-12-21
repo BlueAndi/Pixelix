@@ -393,7 +393,7 @@ export class Tc002Page {
         }
 
         if ("running" === status?.state) {
-            this.context.addStatus(`A ${status.job} job runs on the device, continuing it.`);
+            this.context.addStatus(`The job "${JOB_TITLES[status.job] ?? status.job}" runs on the device, continuing it.`);
             this.follow(status.job);
         } else if (null !== status) {
             this.showLastJob(status);
