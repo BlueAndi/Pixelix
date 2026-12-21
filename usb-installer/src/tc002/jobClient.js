@@ -432,22 +432,50 @@ export function restoreNeedsConfirmation(status) {
     return ("failed" === status.state) && RESTORE_OVERRIDABLE.includes(status.error ?? "");
 }
 
+/** Owner text of a backup selected without its info file. */
+export const MISSING_INFO_TEXT = "The info file (.json) of this backup is missing, so the backup cannot be checked for the MAC and the original firmware. The checksum of the transfer and the image are still checked.";
+
 /**
  * Pick the backup image and its side file from the files the owner selected.
+ * A .bin without its .json is accepted only with the owner's confirmation.
  * @param {ArrayLike<{name: string}>} files Selected files
- * @returns {{bin: object, json: object}} The .bin and the .json file
- * @throws {Error} If not exactly one .bin and one .json file were selected
+ * @param {boolean} [isForced] True after the owner confirmed a backup without info file ("Restore anyway")
+ * @returns {{bin: object, json: object|null}} The .bin and the .json file, json null for a confirmed .bin alone
+ * @throws {Error} If the selection does not fit; isMissingInfo is true for a .bin alone without confirmation
  */
-export function pickBackupFiles(files) {
+export function pickBackupFiles(files, isForced = false) {
     const list = Array.from(files);
     const bins = list.filter((file) => file.name.toLowerCase().endsWith(".bin"));
     const jsons = list.filter((file) => file.name.toLowerCase().endsWith(".json"));
+    const isPair = (1 === bins.length) && (1 === jsons.length) && (2 === list.length);
+    const isLoneBin = (1 === bins.length) && (1 === list.length);
+    let picked = null;
 
-    if ((1 !== bins.length) || (1 !== jsons.length) || (2 !== list.length)) {
+    if (isPair) {
+        picked = { bin: bins[0], json: jsons[0] };
+    } else if (isLoneBin && isForced) {
+        picked = { bin: bins[0], json: null };
+    } else if (isLoneBin) {
+        const error = new Error(MISSING_INFO_TEXT);
+
+        error.isMissingInfo = true;
+        throw error;
+    } else {
         throw new Error("Select exactly one .bin file and its .json file (tc002-res-<mac>-<date>.bin and .json).");
     }
 
-    return { bin: bins[0], json: jsons[0] };
+    return picked;
+}
+
+/**
+ * Create the side file of a backup in the format of the job (BackupMeta::serialize() on the device).
+ * @param {string} mac MAC address of the device
+ * @param {string} sha256 SHA-256 of the backup image (hex)
+ * @param {boolean} isPristine True if the backup holds the original Ulanzi firmware
+ * @returns {string} JSON text with the keys mac, sha256 and pristine
+ */
+export function backupMetaText(mac, sha256, isPristine) {
+    return `${JSON.stringify({ mac: mac.toLowerCase(), sha256, pristine: isPristine }, null, 4)}\n`;
 }
 
 /**

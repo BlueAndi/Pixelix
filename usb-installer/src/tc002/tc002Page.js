@@ -30,6 +30,7 @@
 
 import { AdbConnectError, ConnectFailure, isWebUsbSupported, requestUsbPermission, Tc002AdbTransport, waitForUsbConnect } from "./adbTransport.js";
 import {
+    backupMetaText,
     checkDevice,
     createRescue,
     endReport,
@@ -573,18 +574,31 @@ export class Tc002Page {
     }
 
     /**
-     * Restore the selected backup.
-     * @param {boolean} isForced True after the owner confirmed a foreign or non-pristine backup (--force)
+     * Restore the selected backup. A .bin without its .json gets a side file
+     * with the MAC of the connected device, its SHA-256 and pristine false,
+     * after the owner confirmed it.
+     * @param {boolean} isForced True after the owner confirmed a foreign or non-pristine backup or one without info file (--force)
      * @returns {Promise<void>}
      */
     async restore(isForced) {
         try {
-            const selected = pickBackupFiles(this.elements.restoreFiles.files);
+            const selected = pickBackupFiles(this.elements.restoreFiles.files, isForced);
+            const bin = await readFile(selected.bin);
+            const json = (null === selected.json)
+                ? new TextEncoder().encode(backupMetaText(this.mac, await sha256Hex(bin), false))
+                : await readFile(selected.json);
 
-            this.restoreBackup = { bin: await readFile(selected.bin), json: await readFile(selected.json) };
+            this.restoreBackup = { bin, json };
         } catch (error) {
-            this.context.addStatus(error.message, "error");
-            this.context.setStepState("tc002-restore", "Failed");
+            if (true === error.isMissingInfo) {
+                this.elements.restoreConfirmText.textContent = `${error.message} Restore it anyway? Nothing was written so far.`;
+                this.elements.restoreConfirm.hidden = false;
+                this.elements.restoreForceButton.focus({ preventScroll: true });
+            } else {
+                this.context.addStatus(error.message, "error");
+                this.context.setStepState("tc002-restore", "Failed");
+            }
+
             return;
         }
 

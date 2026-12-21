@@ -27,6 +27,11 @@ Commands:
     restore <backup>    Write a backup back to res and reboot. The device
                         checks the checksum, the MAC and the pristine state
                         (--force accepts a foreign or non-pristine backup).
+                        A backup without its side file (.json) is restored
+                        only with --force: the script writes a side file with
+                        the MAC of the device, the SHA-256 of the backup and
+                        pristine false, so the MAC and the original firmware
+                        cannot be checked.
     status              Show the device state and the last job; follow a
                         running job and continue its hand-overs.
 
@@ -201,6 +206,7 @@ class JobInputs:
     dry_run: bool = False
     force: bool = False
     stored_backup: Path | None = field(default=None, init=False)
+    restore_meta: str | None = field(default=None, init=False)
 
 
 class JobFollower:
@@ -498,8 +504,15 @@ class JobFollower:
         if backup_file is None:
             raise InstallError("The restore job waits for its backup, which only the restore command pushes.")
 
-        backup = [(backup_file, f"{JOB_DIR}/backup.bin"), (backup_file.with_suffix(".json"), f"{JOB_DIR}/backup.json")]
-        push_files(self._device, backup, False)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            meta_file = backup_file.with_suffix(".json")
+
+            # A backup without side file gets the one, which run_job() created.
+            if self._inputs.restore_meta is not None:
+                meta_file = Path(temp_dir) / "backup.json"
+                meta_file.write_bytes(self._inputs.restore_meta.encode("utf-8"))
+
+            push_files(self._device, [(backup_file, f"{JOB_DIR}/backup.bin"), (meta_file, f"{JOB_DIR}/backup.json")], False)
 
 
 ###############################################################################
@@ -568,6 +581,47 @@ def sha256_file(path: Path) -> str:
             digest.update(chunk)
 
     return digest.hexdigest()
+
+
+def backup_meta_text(mac: str, sha256: str, pristine: bool) -> str:
+    """Create the side file of a backup in the format of the job (BackupMeta::serialize() of Tc002Core).
+
+    Args:
+        mac: MAC address of the device.
+        sha256: SHA-256 of the backup image (hex).
+        pristine: Is the backup the original Ulanzi firmware?
+
+    Returns:
+        str: JSON text with the keys mac, sha256 and pristine.
+    """
+    return json.dumps({"mac": mac.lower(), "sha256": sha256, "pristine": pristine}, indent=4) + "\n"
+
+
+def check_restore_backup(backup: Path, force: bool) -> bool:
+    """Check the backup to restore and its side file, before the job starts.
+
+    Args:
+        backup: Backup image (.bin); its side file has the suffix .json.
+        force: Did the owner accept a backup, which cannot be checked (--force)?
+
+    Returns:
+        bool: True if the side file is missing and a replacement must be created (only with force).
+
+    Raises:
+        InstallError: The backup cannot be read, or its side file is missing without force.
+    """
+    meta_file = backup.with_suffix(".json")
+
+    if not backup.is_file():
+        raise InstallError(f"Cannot read {backup} (the backup and its side file are needed).")
+
+    if (not meta_file.is_file()) and (not force):
+        raise InstallError(
+            f"The side file {meta_file} is missing. It holds the MAC and the SHA-256 of the backup; without it the backup cannot be "
+            "checked for the MAC and the original firmware. Restore it anyway with --force."
+        )
+
+    return not meta_file.is_file()
 
 
 def backup_name(mac: str, date: str) -> str:
@@ -739,12 +793,14 @@ def run_job(device: Device, name: str, options: list[str], inputs: JobInputs) ->
     Raises:
         InstallError: The device does not fit or an input could not be pushed; no job was started.
     """
-    if inputs.restore_backup is not None:
-        for path in (inputs.restore_backup, inputs.restore_backup.with_suffix(".json")):
-            if not path.is_file():
-                raise InstallError(f"Cannot read {path} (the backup and its side file are needed).")
-
+    is_meta_missing = (inputs.restore_backup is not None) and check_restore_backup(inputs.restore_backup, inputs.force)
     mac = check_device(device)
+
+    if is_meta_missing and (inputs.restore_backup is not None):
+        # Only reached with --force: the device checks the checksum, size and image, but not MAC and pristine state.
+        inputs.restore_meta = backup_meta_text(mac, sha256_file(inputs.restore_backup), False)
+        print(f"No side file for {inputs.restore_backup}: restoring it with the MAC of this device, without the original firmware check.")
+
     push_supervisor(device, inputs.files.supervisor)
     running = read_job_status(device)
 
@@ -857,7 +913,7 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("update", help="push program, supervisor and data/ only")
     sub = commands.add_parser("restore", help="write a backup back to res")
     sub.add_argument("backup", type=Path, help="backup file (tc002-res-<mac>-<date>.bin)")
-    sub.add_argument("--force", action="store_true", help="accept a foreign or non-pristine backup")
+    sub.add_argument("--force", action="store_true", help="accept a foreign or non-pristine backup, or one without its side file")
     sub.add_argument("--wipe-data", action="store_true", help="also remove /data/pixelix")
     sub = commands.add_parser("status", help="show the installation state, follow a running job")
     sub.add_argument("--backup-dir", type=Path, default=_DEFAULT_BACKUP_DIR, help=f"{backup_help}, used if a followed job pulls its backup")

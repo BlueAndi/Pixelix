@@ -59,6 +59,8 @@ See also [SW-UPDATE.md](../../config/SW-UPDATE.md). The web update does not repl
 
 The clock refuses a backup of another clock and a backup which does not hold the Ulanzi app (made while Pixelix was installed). The page then explains why and offers "Restore anyway". Use that only if you know what you do.
 
+If the `.json` file is lost, select the `.bin` file alone. The page explains that the backup then cannot be checked for the MAC and the original firmware and offers "Restore anyway"; the page then creates the info file with the MAC of the connected clock. The clock still checks the checksum of the transfer and that the file is a `res` image. `scripts/tc002_install.py restore <bin> --force` does the same on the PC.
+
 Keep the backup of the original Ulanzi firmware (the first one, made before the first installation) apart and name it clearly. Later backups, made while Pixelix was installed, have the same file name pattern and are refused by Restore (unless you choose "Restore anyway"). Chrome saves the files in the download folder.
 
 ### Rescue a stuck device
@@ -306,7 +308,7 @@ python scripts/tc002_install.py [--serial <adb-serial>] <command>
 - `backup [--backup-dir <dir>]`: the `backup` job, backup to the PC only.
 - `install [--dry-run] [--backup-dir <dir>]`: the `install` job. Use `--dry-run` first on a new device; it prints the job log with the listing.
 - `update`: the `update` job, for the development cycle after the first install. The plugin slots and runtime files in `/data/pixelix/data` are kept.
-- `restore <backup> [--force] [--wipe-data]`: the `restore` job with the given backup and its side file.
+- `restore <backup> [--force] [--wipe-data]`: the `restore` job with the given backup and its side file. Without the side file it refuses, with `--force` it pushes a side file with the MAC of the device, the SHA-256 of the backup and `pristine` false.
 - `status [--backup-dir <dir>]`: print the state of the device and the last job; a running job is followed and its hand-overs are continued.
 
 Exit codes: 0 done, 1 failed (also if another job runs), 130 interrupted. Ctrl+C ends only the client, the job keeps running on the device; follow it with `status`. If the job fails after the flash was started, the script prints the `restore` command for the stored backup. Only USB adb is supported.

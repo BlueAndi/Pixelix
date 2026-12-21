@@ -32,6 +32,7 @@ import assert from "node:assert/strict";
 import {
     ackDecision,
     backupFileNames,
+    backupMetaText,
     ClientAction,
     createRescue,
     endReport,
@@ -442,8 +443,25 @@ test("backup files are picked by their extension", () => {
     const json = { name: "tc002-res-aabbcc001122-20261203.JSON" };
 
     assert.deepEqual(pickBackupFiles([json, bin]), { bin, json });
-    assert.throws(() => pickBackupFiles([bin]), /\.json/);
+    assert.deepEqual(pickBackupFiles([json, bin], true), { bin, json });
     assert.throws(() => pickBackupFiles([bin, bin, json]), /one \.bin/);
+    assert.throws(() => pickBackupFiles([json]), /one \.bin/);
+    assert.throws(() => pickBackupFiles([json], true), /one \.bin/);
+    assert.throws(() => pickBackupFiles([]), /one \.bin/);
+});
+
+test("a backup without info file is picked only after the confirmation", () => {
+    const bin = { name: "tc002-res-aabbcc001122-20261203.bin" };
+
+    assert.throws(() => pickBackupFiles([bin]), (error) => (true === error.isMissingInfo) && /MAC and the original firmware/.test(error.message));
+    assert.deepEqual(pickBackupFiles([bin], true), { bin, json: null });
+});
+
+test("the synthetic info file has the format of the job", () => {
+    const text = backupMetaText("AA:BB:CC:00:11:22", "ab12", false);
+
+    assert.equal(text, "{\n    \"mac\": \"aa:bb:cc:00:11:22\",\n    \"sha256\": \"ab12\",\n    \"pristine\": false\n}\n");
+    assert.deepEqual(JSON.parse(text), { mac: "aa:bb:cc:00:11:22", sha256: "ab12", pristine: false });
 });
 
 test("the backup offer is complete after both files were downloaded, each with its own click", () => {

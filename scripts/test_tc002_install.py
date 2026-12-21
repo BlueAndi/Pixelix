@@ -489,15 +489,56 @@ def test_restore_pushes_backup_on_request(tmp_path: Path) -> None:
 
 
 def test_restore_needs_side_file(tmp_path: Path) -> None:
-    """A backup without its side file is refused before the job starts."""
+    """A backup without its side file is refused before the job starts, unless --force is given."""
     backup_file = tmp_path / "tc002-res-ccc4b2442641-20261220.bin"
     backup_file.write_bytes(IMAGE)
     fake = FakeJobDevice([job_status("restore")])
 
-    with pytest.raises(tc002_install.InstallError, match="side file"):
+    with pytest.raises(tc002_install.InstallError, match="side file .* is missing.*--force"):
         tc002_install.run_job(Device(None, fake), "restore", [], tc002_install.JobInputs(make_files(tmp_path), restore_backup=backup_file))
 
     assert fake.index_of(" job restore ") < 0
+    assert not fake.cmds
+
+
+def test_restore_needs_backup_image(tmp_path: Path) -> None:
+    """A missing backup image is refused even with --force."""
+    backup_file = tmp_path / "tc002-res-ccc4b2442641-20261220.bin"
+    fake = FakeJobDevice([job_status("restore")])
+    inputs = tc002_install.JobInputs(make_files(tmp_path), restore_backup=backup_file, force=True)
+
+    with pytest.raises(tc002_install.InstallError, match="Cannot read"):
+        tc002_install.run_job(Device(None, fake), "restore", ["--force"], inputs)
+
+    assert fake.index_of(" job restore ") < 0
+
+
+def test_restore_without_side_file_forced(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """With --force a backup without side file gets one with the device MAC, its SHA-256 and pristine false."""
+    backup_file = tmp_path / "tc002-res-ccc4b2442641-20261220.bin"
+    backup_file.write_bytes(IMAGE)
+    statuses = [
+        job_status("restore", step="wait-client", wait="backup-pushed"),
+        job_status("restore", "done", "done", flash="written"),
+    ]
+    fake = FakeJobDevice(statuses)
+    inputs = tc002_install.JobInputs(make_files(tmp_path), restore_backup=backup_file, force=True)
+
+    assert tc002_install.run_job(Device(None, fake), "restore", ["--force"], inputs) == 0
+    assert fake.index_of(f"supervisor job restore {JOB_DIR} --force") > 0
+    assert fake.pushed[f"{JOB_DIR}/backup.bin"] == IMAGE
+    assert json.loads(fake.pushed[f"{JOB_DIR}/backup.json"]) == {"mac": MAC, "sha256": IMAGE_SHA256, "pristine": False}
+    assert b"\r" not in fake.pushed[f"{JOB_DIR}/backup.json"]
+    assert not backup_file.with_suffix(".json").exists()
+    assert "No side file" in capsys.readouterr().out
+
+
+def test_backup_meta_text_matches_job_format() -> None:
+    """The side file has the format of the job (BackupMeta::serialize()), the MAC in lower case."""
+    expected = '{\n    "mac": "cc:c4:b2:44:26:41",\n    "sha256": "ab12",\n    "pristine": false\n}\n'
+
+    assert tc002_install.backup_meta_text("CC:C4:B2:44:26:41", "ab12", False) == expected
+    assert tc002_install.backup_meta_text(MAC, IMAGE_SHA256, True) == META
 
 
 def test_busy_exit_code(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
