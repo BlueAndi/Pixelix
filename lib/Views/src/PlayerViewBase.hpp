@@ -47,6 +47,7 @@
 #include "./layout/generic/PlayerViewGeneric.h"
 #include "./layout/32x8/PlayerView32x8.h"
 #include "./layout/32x16/PlayerView32x16.h"
+#include "./layout/52x16/PlayerView52x16.h"
 #include "./layout/64x64/PlayerView64x64.h"
 
 /******************************************************************************
@@ -92,6 +93,20 @@ public:
  */
 template <>
 class PlayerView<LAYOUT_32X16> : public PlayerView32x16
+{
+public:
+
+    /**
+     * Destroys the view.
+     */
+    virtual ~PlayerView() = default;
+};
+
+/**
+ * View for icon, text and progress bar for 52x16 display.
+ */
+template <>
+class PlayerView<LAYOUT_52X16> : public PlayerView52x16
 {
 public:
 
