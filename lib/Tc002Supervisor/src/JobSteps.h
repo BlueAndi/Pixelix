@@ -194,6 +194,14 @@ public:
     bool startServices();
 
     /**
+     * Write the boot attempt counter of before the job back, unless the job
+     * reset it itself. The restart of the services is no boot attempt, so
+     * every path which starts them again after a job calls this before. A
+     * failure is logged only.
+     */
+    void restoreBootAttempts();
+
+    /**
      * Is the new image identical to res? Valid after checkImage().
      *
      * @return If identical, it returns true otherwise false.
@@ -257,12 +265,6 @@ private:
      * Remember the boot attempt counter before the services stop.
      */
     void saveBootAttempts();
-
-    /**
-     * Write the remembered boot attempt counter back, if the job did not reset
-     * it. A failure is logged only.
-     */
-    void restoreBootAttempts();
 
     /**
      * Check the tools and files, which the client pushed before the start.

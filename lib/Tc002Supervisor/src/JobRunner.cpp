@@ -212,6 +212,7 @@ void JobRunner::run(int readyFd)
     }
     else if (true == JobSequence::isServiceRestartAllowed(m_status))
     {
+        m_steps.restoreBootAttempts();
         (void)Services::startAll();
     }
     else
