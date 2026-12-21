@@ -25,6 +25,7 @@
 ###############################################################################
 # Imports
 ###############################################################################
+import re
 from pathlib import Path
 
 from build_tc002_extras import boot_library_command, fsarchive_dependencies, supervisor_command, supervisor_dependencies, supervisor_sources
@@ -99,6 +100,34 @@ def test_boot_library_defines() -> None:
     assert any(arg.endswith("lib/Tc002Core/src") for arg in command)
 
 
+def test_boot_library_starts_usb_keeper() -> None:
+    """Check the Ulanzi fallback starts the USB keeper by raw system calls only.
+
+    The check is on the source: the library must keep including no libc header,
+    so it gets no dynamic symbol (the link with -z defs fails otherwise), and
+    it must use the fork, wait4 and setsid system calls of ARM EABI.
+
+    Returns:
+        None.
+    """
+    source = (Path(__file__).resolve().parent.parent / "lib" / "Tc002Boot" / "src" / "PixelixBoot.c").read_text(encoding="utf-8")
+    includes = re.findall(r"^#include\s+<([^>]+)>", source, re.MULTILINE)
+
+    assert sorted(includes) == ["BootPolicy.h", "stdint.h"]
+    assert re.search(r"^#define SYS_FORK 2\s", source, re.MULTILINE)
+    assert re.search(r"^#define SYS_WAIT4 114\s", source, re.MULTILINE)
+    assert re.search(r"^#define SYS_SETSID 66\s", source, re.MULTILINE)
+    assert '"usb-keeper"' in source
+    assert "sysCall0(SYS_FORK)" in source
+    assert "sysCall4(SYS_WAIT4," in source
+    assert "sysCall0(SYS_SETSID)" in source
+
+    start_ulanzi = re.search(r"^static void startUlanzi\([^)]*\)\n\{\n(.*?)^\}", source, re.MULTILINE | re.DOTALL)
+
+    assert start_ulanzi is not None
+    assert "startUsbKeeper(envp);" in start_ulanzi.group(1)
+
+
 def test_supervisor_sources_exclude_arduino_units() -> None:
     """Check the supervisor sources contain no unit, which needs more than the standard library.
 
@@ -108,7 +137,7 @@ def test_supervisor_sources_exclude_arduino_units() -> None:
     names = [source.replace("\\", "/").rsplit("/", 1)[-1] for source in supervisor_sources(".")]
 
     assert "main.cpp" in names
-    core_units = ("SupervisorPolicy.cpp", "TarReader.cpp", "ManifestKeys.cpp", "DataMerger.cpp", "ElfCheck.cpp")
+    core_units = ("SupervisorPolicy.cpp", "TarReader.cpp", "ManifestKeys.cpp", "DataMerger.cpp", "ElfCheck.cpp", "UsbCheckSchedule.cpp")
     job_units = (
         "JobStatus.cpp", "JobPolicy.cpp", "JobSequence.cpp", "ResImagePlan.cpp",
         "ResRules.cpp", "BackupMeta.cpp", "DeviceText.cpp", "Sha256.cpp",

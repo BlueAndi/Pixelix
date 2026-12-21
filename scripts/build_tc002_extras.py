@@ -83,6 +83,7 @@ _CORE_SOURCES: tuple[str, ...] = (
     "BackupMeta.cpp",
     "DeviceText.cpp",
     "Sha256.cpp",
+    "UsbCheckSchedule.cpp",
 )
 
 # HalTc002 units, which the supervisor uses. They need only the C++ standard library and POSIX.

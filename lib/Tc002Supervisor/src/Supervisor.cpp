@@ -213,11 +213,7 @@ Supervisor::Supervisor(const std::string& workDir) :
     m_programLogFd(-1),
     m_state(STATE_WAITING),
     m_restartAtMs(0U),
-    m_startMs(0U),
-    m_usbCheckIdx(0U),
-    m_usbChildPid(-1),
-    m_usbChildStartMs(0U),
-    m_isUsbChildKilled(false)
+    m_usbKeeper()
 {
 }
 
@@ -339,13 +335,12 @@ void Supervisor::setup()
     (void)LinuxFileOps::removeFile(Tc002UpdatePaths::STAGED_PROGRAM_PART_PATH);
     (void)LinuxFileOps::removeFile(Tc002UpdatePaths::STAGED_DATA_PART_PATH);
 
-    m_startMs     = SystemOps::getUptimeMs();
-    m_usbCheckIdx = 0U;
+    m_usbKeeper.begin(SystemOps::getUptimeMs());
 }
 
 void Supervisor::process(uint32_t nowMs)
 {
-    processUsb(nowMs);
+    m_usbKeeper.process(nowMs);
 
     SupervisorLog::limitSize(m_programLogFd);
 
@@ -373,73 +368,6 @@ void Supervisor::process(uint32_t nowMs)
     else
     {
         /* Wait for the restart. */
-    }
-}
-
-void Supervisor::processUsb(uint32_t nowMs)
-{
-    if (0 < m_usbChildPid)
-    {
-        int         status = 0;
-        const pid_t result = waitpid(static_cast<pid_t>(m_usbChildPid), &status, WNOHANG);
-
-        if (static_cast<pid_t>(m_usbChildPid) == result)
-        {
-            if ((true == WIFEXITED(status)) && (0 == WEXITSTATUS(status)))
-            {
-                SupervisorLog::write("USB reconnected.");
-            }
-            else
-            {
-                SupervisorLog::write("USB reconnect failed (status 0x%x).", static_cast<unsigned int>(status));
-            }
-
-            m_usbChildPid = -1;
-        }
-        else if (0 > result)
-        {
-            SupervisorLog::write("USB reconnect process %d is lost: %s", m_usbChildPid, strerror(errno));
-            m_usbChildPid = -1;
-        }
-        else if ((false == m_isUsbChildKilled) && (USB_RECONNECT_TIMEOUT_MS <= (nowMs - m_usbChildStartMs)))
-        {
-            /* Blocked in a sysfs write: it is reaped by a later poll, if it ever ends. */
-            SupervisorLog::write("USB reconnect process %d hangs, kill it.", m_usbChildPid);
-            (void)kill(static_cast<pid_t>(m_usbChildPid), SIGKILL);
-            m_isUsbChildKilled = true;
-        }
-        else
-        {
-            /* The reconnect runs. */
-        }
-    }
-    else if ((USB_CHECK_COUNT > m_usbCheckIdx) && (USB_CHECK_MS[m_usbCheckIdx] <= (nowMs - m_startMs)))
-    {
-        ++m_usbCheckIdx;
-
-        if (false == SystemOps::isUsbHostLost())
-        {
-            SupervisorLog::write("USB check %u: host connected, nothing to do.", static_cast<unsigned int>(m_usbCheckIdx));
-        }
-        else
-        {
-            m_usbChildPid      = SystemOps::startUsbReconnect();
-            m_usbChildStartMs  = nowMs;
-            m_isUsbChildKilled = false;
-
-            if (0 > m_usbChildPid)
-            {
-                SupervisorLog::write("USB check %u: host lost, reconnect not started: %s", static_cast<unsigned int>(m_usbCheckIdx), strerror(errno));
-            }
-            else
-            {
-                SupervisorLog::write("USB check %u: host lost, reconnect started (pid %d).", static_cast<unsigned int>(m_usbCheckIdx), m_usbChildPid);
-            }
-        }
-    }
-    else
-    {
-        /* No USB check due. */
     }
 }
 

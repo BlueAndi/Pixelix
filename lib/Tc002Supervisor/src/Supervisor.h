@@ -49,6 +49,7 @@
 #include <SupervisorPolicy.h>
 
 #include "ChildProcess.h"
+#include "UsbKeeper.h"
 
 /******************************************************************************
  * Macros
@@ -107,39 +108,26 @@ private:
     };
 
     /** Period of the run loop in ms. */
-    static constexpr uint32_t TICK_MS                       = 100U;
-
-    /** Number of USB host checks after the supervisor start. */
-    static constexpr size_t USB_CHECK_COUNT                 = 3U;
-
-    /** Times of the USB host checks after the supervisor start in ms. */
-    static constexpr uint32_t USB_CHECK_MS[USB_CHECK_COUNT] = { 5000U, 15000U, 30000U };
-
-    /** Time in ms, after which the USB reconnect child is killed. */
-    static constexpr uint32_t USB_RECONNECT_TIMEOUT_MS      = 2000U;
+    static constexpr uint32_t TICK_MS           = 100U;
 
     /** Time in ms, which Pixelix gets to terminate before it is killed. */
-    static constexpr uint32_t STOP_GRACE_MS                 = 5000U;
+    static constexpr uint32_t STOP_GRACE_MS     = 5000U;
 
     /** Retry period in ms, if no process can be created. */
-    static constexpr uint32_t FORK_RETRY_MS                 = 1000U;
+    static constexpr uint32_t FORK_RETRY_MS     = 1000U;
 
     /** Retry period in ms, if not even the Ulanzi application can be started. */
-    static constexpr uint32_t FALLBACK_RETRY_MS             = 30000U;
+    static constexpr uint32_t FALLBACK_RETRY_MS = 30000U;
 
-    std::string               m_workDir;          /**< Work directory */
-    std::string               m_binDir;           /**< Directory of the programs */
-    std::string               m_stateDir;         /**< Directory of the state files */
-    SupervisorPolicy          m_policy;           /**< Restart and rollback decisions */
-    ChildProcess              m_child;            /**< Pixelix process */
-    int                       m_programLogFd;     /**< Log of Pixelix, negative if not open */
-    State                     m_state;            /**< State of the run loop */
-    uint32_t                  m_restartAtMs;      /**< Time of the next start in STATE_WAITING */
-    uint32_t                  m_startMs;          /**< Uptime at the supervisor start in ms */
-    size_t                    m_usbCheckIdx;      /**< Index of the next USB host check */
-    int                       m_usbChildPid;      /**< USB reconnect child, negative if none */
-    uint32_t                  m_usbChildStartMs;  /**< Start time of the USB reconnect child in ms */
-    bool                      m_isUsbChildKilled; /**< Was SIGKILL sent to the USB reconnect child? */
+    std::string               m_workDir;      /**< Work directory */
+    std::string               m_binDir;       /**< Directory of the programs */
+    std::string               m_stateDir;     /**< Directory of the state files */
+    SupervisorPolicy          m_policy;       /**< Restart and rollback decisions */
+    ChildProcess              m_child;        /**< Pixelix process */
+    int                       m_programLogFd; /**< Log of Pixelix, negative if not open */
+    State                     m_state;        /**< State of the run loop */
+    uint32_t                  m_restartAtMs;  /**< Time of the next start in STATE_WAITING */
+    UsbKeeper                 m_usbKeeper;    /**< Keeps the USB gadget reachable after the boot */
 
     /**
      * Create the directories, open the logs and remove part files of
@@ -153,15 +141,6 @@ private:
      * @param[in] nowMs Uptime in ms
      */
     void process(uint32_t nowMs);
-
-    /**
-     * Check at the USB check times, whether the host lost the USB gadget, and
-     * reconnect it in a detached child only then. The child is polled without
-     * blocking and killed, if it does not finish in time.
-     *
-     * @param[in] nowMs Uptime in ms
-     */
-    void processUsb(uint32_t nowMs);
 
     /**
      * Apply a staged firmware and a staged filesystem update.

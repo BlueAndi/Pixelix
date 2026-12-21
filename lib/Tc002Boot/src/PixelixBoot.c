@@ -36,6 +36,9 @@
  * the stock configuration (Ulanzi fallback). It never touches the USB gadget
  * and never blocks: a soft reconnect while the host is connected lost USB for
  * good on the device, so the supervisor reconnects only if the host lost USB.
+ * In the Ulanzi fallback no supervisor runs, therefore it starts the short
+ * lived USB keeper ("supervisor usb-keeper") as detached process, which does
+ * the same checks and exits after about 30 s.
  *
  * The library is freestanding: no libc, no compiler runtime, only raw ARM EABI
  * system calls. Therefore it must not contain code which the compiler turns
@@ -80,6 +83,9 @@
 /** Pixelix supervisor. */
 #define PIXELIX_BOOT_SUPERVISOR "/data/pixelix/bin/supervisor"
 
+/** Work directory of the USB keeper, so it keeps no directory of /data in use. */
+#define PIXELIX_BOOT_KEEPER_DIR "/"
+
 /** Boot attempt counter. */
 #define PIXELIX_BOOT_ATTEMPTS "/data/pixelix/state/boot-attempts"
 
@@ -90,11 +96,14 @@
 #define PIXELIX_BOOT_TRACE_FILE "/tmp/pixelix-boot.trace"
 
 /* ARM EABI system call numbers */
+#define SYS_FORK 2         /**< fork */
 #define SYS_READ 3         /**< read */
 #define SYS_WRITE 4        /**< write */
 #define SYS_CLOSE 6        /**< close */
 #define SYS_EXECVE 11      /**< execve */
 #define SYS_CHDIR 12       /**< chdir */
+#define SYS_SETSID 66      /**< setsid */
+#define SYS_WAIT4 114      /**< wait4 */
 #define SYS_FSYNC 118      /**< fsync */
 #define SYS_EXIT_GROUP 248 /**< exit_group */
 #define SYS_OPENAT 322     /**< openat */
@@ -121,11 +130,17 @@
 /** Maximum size of the boot attempt counter file in bytes. */
 #define ATTEMPTS_MAX_SIZE 16
 
+/** Error number "interrupted system call". */
+#define ERRNO_EINTR 4
+
 /** Error number "I/O error", used if a write writes nothing. */
 #define ERRNO_EIO 5
 
 /** Error number "invalid argument". */
 #define ERRNO_EINVAL 22
+
+/** Maximum number of wait4 calls for the intermediate child of the USB keeper, if a signal interrupts it. */
+#define WAIT_MAX_TRIES 8
 
 /** Size of a trace line buffer in bytes. */
 #define TRACE_LINE_SIZE 64
@@ -142,6 +157,7 @@
  * Prototypes
  *****************************************************************************/
 
+static long sysCall0(long number);
 static long sysCall1(long number, long arg0);
 static long sysCall3(long number, long arg0, long arg1, long arg2);
 static long sysCall4(long number, long arg0, long arg1, long arg2, long arg3);
@@ -163,6 +179,8 @@ static int  readAttempts(void);
 static int  writeAttempts(int attempts);
 static void startPixelix(char* const* envp);
 static int  copyFallbackCfg(void);
+static void runUsbKeeperLauncher(char* const* envp);
+static void startUsbKeeper(char* const* envp);
 static void startUlanzi(char* const* argv, char* const* envp);
 static void pixelixBoot(int argc, char** argv, char** envp);
 
@@ -177,6 +195,23 @@ static void pixelixBoot(int argc, char** argv, char** envp);
 /******************************************************************************
  * Local Functions
  *****************************************************************************/
+
+/**
+ * System call without argument.
+ *
+ * @param[in] number    System call number
+ *
+ * @return Result of the system call (negative errno on failure).
+ */
+static long sysCall0(long number)
+{
+    register long r0 __asm__("r0");
+    register long r7 __asm__("r7") = number;
+
+    __asm__ volatile("svc #0" : "=r"(r0) : "r"(r7) : "memory");
+
+    return r0;
+}
 
 /**
  * System call with one argument.
@@ -703,6 +738,90 @@ static int copyFallbackCfg(void)
 }
 
 /**
+ * Intermediate child of the USB keeper start: fork the USB keeper and exit at
+ * once, so the keeper is adopted by init and never becomes a zombie of zkgui.
+ * The keeper gets an own session and the work directory "/", then it executes
+ * "supervisor usb-keeper". It does not return.
+ *
+ * @param[in] envp  Environment
+ */
+static void runUsbKeeperLauncher(char* const* envp)
+{
+    char* keeperArgv[3];
+    long  pid     = sysCall0(SYS_FORK);
+    int   result  = 0;
+
+    /* The pointers are set at runtime, so no relocated data is needed. */
+    keeperArgv[0] = "supervisor";
+    keeperArgv[1] = "usb-keeper";
+    keeperArgv[2] = 0;
+
+    if (0 == pid)
+    {
+        (void)sysCall0(SYS_SETSID);
+        (void)sysChdir(PIXELIX_BOOT_KEEPER_DIR);
+
+        result = sysExecve(PIXELIX_BOOT_SUPERVISOR, keeperArgv, envp);
+        trace("exec-keeper-error", result);
+        sysExitGroup(EXIT_CODE_EXEC_FAILED);
+    }
+    else if (0 > pid)
+    {
+        trace("fork-keeper-error", (int)pid);
+    }
+    else
+    {
+        /* Keeper started. */
+    }
+
+    sysExitGroup(0);
+}
+
+/**
+ * Start the USB keeper of the supervisor as detached process (double fork),
+ * if the supervisor is installed. The caller only waits for the intermediate
+ * child, which exits at once. A failure is ignored, the Ulanzi fallback
+ * continues without the keeper.
+ *
+ * @param[in] envp  Environment
+ */
+static void startUsbKeeper(char* const* envp)
+{
+    long pid    = 0;
+    long result = -ERRNO_EINTR;
+    int  tries  = 0;
+
+    if (0 == isSupervisorPresent())
+    {
+        /* Nothing to start. */
+    }
+    else
+    {
+        pid = sysCall0(SYS_FORK);
+
+        if (0 == pid)
+        {
+            runUsbKeeperLauncher(envp);
+        }
+        else if (0 > pid)
+        {
+            trace("fork-launcher-error", (int)pid);
+        }
+        else
+        {
+            /* Reap the intermediate child, zkgui never waits for children. */
+            while ((-ERRNO_EINTR == result) && (WAIT_MAX_TRIES > tries))
+            {
+                result = sysCall4(SYS_WAIT4, pid, 0L, 0L, 0L);
+                ++tries;
+            }
+
+            trace("start-keeper", (int)result);
+        }
+    }
+}
+
+/**
  * Start the stock application (Ulanzi fallback). It returns only if the stock
  * configuration cannot be copied.
  *
@@ -725,6 +844,9 @@ static void startUlanzi(char* const* argv, char* const* envp)
     defaultArgv[1] = 0;
 
     trace("fallback", 0);
+
+    /* Also if the configuration cannot be copied: the device stays reachable over USB for the rescue. */
+    startUsbKeeper(envp);
 
     if (0 == copyFallbackCfg())
     {

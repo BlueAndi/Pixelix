@@ -37,6 +37,7 @@
 #include <SupervisorPolicy.h>
 #include <BootPolicy.h>
 #include <MemWatchPolicy.h>
+#include <UsbCheckSchedule.h>
 
 /******************************************************************************
  * Compiler Switches
@@ -74,6 +75,8 @@ static void testMemWatchKillsUnreadableSample();
 static void testMemWatchExitCodes();
 static void testMemWatchSummary();
 static void testMemWatchParseLimit();
+static void testUsbCheckSchedule();
+static void testUsbCheckScheduleWrapAround();
 
 /******************************************************************************
  * Local Variables
@@ -131,6 +134,8 @@ int main(int argc, char** argv)
     RUN_TEST(testMemWatchExitCodes);
     RUN_TEST(testMemWatchSummary);
     RUN_TEST(testMemWatchParseLimit);
+    RUN_TEST(testUsbCheckSchedule);
+    RUN_TEST(testUsbCheckScheduleWrapAround);
 
     return UNITY_END();
 }
@@ -555,4 +560,53 @@ static void testMemWatchParseLimit()
     TEST_ASSERT_FALSE(MemWatchPolicy::parseLimitKib("1048577", limitKib));
     TEST_ASSERT_FALSE(MemWatchPolicy::parseLimitKib("10485760", limitKib));
     TEST_ASSERT_EQUAL_UINT64(7U, limitKib);
+}
+
+/**
+ * The USB host is checked at 5 s, 15 s and 30 s after the begin, each check once.
+ */
+static void testUsbCheckSchedule()
+{
+    UsbCheckSchedule schedule;
+
+    /* Nothing is due before the begin. */
+    TEST_ASSERT_FALSE(schedule.isCheckDue(100000U));
+    TEST_ASSERT_FALSE(schedule.isFinished());
+
+    schedule.begin(1000U);
+    TEST_ASSERT_EQUAL_UINT32(0U, schedule.getChecksDone());
+    TEST_ASSERT_FALSE(schedule.isCheckDue(5999U));
+    TEST_ASSERT_TRUE(schedule.isCheckDue(6000U));
+    TEST_ASSERT_EQUAL_UINT32(1U, schedule.getChecksDone());
+    TEST_ASSERT_FALSE(schedule.isCheckDue(6000U));
+    TEST_ASSERT_FALSE(schedule.isCheckDue(15999U));
+    TEST_ASSERT_FALSE(schedule.isFinished());
+
+    /* A late tick takes one check per call. */
+    TEST_ASSERT_TRUE(schedule.isCheckDue(40000U));
+    TEST_ASSERT_EQUAL_UINT32(2U, schedule.getChecksDone());
+    TEST_ASSERT_FALSE(schedule.isFinished());
+    TEST_ASSERT_TRUE(schedule.isCheckDue(40000U));
+    TEST_ASSERT_EQUAL_UINT32(3U, schedule.getChecksDone());
+    TEST_ASSERT_TRUE(schedule.isFinished());
+    TEST_ASSERT_FALSE(schedule.isCheckDue(100000U));
+    TEST_ASSERT_EQUAL_UINT32(UsbCheckSchedule::CHECK_COUNT, schedule.getChecksDone());
+
+    /* A new begin restarts the checks. */
+    schedule.begin(200000U);
+    TEST_ASSERT_FALSE(schedule.isFinished());
+    TEST_ASSERT_TRUE(schedule.isCheckDue(205000U));
+}
+
+/**
+ * The checks are due relative to the begin, also across the uptime wrap around.
+ */
+static void testUsbCheckScheduleWrapAround()
+{
+    UsbCheckSchedule schedule;
+
+    schedule.begin(UINT32_MAX - 1000U);
+    TEST_ASSERT_FALSE(schedule.isCheckDue(UINT32_MAX));
+    TEST_ASSERT_FALSE(schedule.isCheckDue(3998U));
+    TEST_ASSERT_TRUE(schedule.isCheckDue(3999U));
 }

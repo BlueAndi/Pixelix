@@ -42,6 +42,7 @@
 #include "MtdFlash.h"
 #include "Supervisor.h"
 #include "SupervisorLog.h"
+#include "UsbKeeper.h"
 
 #include <BootPolicy.h>
 #include <JobSequence.h>
@@ -156,6 +157,12 @@ int main(int argc, char* argv[])
     else if ((2 == argc) && (0 == strcmp(argv[1], "status")))
     {
         exitCode = runStatus();
+    }
+    else if ((2 == argc) && (0 == strcmp(argv[1], "usb-keeper")))
+    {
+        /* Ulanzi fallback: no system property, no boot counter, no log file, no Pixelix. */
+        UsbKeeper::run();
+        exitCode = EXIT_CODE_OK;
     }
     else
     {
