@@ -665,19 +665,37 @@ def push_files(device: Device, files: list[tuple[Path, str]], executable: bool) 
     device.check(" && ".join(renames), "Renaming the pushed files")
 
 
-def prepare_job_dir(device: Device, tools: list[Path], extra: list[Path]) -> None:
-    """Create the job directory and push the supervisor, the tools and further inputs of a job.
+def push_supervisor(device: Device, supervisor: Path) -> None:
+    """Create the job directory and push the supervisor, which runs the jobs and reads their status.
+
+    Replacing the supervisor by rename leaves a running job untouched.
 
     Args:
         device: The device.
-        tools: Programs (the supervisor first).
-        extra: Further files, e.g. the bootstrap library.
+        supervisor: Local supervisor.
 
     Returns:
         None.
     """
     device.check(f"mkdir -p {_PKG_DIR}", "Creating the job directory")
-    push_files(device, [(path, f"{JOB_DIR}/{path.name}") for path in tools], True)
+    push_files(device, [(supervisor, _JOB_SUPERVISOR)], True)
+
+
+def push_job_inputs(device: Device, tools: list[Path], extra: list[Path]) -> None:
+    """Push the tools and further inputs of a job into the job directory.
+
+    Only done if no job runs: a running job executes the tools and reads the bootstrap library.
+
+    Args:
+        device: The device.
+        tools: Programs, e.g. the squashfs tools.
+        extra: Further files, e.g. the bootstrap library.
+
+    Returns:
+        None.
+    """
+    if tools:
+        push_files(device, [(path, f"{JOB_DIR}/{path.name}") for path in tools], True)
 
     if extra:
         push_files(device, [(path, f"{JOB_DIR}/{path.name}") for path in extra], False)
@@ -691,9 +709,9 @@ def _job_tools(files: LocalFiles, name: str) -> tuple[list[Path], list[Path]]:
         name: Name of the job.
 
     Returns:
-        tuple[list[Path], list[Path]]: Programs (supervisor first) and further files.
+        tuple[list[Path], list[Path]]: Programs (without the supervisor) and further files.
     """
-    tools = [files.supervisor]
+    tools: list[Path] = []
     extra: list[Path] = []
 
     if name in ("backup", "install"):
@@ -727,9 +745,17 @@ def run_job(device: Device, name: str, options: list[str], inputs: JobInputs) ->
                 raise InstallError(f"Cannot read {path} (the backup and its side file are needed).")
 
     mac = check_device(device)
-    tools, extra = _job_tools(inputs.files, name)
-    prepare_job_dir(device, tools, extra)
-    ret, output = device.shell_rc(" ".join([_JOB_SUPERVISOR, "job", name, JOB_DIR] + options))
+    push_supervisor(device, inputs.files.supervisor)
+    running = read_job_status(device)
+
+    if (running is not None) and (running.get("state") == "running"):
+        # The inputs of the running job stay untouched; the job lock below stays the final authority.
+        ret = _JOB_BUSY
+        output = ""
+    else:
+        tools, extra = _job_tools(inputs.files, name)
+        push_job_inputs(device, tools, extra)
+        ret, output = device.shell_rc(" ".join([_JOB_SUPERVISOR, "job", name, JOB_DIR] + options))
 
     if ret == _JOB_STARTED:
         try:
@@ -761,7 +787,7 @@ def status(device: Device, files: LocalFiles, backup_dir: Path) -> int:
     """
     mac = check_device(device)
     ret = _EXIT_OK
-    prepare_job_dir(device, [files.supervisor], [])
+    push_supervisor(device, files.supervisor)
     print(device.check(f"{_JOB_SUPERVISOR} status", "Reading the device state").rstrip())
     job = read_job_status(device)
 

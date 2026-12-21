@@ -82,8 +82,9 @@ class FakeJobDevice:
 
         Args:
             self: The fake.
-            statuses: Status texts, one per job-status call; the last one repeats. INTERRUPT raises
-                KeyboardInterrupt, GONE fails the call.
+            statuses: Status texts, one per job-status call after the job command; the last one repeats.
+                INTERRUPT raises KeyboardInterrupt, GONE fails the call. Before the job command the
+                attribute before is returned, by default no status; None means the job was started.
             job_rc: Exit code of "supervisor job".
             pulls: Device path -> content of the files, which can be pulled.
 
@@ -96,7 +97,7 @@ class FakeJobDevice:
         self.cmds: list[list[str]] = []
         self.pushed: dict[str, bytes] = {}
         self.acks: dict[str, str] = {}
-        self.files: set[str] = set()
+        self.before: str | None = GONE
 
     def __call__(self, cmd: list[str]) -> tuple[int, str]:
         """Run an adb command line.
@@ -113,7 +114,6 @@ class FakeJobDevice:
 
         if "push" in cmd:
             self.pushed[cmd[-1]] = Path(cmd[-2]).read_bytes()
-            self.files.add(cmd[-1])
         elif "pull" in cmd:
             content = self.pulls.get(cmd[-2])
 
@@ -150,13 +150,14 @@ class FakeJobDevice:
             result = self._next_status()
         elif " job " in command:
             result = (self.job_rc, "busy\r\n" if self.job_rc == 3 else "")
+            self.before = None if self.job_rc == 0 else self.before
         elif command.endswith(" status"):
             result = (0, "supervisor-version=1\r\nres=pixelix\r\njob=none\r\n")
         elif command.startswith("echo ") and "/ack-" in command:
             content, _, rest = command.removeprefix("echo ").partition(" > ")
             self.acks[rest.split(".tmp", 1)[0].rsplit("/ack-", 1)[1]] = content
         elif command.startswith("[ -f "):
-            result = (0 if command.split()[2] in self.files else 1, "")
+            result = (0 if command.split()[2] in self.pushed else 1, "")
         elif command.startswith("cat ") and command.endswith("job.log"):
             result = (0, "listing of the new image\r\n")
         elif "mv -f " in command:
@@ -176,7 +177,11 @@ class FakeJobDevice:
         Raises:
             KeyboardInterrupt: The status list simulates Ctrl+C.
         """
-        status = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+        if self.before is not None:
+            # Before the job command: the status of an earlier job (none by default).
+            status = self.before
+        else:
+            status = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
 
         if status == INTERRUPT:
             raise KeyboardInterrupt
@@ -197,8 +202,6 @@ class FakeJobDevice:
             tokens = part.split()
 
             if tokens[:2] == ["mv", "-f"]:
-                self.files.discard(tokens[2])
-                self.files.add(tokens[3])
                 self.pushed[tokens[3]] = self.pushed.pop(tokens[2], b"")
 
     def shell_commands(self) -> list[str]:
@@ -498,14 +501,31 @@ def test_restore_needs_side_file(tmp_path: Path) -> None:
 
 
 def test_busy_exit_code(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """A running job refuses the start (supervisor exit code 3): exit code 1 with a message, nothing is followed."""
+    """A running job is found before its inputs are touched: exit code 1 with a message, no tool is pushed, no job started."""
+    fake = FakeJobDevice([job_status("install")])
+    fake.before = job_status("install", step="read-res")
+
+    ret = tc002_install.run_job(Device(None, fake), "install", [], tc002_install.JobInputs(make_files(tmp_path), tmp_path / "b"))
+
+    assert ret == 1
+    assert "Another job runs on the device" in capsys.readouterr().err
+    assert fake.index_of(" job install ") < 0
+    assert list(fake.pushed) == [f"{JOB_DIR}/supervisor"]
+
+    for name in ("mksquashfs", "unsquashfs", "libpixelix-boot.so"):
+        assert fake.index_of(f"{JOB_DIR}/{name}.tmp") < 0
+
+
+def test_busy_lock_is_final(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A job, which starts between the status check and the start, is refused by the lock (exit code 3): exit code 1."""
     fake = FakeJobDevice([job_status("backup")], job_rc=3)
+    fake.before = job_status("backup", "done", "done")
 
     ret = tc002_install.run_job(Device(None, fake), "update", [], tc002_install.JobInputs(make_files(tmp_path)))
 
     assert ret == 1
     assert "Another job runs on the device" in capsys.readouterr().err
-    assert fake.index_of(" job-status ") < 0
+    assert fake.shell_commands()[-1].endswith(f"job update {JOB_DIR}")
 
 
 def test_failure_after_flash_start_prints_restore_hint(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -567,6 +587,7 @@ def test_status_resumes_running_job(tmp_path: Path, capsys: pytest.CaptureFixtur
         job_status("backup", "done", "done", sha256=IMAGE_SHA256, pristine="1"),
     ]
     fake = FakeJobDevice(statuses, pulls=backup_pulls())
+    fake.before = None
     backup_dir = tmp_path / "backups"
 
     assert tc002_install.status(Device(None, fake), make_files(tmp_path), backup_dir) == 0
@@ -582,7 +603,8 @@ def test_status_skips_acknowledged_hand_over(tmp_path: Path) -> None:
         job_status("update", "done", "done"),
     ]
     fake = FakeJobDevice(statuses)
-    fake.files.add(f"{JOB_DIR}/ack-package-pushed")
+    fake.before = None
+    fake.pushed[f"{JOB_DIR}/ack-package-pushed"] = b"1"
 
     assert tc002_install.status(Device(None, fake), make_files(tmp_path), tmp_path / "b") == 0
     assert f"{JOB_DIR}/pkg/program" not in fake.pushed
@@ -624,6 +646,7 @@ def test_status_recognises_dry_run(tmp_path: Path, capsys: pytest.CaptureFixture
         job_status("install", "done", "done"),
     ]
     fake = FakeJobDevice(statuses)
+    fake.before = None
 
     assert tc002_install.status(Device(None, fake), make_files(tmp_path), tmp_path / "b") == 0
     out = capsys.readouterr().out
