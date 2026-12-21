@@ -451,6 +451,29 @@ export function pickBackupFiles(files) {
 }
 
 /**
+ * Record the download of one file of the backup offer. Each file needs its
+ * own click, because a browser may block a second download of one click.
+ * @param {{bin: boolean, json: boolean}} downloaded Files downloaded so far
+ * @param {string} kind File downloaded now: "bin" or "json"
+ * @returns {{downloaded: {bin: boolean, json: boolean}, isComplete: boolean, nextKind: string|null}}
+ *          New state, whether both files were downloaded and the file to offer next (null if none)
+ */
+export function recordBackupDownload(downloaded, kind) {
+    const next = { bin: downloaded.bin || ("bin" === kind), json: downloaded.json || ("json" === kind) };
+    let nextKind = null;
+
+    if (!next.bin) {
+        nextKind = "bin";
+    } else if (!next.json) {
+        nextKind = "json";
+    } else {
+        // Both files were downloaded.
+    }
+
+    return { downloaded: next, isComplete: next.bin && next.json, nextKind };
+}
+
+/**
  * Describe the installation of a device for the owner.
  * @param {Object<string, string>} state Parsed "supervisor status"
  * @param {boolean} hasInstalledSupervisor True if /data/pixelix/bin/supervisor exists

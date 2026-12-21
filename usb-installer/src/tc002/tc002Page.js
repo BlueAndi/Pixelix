@@ -42,6 +42,7 @@ import {
     pushSupervisor,
     readDeviceState,
     readJobStatus,
+    recordBackupDownload,
     RESCUE_COMMAND,
     RESCUE_WAIT_DEVICE_MS,
     RESCUE_WAIT_GONE_MS,
@@ -171,6 +172,7 @@ export class Tc002Page {
         this.restoreBackup = null;
         this.offerResolve = null;
         this.offer = null;
+        this.offerDownloads = { bin: false, json: false };
         this.rescue = createRescue();
         this.rescueAbort = null;
         this.elements = {
@@ -201,7 +203,10 @@ export class Tc002Page {
             backupOffer: document.getElementById("tc002-backup-offer"),
             backupNames: document.getElementById("tc002-backup-names"),
             backupSha: document.getElementById("tc002-backup-sha"),
-            downloadButton: document.getElementById("tc002-download-button"),
+            downloadButtons: {
+                bin: document.getElementById("tc002-download-bin-button"),
+                json: document.getElementById("tc002-download-json-button"),
+            },
             report: document.getElementById("tc002-report"),
             reportTitle: document.getElementById("tc002-report-title"),
             reportLines: document.getElementById("tc002-report-lines"),
@@ -219,7 +224,8 @@ export class Tc002Page {
         this.elements.restoreButton.addEventListener("click", () => this.restore(false));
         this.elements.restoreForceButton.addEventListener("click", () => this.restore(true));
         this.elements.restoreFiles.addEventListener("change", () => this.updateControls());
-        this.elements.downloadButton.addEventListener("click", () => this.downloadBackup());
+        this.elements.downloadButtons.bin.addEventListener("click", () => this.downloadBackupFile("bin"));
+        this.elements.downloadButtons.json.addEventListener("click", () => this.downloadBackupFile("json"));
         this.elements.grantButton.addEventListener("click", () => this.grantAccess());
         this.elements.rescueButton.addEventListener("click", () => this.startRescue());
         this.elements.rescueCancelButton.addEventListener("click", () => this.rescueAbort?.abort());
@@ -794,22 +800,25 @@ export class Tc002Page {
     }
 
     /**
-     * Offer the pulled backup for download. Resolves after the owner started the
-     * download, or with false when the job no longer waits for it (signal).
+     * Offer the pulled backup for download, one button per file. Resolves after
+     * the owner started both downloads, or with false when the job no longer
+     * waits for it (signal).
      * @param {{bin: Uint8Array, json: Uint8Array, sha256: string, isPristine: boolean, names: {bin: string, json: string}}} offer Pulled backup
      * @param {AbortSignal} [signal] Withdraws the offer
-     * @returns {Promise<boolean>} True after the download was triggered
+     * @returns {Promise<boolean>} True after both downloads were triggered
      */
     offerBackup(offer, signal) {
         this.offer = offer;
+        this.offerDownloads = { bin: false, json: false };
         this.elements.backupNames.textContent = `${offer.names.bin}, ${offer.names.json} (${offer.isPristine ? "original Ulanzi firmware" : "taken with Pixelix installed"})`;
         this.elements.backupSha.textContent = offer.sha256;
         this.elements.backupOffer.hidden = false;
-        this.elements.downloadButton.disabled = false;
+        this.elements.downloadButtons.bin.disabled = false;
+        this.elements.downloadButtons.json.disabled = false;
         revealElement(this.elements.backupOffer, "center");
-        this.elements.downloadButton.focus({ preventScroll: true });
+        this.elements.downloadButtons.bin.focus({ preventScroll: true });
         this.setJobStep("Waiting for the download of the backup", null);
-        this.context.addStatus(`Backup read, SHA-256 ${offer.sha256}. Download it to continue.`);
+        this.context.addStatus(`Backup read, SHA-256 ${offer.sha256}. Download both files to continue.`);
 
         return new Promise((resolve) => {
             this.offerResolve = resolve;
@@ -823,19 +832,30 @@ export class Tc002Page {
     }
 
     /**
-     * Download the offered backup (both files) and let the job continue.
+     * Download one file of the offered backup; each file has its own click,
+     * because a browser may block a second download of the same click. The
+     * job continues after both files were downloaded.
+     * @param {string} kind File to download: "bin" or "json"
      * @returns {void}
      */
-    downloadBackup() {
+    downloadBackupFile(kind) {
         const offer = this.offer;
 
         if (null !== offer) {
-            downloadBytes(offer.bin, offer.names.bin);
-            downloadBytes(offer.json, offer.names.json);
-            this.elements.downloadButton.disabled = true;
-            this.context.addStatus(`Backup downloaded as ${offer.names.bin} and ${offer.names.json} (SHA-256 ${offer.sha256}). Keep both files.`, "success");
-            this.offerResolve?.(true);
-            this.offerResolve = null;
+            const result = recordBackupDownload(this.offerDownloads, kind);
+
+            downloadBytes(offer[kind], offer.names[kind]);
+            this.elements.downloadButtons[kind].disabled = true;
+            this.offerDownloads = result.downloaded;
+
+            if (result.isComplete) {
+                this.context.addStatus(`Backup downloaded as ${offer.names.bin} and ${offer.names.json} (SHA-256 ${offer.sha256}). Keep both files.`, "success");
+                this.offerResolve?.(true);
+                this.offerResolve = null;
+            } else {
+                this.context.addStatus(`Downloaded ${offer.names[kind]}. Now download ${offer.names[result.nextKind]} too: the restore needs both files.`);
+                this.elements.downloadButtons[result.nextKind].focus({ preventScroll: true });
+            }
         }
     }
 
@@ -849,6 +869,7 @@ export class Tc002Page {
         this.offer = null;
         this.elements.backupOffer.hidden = true;
     }
+
     /**
      * Let the owner allow the browser to use the TC002, which the rescue needs once.
      * @returns {Promise<void>}

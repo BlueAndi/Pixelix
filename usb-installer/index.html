@@ -242,9 +242,12 @@
                                 <span id="tc002-progress-label"></span>
                             </div>
                             <div class="tc002-offer" id="tc002-backup-offer" hidden>
-                                <p>The backup was read. Download both files and keep them; the job continues only after the download was started.</p>
+                                <p>The backup was read. Download both files, one after the other, and keep them together: the <code>.bin</code> file is the image, the <code>.json</code> file holds the MAC and the checksum, which the restore checks. The job continues only after both downloads were started.</p>
                                 <p class="step-note">Files: <span id="tc002-backup-names"></span><br />SHA-256: <code class="tc002-sha" id="tc002-backup-sha"></code></p>
-                                <button class="btn button button-accent" id="tc002-download-button" type="button">Download backup</button>
+                                <div class="tc002-actions">
+                                    <button class="btn button button-accent" id="tc002-download-bin-button" type="button">Download backup (.bin)</button>
+                                    <button class="btn button button-accent" id="tc002-download-json-button" type="button">Download backup info (.json)</button>
+                                </div>
                             </div>
                             <div class="alert tc002-report" id="tc002-report" role="alert" hidden>
                                 <p class="tc002-report-title" id="tc002-report-title"></p>

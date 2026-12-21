@@ -42,6 +42,7 @@ import {
     nextClientAction,
     parseJobStatus,
     pickBackupFiles,
+    recordBackupDownload,
     RESCUE_COMMAND,
     RescuePhase,
     rescueStep,
@@ -443,6 +444,17 @@ test("backup files are picked by their extension", () => {
     assert.deepEqual(pickBackupFiles([json, bin]), { bin, json });
     assert.throws(() => pickBackupFiles([bin]), /\.json/);
     assert.throws(() => pickBackupFiles([bin, bin, json]), /one \.bin/);
+});
+
+test("the backup offer is complete after both files were downloaded, each with its own click", () => {
+    const none = { bin: false, json: false };
+    const first = recordBackupDownload(none, "bin");
+
+    assert.deepEqual(first, { downloaded: { bin: true, json: false }, isComplete: false, nextKind: "json" });
+    assert.deepEqual(none, { bin: false, json: false });
+    assert.deepEqual(recordBackupDownload(first.downloaded, "bin"), first);
+    assert.deepEqual(recordBackupDownload(first.downloaded, "json"), { downloaded: { bin: true, json: true }, isComplete: true, nextKind: null });
+    assert.deepEqual(recordBackupDownload(none, "json"), { downloaded: { bin: false, json: true }, isComplete: false, nextKind: "bin" });
 });
 
 test("a disconnect after the reboot step counts as rebooted, otherwise as cancelled", async () => {
