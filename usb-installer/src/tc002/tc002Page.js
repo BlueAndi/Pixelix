@@ -125,6 +125,18 @@ function downloadBytes(bytes, name) {
 }
 
 /**
+ * Scroll an element into view, without animation if the owner prefers reduced motion.
+ * @param {HTMLElement} element Element to bring into view
+ * @param {ScrollLogicalPosition} block Vertical alignment
+ * @returns {void}
+ */
+function revealElement(element, block) {
+    const isReducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
+
+    element.scrollIntoView({ behavior: isReducedMotion ? "auto" : "smooth", block });
+}
+
+/**
  * Read a selected file.
  * @param {File} file Selected file
  * @returns {Promise<Uint8Array>} Content
@@ -697,6 +709,7 @@ export class Tc002Page {
         this.elements.report.hidden = true;
         this.elements.progressWrap.hidden = false;
         this.setJobState("Running");
+        revealElement(this.elements.jobStep, "start");
 
         if (Object.hasOwn(JOB_STEPS, name)) {
             this.context.setStepState(JOB_STEPS[name], "Running");
@@ -792,6 +805,8 @@ export class Tc002Page {
         this.elements.backupSha.textContent = offer.sha256;
         this.elements.backupOffer.hidden = false;
         this.elements.downloadButton.disabled = false;
+        revealElement(this.elements.backupOffer, "center");
+        this.elements.downloadButton.focus({ preventScroll: true });
         this.setJobStep("Waiting for the download of the backup", null);
         this.context.addStatus(`Backup read, SHA-256 ${offer.sha256}. Download it to continue.`);
 
