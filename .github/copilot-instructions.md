@@ -32,8 +32,9 @@ platformio run --environment <env> --target buildfs
 # Build the native simulator
 platformio run --environment native
 
-# Run all PlatformIO unit-test suites, or select one suite directory
+# Run all PlatformIO unit-test suites (test is 32x8, test-52x16 runs the test_*52x16 suites), or select one suite directory
 platformio test --environment test
+platformio test --environment test-52x16
 platformio test --environment test --filter test_Color
 
 # Static analysis (the CI severity threshold)

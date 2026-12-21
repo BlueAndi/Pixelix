@@ -19,11 +19,15 @@ platformio run --environment <env> --target buildfs
 platformio run --environment <env> --target upload
 platformio run --environment <env> --target uploadfs
 
-# Build the native host simulator (needs SDL3)
+# Build the native host simulator (needs SDL3); native is 32x8, one simulator per layout resolution:
+# native-LED-32x16, native-LED-52x16, native-LED-64x64
 platformio run --environment native
 
 # Unit tests: all suites, or a single suite directory from test/
+# The Views library takes the display size at compile time: test (32x8) skips the test_*52x16 suites,
+# test-52x16 runs only them. Run both for all suites.
 platformio test --environment test
+platformio test --environment test-52x16
 platformio test --environment test --filter test_Color
 
 # Static analysis (clang-tidy, CI threshold)
@@ -115,7 +119,7 @@ Follow [doc/PLUGIN-DEV.md](doc/PLUGIN-DEV.md):
 
 ## Testing
 
-Unit tests are in `test/test_*/` (one suite per directory, Unity framework) and run on the host in the `test` environment. Shared test helpers live in `test/common/`. A library must be listed in the `lib_deps` of `[env:test]` in [platformio.ini](platformio.ini) to be testable, because of `lib_ldf_mode = off`.
+Unit tests are in `test/test_*/` (one suite per directory, Unity framework) and run on the host in the `test` environment (32x8); suites for the 52x16 layout are named `test_*52x16` and run in the `test-52x16` environment. Shared test helpers live in `test/common/`. A library must be listed in the `lib_deps` of `[env:test]` in [platformio.ini](platformio.ini) to be testable, because of `lib_ldf_mode = off`.
 
 REST API behaviour is verified in CI by starting the native application and running Schemathesis against [doc/OpenAPI/OpenAPI.yaml](doc/OpenAPI/OpenAPI.yaml) — keep the specification in sync with REST API changes.
 
