@@ -35,6 +35,8 @@
  *****************************************************************************/
 #include "TimerSetting.h"
 
+#include <string.h>
+
 /******************************************************************************
  * Compiler Switches
  *****************************************************************************/
@@ -67,6 +69,11 @@ void TimerSetting::clear()
     m_daysOfWeek   = 0U;
     m_displayState = DISPLAY_STATE_NONE;
     m_brightness   = -1;
+
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+    m_isAlarm = false;
+    m_melody.clear();
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
 }
 
 void TimerSetting::toJson(JsonObject& jsonTimerSetting) const
@@ -83,6 +90,11 @@ void TimerSetting::toJson(JsonObject& jsonTimerSetting) const
     jsonTimerSetting["saturday"]     = isDayOfWeek(6U);
     jsonTimerSetting["displayState"] = m_displayState;
     jsonTimerSetting["brightness"]   = m_brightness;
+
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+    jsonTimerSetting["alarm"]  = m_isAlarm;
+    jsonTimerSetting["melody"] = m_melody;
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
 }
 
 bool TimerSetting::fromJson(const JsonObjectConst& jsonTimerSetting)
@@ -100,19 +112,35 @@ bool TimerSetting::fromJson(const JsonObjectConst& jsonTimerSetting)
     JsonVariantConst jsonSaturday     = jsonTimerSetting["saturday"];
     JsonVariantConst jsonDisplayState = jsonTimerSetting["displayState"];
     JsonVariantConst jsonBrightness   = jsonTimerSetting["brightness"];
+    bool             isValid          = (false == jsonEnabled.isNull()) &&
+                   (false == jsonHour.isNull()) &&
+                   (false == jsonMinute.isNull()) &&
+                   (false == jsonSunday.isNull()) &&
+                   (false == jsonMonday.isNull()) &&
+                   (false == jsonTuesday.isNull()) &&
+                   (false == jsonWednesday.isNull()) &&
+                   (false == jsonThursday.isNull()) &&
+                   (false == jsonFriday.isNull()) &&
+                   (false == jsonSaturday.isNull()) &&
+                   (false == jsonDisplayState.isNull()) &&
+                   (false == jsonBrightness.isNull());
 
-    if ((false == jsonEnabled.isNull()) &&
-        (false == jsonHour.isNull()) &&
-        (false == jsonMinute.isNull()) &&
-        (false == jsonSunday.isNull()) &&
-        (false == jsonMonday.isNull()) &&
-        (false == jsonTuesday.isNull()) &&
-        (false == jsonWednesday.isNull()) &&
-        (false == jsonThursday.isNull()) &&
-        (false == jsonFriday.isNull()) &&
-        (false == jsonSaturday.isNull()) &&
-        (false == jsonDisplayState.isNull()) &&
-        (false == jsonBrightness.isNull()))
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+
+    /* The alarm and the melody are optional, a timer setting without them
+     * (e.g. stored by an older version) gets no alarm.
+     */
+    JsonVariantConst jsonAlarm  = jsonTimerSetting["alarm"];
+    JsonVariantConst jsonMelody = jsonTimerSetting["melody"];
+    const char*      melody     = jsonMelody.as<const char*>();
+    const bool       isMelodyOk = (true == jsonMelody.isNull()) ||
+                            ((nullptr != melody) && (MAX_MELODY_LENGTH >= strlen(melody)));
+
+    isValid = isValid && isMelodyOk;
+
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
+
+    if (true == isValid)
     {
         clear();
 
@@ -175,6 +203,21 @@ bool TimerSetting::fromJson(const JsonObjectConst& jsonTimerSetting)
         {
             m_daysOfWeek |= (1U << 6U);
         }
+
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+
+        if (((true == jsonAlarm.is<bool>()) && (true == jsonAlarm.as<bool>())) ||
+            (true == jsonAlarm.as<String>().equals("true")))
+        {
+            m_isAlarm = true;
+        }
+
+        if (nullptr != melody)
+        {
+            m_melody = melody;
+        }
+
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
 
         isSuccessful = true;
     }

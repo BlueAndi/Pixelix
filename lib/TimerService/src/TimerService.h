@@ -47,6 +47,12 @@
 
 #include "TimerSetting.h"
 
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+
+#include <functional>
+
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
+
 /******************************************************************************
  * Compiler Switches
  *****************************************************************************/
@@ -61,11 +67,25 @@
 
 /**
  * The timer service provides a timer functionality to switch on/off the
- * display and set the brightness level on specific times.
+ * display and set the brightness level on specific times. With a melody
+ * service a timer may raise an alarm too.
+ *
+ * Each timer is stored in its own file and has its own topic "timer/<id>"
+ * with the id 1 to MAX_TIMER_COUNT.
  */
 class TimerService : public IService
 {
 public:
+
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+
+    /**
+     * Raises an alarm with the given melody. An empty melody selects the
+     * default alarm melody.
+     */
+    typedef std::function<void(const String& melody)> AlarmHandler;
+
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
 
     /**
      * Get the timer service instance.
@@ -96,20 +116,38 @@ public:
      */
     void process() final;
 
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+
+    /**
+     * Register the alarm handler, which is called when a timer with alarm fires.
+     *
+     * @param[in] handler   The alarm handler, called in the process context.
+     */
+    void registerAlarmHandler(AlarmHandler handler);
+
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
+
 private:
 
     static const uint32_t PROCESS_PERIOD  = 100U; /**< Process period in ms. */
     static const uint8_t  MAX_TIMER_COUNT = 8U;   /**< Maximum number of timer. */
-    static const char*    FILE_NAME;              /**< File name of the timer settings. */
-    static const char*    TOPIC;                  /**< Topic for timer settings. */
+    static const char*    OLD_FILE_NAME;          /**< File name of all timer settings, used by older versions. */
+    static const char*    DIRECTORY;              /**< Directory of the timer setting files. */
+    static const char*    TOPIC;                  /**< Topic prefix for a timer setting. */
     static const char*    ENTITY_ID;              /**< Entity id for timer settings. */
 
-    String                m_deviceId;                  /**< Device id. */
-    TimerSetting          m_settings[MAX_TIMER_COUNT]; /**< Timer settings. */
-    bool                  m_hasSettingsChanged;        /**< Has any timer setting changed since last request? */
-    Mutex                 m_mutex;                     /**< Mutex to protect the settings. */
-    SimpleTimer           m_processTimer;              /**< Process timer */
-    bool                  m_isRunning;                 /**< Is service running? */
+    String                m_deviceId;                    /**< Device id. */
+    TimerSetting          m_settings[MAX_TIMER_COUNT];   /**< Timer settings. */
+    bool                  m_hasChanged[MAX_TIMER_COUNT]; /**< Has a timer setting changed since the last request? */
+    Mutex                 m_mutex;                       /**< Mutex to protect the settings. */
+    SimpleTimer           m_processTimer;                /**< Process timer */
+    bool                  m_isRunning;                   /**< Is service running? */
+
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+
+    AlarmHandler m_alarmHandler; /**< Raises an alarm, may be empty. */
+
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
 
     TimerService(const TimerService& drv);
     TimerService& operator=(const TimerService& drv);
@@ -121,10 +159,14 @@ private:
         IService(),
         m_deviceId(),
         m_settings(),
-        m_hasSettingsChanged(true),
+        m_hasChanged(),
         m_mutex(),
         m_processTimer(),
         m_isRunning(false)
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+        ,
+        m_alarmHandler()
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
     {
     }
 
@@ -142,21 +184,58 @@ private:
     void clear();
 
     /**
-     * Load timer settings from file.
+     * Load the timer settings. If no timer has its own file yet, the settings
+     * of an older version are taken over and stored in the own files. The old
+     * file is kept, so an older version still finds its timers.
+     */
+    void loadSettings();
+
+    /**
+     * Get the file name of a timer setting.
+     *
+     * @param[in] idx   Timer index [0; MAX_TIMER_COUNT[
+     *
+     * @return File name
+     */
+    static String getFileName(uint8_t idx);
+
+    /**
+     * Load a timer setting from its file.
+     *
+     * @param[in] idx   Timer index [0; MAX_TIMER_COUNT[
      *
      * @return If successful, it will return true otherwise false.
      */
-    bool loadSettings();
+    bool loadTimer(uint8_t idx);
 
     /**
-     * Save timer settings to file.
+     * Save a timer setting to its file.
+     *
+     * @param[in] idx   Timer index [0; MAX_TIMER_COUNT[
      *
      * @return If successful, it will return true otherwise false.
      */
-    bool saveSettings();
+    bool saveTimer(uint8_t idx);
 
     /**
-     * Get timer settings.
+     * Take the timer settings over from the file of an older version.
+     *
+     * @return If successful, it will return true otherwise false.
+     */
+    bool loadOldSettings();
+
+    /**
+     * Get the timer index from a topic "timer/<id>".
+     *
+     * @param[in]   topic   The topic name.
+     * @param[out]  idx     Timer index [0; MAX_TIMER_COUNT[
+     *
+     * @return If the topic is a valid timer topic, it will return true otherwise false.
+     */
+    static bool getTimerIndex(const String& topic, uint8_t& idx);
+
+    /**
+     * Get a timer setting.
      *
      * @param[in]       topic       The topic name.
      * @param[in,out]   jsonValue   The JSON value.
@@ -166,7 +245,7 @@ private:
     bool getTopic(const String& topic, JsonObject& jsonValue);
 
     /**
-     * Has any timer setting changed since last request?
+     * Has a timer setting changed since last request?
      *
      * @param[in] topic The topic name.
      *
@@ -175,7 +254,7 @@ private:
     bool hasTopicChanged(const String& topic);
 
     /**
-     * Set timer settings.
+     * Set a timer setting and store it.
      *
      * @param[in] topic The topic name.
      * @param[in] value The JSON value.

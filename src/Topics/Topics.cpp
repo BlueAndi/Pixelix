@@ -52,6 +52,7 @@
 
 #include <MelodyService.h>
 #include <AlarmService.h>
+#include <TimerService.h>
 
 #endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
 
@@ -256,6 +257,14 @@ void Topics::begin()
             {
                 (void)MelodyService::getInstance().playMelody(melody, volume);
             }
+        });
+
+    /* A timer with alarm raises it through the alarm service, the timer service
+     * itself does not depend on it.
+     */
+    TimerService::getInstance().registerAlarmHandler(
+        [](const String& melody) {
+            (void)AlarmService::getInstance().raiseAlarm(melody);
         });
 
 #endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
