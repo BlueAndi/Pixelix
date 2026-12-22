@@ -260,11 +260,17 @@ void Topics::begin()
         });
 
     /* A timer with alarm raises it through the alarm service, the timer service
-     * itself does not depend on it.
+     * itself does not depend on it. A timer melody, which can not be played,
+     * shall not keep the alarm silent: the default melody rings instead.
      */
     TimerService::getInstance().registerAlarmHandler(
         [](const String& melody) {
-            (void)AlarmService::getInstance().raiseAlarm(melody);
+            AlarmService& alarmService = AlarmService::getInstance();
+
+            if ((false == alarmService.raiseAlarm(melody)) && (false == melody.isEmpty()))
+            {
+                (void)alarmService.raiseAlarm(String());
+            }
         });
 
 #endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */

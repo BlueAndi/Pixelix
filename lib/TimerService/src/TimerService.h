@@ -184,9 +184,9 @@ private:
     void clear();
 
     /**
-     * Load the timer settings. If no timer has its own file yet, the settings
-     * of an older version are taken over and stored in the own files. The old
-     * file is kept, so an older version still finds its timers.
+     * Load the timer settings. Each timer without its own file is taken over
+     * from the file of an older version, if it exists, and stored in its own
+     * file. The old file is kept, so an older version still finds its timers.
      */
     void loadSettings();
 

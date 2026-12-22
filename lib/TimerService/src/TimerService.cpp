@@ -269,41 +269,43 @@ void TimerService::clear()
 void TimerService::loadSettings()
 {
     uint8_t idx;
-    bool    hasOwnFile = false;
+    bool    hasOwnFile[MAX_TIMER_COUNT];
+    bool    isAnyMissing = false;
 
     clear();
 
     for (idx = 0U; idx < MAX_TIMER_COUNT; ++idx)
     {
-        if (true == FILESYSTEM.exists(getFileName(idx)))
+        hasOwnFile[idx] = FILESYSTEM.exists(getFileName(idx));
+
+        if (false == hasOwnFile[idx])
         {
-            hasOwnFile = true;
+            isAnyMissing = true;
         }
     }
 
-    if (true == hasOwnFile)
+    /* Each timer without its own file is taken over from the file of an older
+     * version, if it exists. A timer with its own file is never overwritten by
+     * it. If writing fails, the next start takes that timer over again.
+     */
+    if ((true == isAnyMissing) && (true == loadOldSettings()))
     {
-        for (idx = 0U; idx < MAX_TIMER_COUNT; ++idx)
-        {
-            if (false == loadTimer(idx))
-            {
-                LOG_WARNING("Failed to load timer setting %u.", idx + 1U);
-            }
-        }
+        LOG_INFO("Timer settings taken over from %s.", OLD_FILE_NAME);
     }
-    else
-    {
-        if (true == loadOldSettings())
-        {
-            LOG_INFO("Timer settings taken over from %s.", OLD_FILE_NAME);
-        }
 
-        /* Write each timer to its own file. If this fails, the next start
-         * takes the old settings over again.
-         */
-        for (idx = 0U; idx < MAX_TIMER_COUNT; ++idx)
+    for (idx = 0U; idx < MAX_TIMER_COUNT; ++idx)
+    {
+        if (false == hasOwnFile[idx])
         {
             (void)saveTimer(idx);
+        }
+        else if (false == loadTimer(idx))
+        {
+            LOG_WARNING("Failed to load timer setting %u.", idx + 1U);
+        }
+        else
+        {
+            ;
         }
     }
 }
