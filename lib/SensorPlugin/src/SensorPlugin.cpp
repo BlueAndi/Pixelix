@@ -62,7 +62,13 @@
  *****************************************************************************/
 
 /* Initialize plugin topic. */
-const char* SensorPlugin::TOPIC_CONFIG = "channel";
+const char* SensorPlugin::TOPIC_CONFIG       = "channel";
+
+/* Initialize default format. */
+const char* SensorPlugin::FORMAT_DEFAULT     = "{hr}%s";
+
+/* Initialize format placeholder. */
+const char* SensorPlugin::FORMAT_PLACEHOLDER = "%s";
 
 /******************************************************************************
  * Public Methods
@@ -97,6 +103,8 @@ bool SensorPlugin::setTopic(const String& topic, const JsonObjectConst& value)
         JsonObject          jsonCfg          = jsonDoc.to<JsonObject>();
         JsonVariantConst    jsonSensorIndex  = value["sensorIndex"];
         JsonVariantConst    jsonChannelIndex = value["channelIndex"];
+        JsonVariantConst    jsonIconFileName = value["iconFileName"];
+        JsonVariantConst    jsonFormat       = value["format"];
 
         /* The received configuration may not contain all single key/value pair.
          * Therefore read first the complete internal configuration and
@@ -119,6 +127,18 @@ bool SensorPlugin::setTopic(const String& topic, const JsonObjectConst& value)
         {
             jsonCfg["channelIndex"] = jsonChannelIndex.as<uint8_t>();
             isSuccessful            = true;
+        }
+
+        if (false == jsonIconFileName.isNull())
+        {
+            jsonCfg["iconFileName"] = jsonIconFileName.as<const char*>();
+            isSuccessful            = true;
+        }
+
+        if (false == jsonFormat.isNull())
+        {
+            jsonCfg["format"] = jsonFormat.as<const char*>();
+            isSuccessful      = true;
         }
 
         if (true == isSuccessful)
@@ -211,6 +231,8 @@ void SensorPlugin::getConfiguration(JsonObject& jsonCfg) const
     jsonCfg["sensorIndex"]                 = m_sensorIdx;
     jsonCfg["channelIndex"]                = m_channelIdx;
     jsonCfg["isAvailable"]                 = isAvailable;
+    jsonCfg["iconFileName"]                = m_iconFileName;
+    jsonCfg["format"]                      = m_format;
 }
 
 bool SensorPlugin::setConfiguration(const JsonObjectConst& jsonCfg)
@@ -218,7 +240,12 @@ bool SensorPlugin::setConfiguration(const JsonObjectConst& jsonCfg)
     bool             status           = false;
     JsonVariantConst jsonSensorIndex  = jsonCfg["sensorIndex"];
     JsonVariantConst jsonChannelIndex = jsonCfg["channelIndex"];
+    JsonVariantConst jsonIconFileName = jsonCfg["iconFileName"];
+    JsonVariantConst jsonFormat       = jsonCfg["format"];
 
+    /* The icon file name and the format are optional, because older
+     * configurations don't contain them.
+     */
     if (false == jsonSensorIndex.is<uint8_t>())
     {
         LOG_WARNING("Sensor index not found or invalid type.");
@@ -227,13 +254,35 @@ bool SensorPlugin::setConfiguration(const JsonObjectConst& jsonCfg)
     {
         LOG_WARNING("Channel index not found or invalid type.");
     }
+    else if ((false == jsonIconFileName.isNull()) && (false == jsonIconFileName.is<String>()))
+    {
+        LOG_WARNING("Icon file name has invalid type.");
+    }
+    else if ((false == jsonFormat.isNull()) && (false == jsonFormat.is<String>()))
+    {
+        LOG_WARNING("Format has invalid type.");
+    }
     else
     {
         MutexGuard<MutexRecursive> guard(m_mutex);
 
-        m_sensorIdx       = jsonSensorIndex.as<uint8_t>();
-        m_channelIdx      = jsonChannelIndex.as<uint8_t>();
-        m_sensorChannel   = getChannel(m_sensorIdx, m_channelIdx);
+        m_sensorIdx     = jsonSensorIndex.as<uint8_t>();
+        m_channelIdx    = jsonChannelIndex.as<uint8_t>();
+        m_sensorChannel = getChannel(m_sensorIdx, m_channelIdx);
+
+        if (false == jsonFormat.isNull())
+        {
+            m_format = jsonFormat.as<String>();
+        }
+
+        if ((false == jsonIconFileName.isNull()) && (m_iconFileName != jsonIconFileName.as<String>()))
+        {
+            m_iconFileName = jsonIconFileName.as<String>();
+            updateIcon();
+        }
+
+        /* Show the change immediately. */
+        m_updateTimer.start(0U);
 
         m_hasTopicChanged = true;
 
@@ -255,24 +304,39 @@ void SensorPlugin::update()
     }
     else
     {
-        /* If text is updated and keeps static shown (no scrolling), right
-         * aligned looks better, because the unit stays at the same
-         * position and only the number seems to be updated.
-         */
-        char valueStr[VALUE_STR_SIZE];
+        char   valueStr[VALUE_STR_SIZE];
+        String valueWithUnit;
 
         if (false == m_sensorChannel->getValueAsString(valueStr, sizeof(valueStr), PRECISION))
         {
             valueStr[0U] = '\0';
         }
 
-        text  = "{hr}";
-        text += valueStr;
-        text += " ";
-        text += ISensorChannel::channelTypeToUnit(m_sensorChannel->getType());
+        valueWithUnit  = valueStr;
+        valueWithUnit += " ";
+        valueWithUnit += ISensorChannel::channelTypeToUnit(m_sensorChannel->getType());
+
+        /* The placeholder is replaced as plain text and not by snprintf(),
+         * so any other % in the format is shown as it is.
+         */
+        text           = (true == m_format.isEmpty()) ? String(FORMAT_DEFAULT) : m_format;
+        text.replace(FORMAT_PLACEHOLDER, valueWithUnit);
     }
 
     m_view.setFormatText(text);
+}
+
+void SensorPlugin::updateIcon()
+{
+    m_view.clearIcon();
+
+    if (false == m_iconFileName.isEmpty())
+    {
+        if (false == m_view.loadIcon(m_iconFileName))
+        {
+            LOG_WARNING("Couldn't load icon: %s", m_iconFileName.c_str());
+        }
+    }
 }
 
 ISensorChannel* SensorPlugin::getChannel(uint8_t sensorIdx, uint8_t channelIdx)

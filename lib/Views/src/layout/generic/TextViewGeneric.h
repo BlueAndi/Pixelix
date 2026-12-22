@@ -98,6 +98,9 @@ public:
         UTIL_NOT_USED(height);
 
         m_textWidget.setBrush(ViewConfig::getInstance().getBrush());
+
+        /* The text widget spans the whole display, which may be higher than the font. */
+        m_textWidget.setVerticalAlignment(Alignment::Vertical::VERTICAL_CENTER);
     }
 
     /**

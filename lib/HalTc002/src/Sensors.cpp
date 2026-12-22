@@ -34,6 +34,9 @@
  * Includes
  *****************************************************************************/
 #include "Sensors.h"
+#include "SensorMcuBattery.h"
+
+#include <Util.h>
 
 /******************************************************************************
  * Compiler Switches
@@ -55,8 +58,16 @@
  * Local Variables
  *****************************************************************************/
 
-/** The Ulanzi TC002 has no sensor, therefore the sensor data provider is empty. */
-static SensorDataProviderImpl gSensorDataProviderImpl(nullptr, 0U);
+/** Battery sensor, measured by the pixel MCU. */
+static SensorMcuBattery gBattery;
+
+/** A list with all registered sensors. The Ulanzi TC002 has no other sensor. */
+static ISensor* gSensors[] = {
+    &gBattery
+};
+
+/** The concrete sensor data provider implementation. */
+static SensorDataProviderImpl gSensorDataProviderImpl(gSensors, UTIL_ARRAY_NUM(gSensors));
 
 /******************************************************************************
  * Public Methods
@@ -81,7 +92,7 @@ extern SensorDataProviderImpl* Sensors::getSensorDataProviderImpl()
 
 extern const SensorChannelDefaultValue* Sensors::getSensorChannelDefaultValues(uint8_t& values)
 {
-    /* There is no sensor, therefore no tolerance compensation. */
+    /* The battery state of charge is reported by the pixel MCU, no tolerance compensation. */
     values = 0U;
 
     return nullptr;

@@ -63,6 +63,8 @@
 
 /**
  * The sensor plugin can show a provided value by any connected sensor.
+ * An icon can be shown in front of it and the value with its unit can be
+ * embedded in a text by the "%s" placeholder of the format.
  */
 class SensorPlugin : public PluginWithConfig
 {
@@ -81,6 +83,8 @@ public:
         m_sensorIdx(0U),
         m_channelIdx(0U),
         m_sensorChannel(nullptr),
+        m_iconFileName(),
+        m_format(FORMAT_DEFAULT),
         m_hasTopicChanged(false)
     {
         (void)m_mutex.create();
@@ -270,13 +274,25 @@ private:
     static const char* TOPIC_CONFIG;
 
     /** Sensor value update period in ms. */
-    static const uint32_t  UPDATE_PERIOD = SIMPLE_TIMER_SECONDS(2U);
+    static const uint32_t UPDATE_PERIOD = SIMPLE_TIMER_SECONDS(2U);
+
+    /**
+     * Default format: the value with its unit right aligned. If the text is
+     * shown static (no scrolling), right aligned looks better, because the
+     * unit stays at the same position and only the number seems to be updated.
+     */
+    static const char* FORMAT_DEFAULT;
+
+    /** Placeholder in the format, which is replaced by the value with its unit. */
+    static const char*     FORMAT_PLACEHOLDER;
 
     _SensorPlugin::View    m_view;            /**< View with all widgets. */
     mutable MutexRecursive m_mutex;           /**< Mutex to protect against concurrent access. */
     uint8_t                m_sensorIdx;       /**< Index of selected sensor. */
     uint8_t                m_channelIdx;      /**< Index of selected channel. */
     ISensorChannel*        m_sensorChannel;   /**< Values of this channel will be shown. */
+    String                 m_iconFileName;    /**< Full path to the icon file, empty for no icon. */
+    String                 m_format;          /**< Format of the shown text, "%s" is replaced by the value with its unit. */
     SimpleTimer            m_updateTimer;     /**< Sensor value update timer. */
     bool                   m_hasTopicChanged; /**< Has the topic content changed? */
 
@@ -300,6 +316,11 @@ private:
      * Update shown information.
      */
     void update();
+
+    /**
+     * Load the icon or clear it, if no icon file name is configured.
+     */
+    void updateIcon();
 
     /**
      * Get channel by indizes.

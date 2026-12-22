@@ -59,13 +59,47 @@
 
         <!-- Begin page content -->
         <main class="flex-shrink-0">
+            <div class="modal fade" id="iconPickerDialog" tabindex="-1" aria-labelledby="iconPickerTitle" aria-hidden="true">
+                <div class="modal-dialog modal-xl modal-dialog-scrollable">
+                    <div class="modal-content">
+                        <div class="modal-header">
+                            <h5 class="modal-title" id="iconPickerTitle">Select Icon</h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                        </div>
+                        <div class="modal-body">
+                            <div class="mb-3">
+                                <label class="form-label">Zoom Level:</label>
+                                <div class="btn-group" role="group" aria-label="Icon zoom controls">
+                                    <input type="radio" class="btn-check" name="iconZoomOptions" id="iconZoomOriginal" value="1" checked autocomplete="off" />
+                                    <label class="btn btn-outline-primary" for="iconZoomOriginal">Original</label>
+
+                                    <input type="radio" class="btn-check" name="iconZoomOptions" id="iconZoom2x" value="2" autocomplete="off" />
+                                    <label class="btn btn-outline-primary" for="iconZoom2x">2x</label>
+
+                                    <input type="radio" class="btn-check" name="iconZoomOptions" id="iconZoom4x" value="4" autocomplete="off" />
+                                    <label class="btn btn-outline-primary" for="iconZoom4x">4x</label>
+
+                                    <input type="radio" class="btn-check" name="iconZoomOptions" id="iconZoom8x" value="8" autocomplete="off" />
+                                    <label class="btn btn-outline-primary" for="iconZoom8x">8x</label>
+                                </div>
+                            </div>
+                            <p class="text-secondary">Click an icon to use its file path.</p>
+                            <div class="h-100 p-2 bg-body-tertiary border rounded-3 d-flex flex-wrap" id="iconPickerOverview"></div>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
             <div class="container">
                 <h1 class="mt-5">SensorPlugin</h1>
                 <p><img src="SensorPlugin.jpg" alt="Screenshot" /></p>
                 <p>The plugin shows sensor values of the selected sensor channel.</p>
                 <p>Which kind of sensor is available depends on the installed sensor drivers.</p>
+                <p>Optionally an icon is shown in front of the value. The format decides how the value looks: "%s" is replaced by the value with its unit, e.g. "Bat. SoC %s" shows "Bat. SoC 72 %". Use \n for a line break. Click into the format field and the tag editor opens with colors, alignment and a preview.</p>
                 <h2>Configuration</h2>
-                <h3>Sensor and Channel</h3>
+                <h3>Sensor and Text</h3>
                 <div class="h-100 p-2 bg-body-tertiary border rounded-3">
                     <form id="myForm">
                         <div class="form-group mb-3">
@@ -82,6 +116,20 @@
                             <label class="form-label" for="channelList">Channel:</label>
                             <select class="form-select" id="channelList">
                             </select>
+                        </div>
+                        <div class="form-group mb-3">
+                            <label class="form-label" for="iconFileName">Icon file name:</label>
+                            <div class="input-group">
+                                <input class="form-control" type="text" id="iconFileName" name="iconFileName" value="" />
+                                <button class="btn btn-outline-primary" type="button" id="btnIconFileNameSelect">Select...</button>
+                                <button class="btn btn-outline-secondary" type="button" id="btnIconFileNameClear">Clear</button>
+                            </div>
+                            <small class="form-text">The full path of the icon to show, e.g. /configuration/smiley.bmp. Empty means no icon.</small>
+                        </div>
+                        <div class="form-group mb-3">
+                            <label class="form-label" for="format">Format:</label>
+                            <input class="form-control" type="text" id="format" name="format" value="{hr}%s" maxlength="64" />
+                            <small class="form-text">"%s" is replaced by the value with its unit. Empty means "{hr}%s".</small>
                         </div>
                         <input name="submit" type="submit" value="Update" />
                     </form>
@@ -107,12 +155,187 @@
         <!-- Pixelix utilities -->
         <script src="/js/app-api.js"></script>
         <!-- Pixelix REST API -->
+        <!-- Pixelix tag editor -->
+        <script src="/js/app-tag-editor.js"></script>
 
         <script>
 
             const pluginName = "SensorPlugin";
             const restClient = new pixelix.rest.Client();
             let sensors = [];
+            let iconPickerModal = null;
+            let iconPickerZoom = 1;
+            let iconPickerTargetInputId = "";
+
+            function applyZoomToImage(image) {
+                if (1 === iconPickerZoom) {
+                    image.style.imageRendering = "auto";
+                    image.style.width = "auto";
+                    image.style.height = "auto";
+                } else {
+                    image.style.imageRendering = "pixelated";
+                    image.style.width = (image.naturalWidth * iconPickerZoom) + "px";
+                    image.style.height = (image.naturalHeight * iconPickerZoom) + "px";
+                }
+            }
+
+            function updateIconPickerZoom() {
+                const selectedZoom = Number.parseInt(document.querySelector("input[name='iconZoomOptions']:checked").value, 10);
+
+                iconPickerZoom = selectedZoom;
+
+                const images = document.querySelectorAll("#iconPickerOverview img");
+
+                images.forEach((image) => {
+                    applyZoomToImage(image);
+                });
+            }
+
+            function selectIconFileName(fileName) {
+                if ("" !== iconPickerTargetInputId) {
+                    document.getElementById(iconPickerTargetInputId).value = fileName;
+                }
+
+                if (null !== iconPickerModal) {
+                    iconPickerModal.hide();
+                }
+            }
+
+            function clearIconFileName(targetInputId) {
+                document.getElementById(targetInputId).value = "";
+            }
+
+            function updateIconPickerLoadStatus(overview, loadedCount, totalCount, isDone = false) {
+                const statusId = "icon-picker-load-status";
+                let status = document.getElementById(statusId);
+
+                if (isDone === true) {
+                    if (status !== null) {
+                        status.remove();
+                    }
+
+                    return;
+                }
+
+                if (status === null) {
+                    status = document.createElement("p");
+                    status.id = statusId;
+                    status.className = "text-secondary";
+                    overview.parentNode.insertBefore(status, overview);
+                }
+
+                status.textContent = "Loading icons " + loadedCount + "/" + totalCount + "...";
+            }
+
+            async function appendIconTileSequentially(overview, fileId, fullPath) {
+                const fileIdEl = document.createElement("p");
+                fileIdEl.textContent = "[" + fileId + "]";
+
+                const img = document.createElement("img");
+                img.setAttribute("alt", "Icon " + fileId);
+
+                const name = document.createElement("p");
+                name.textContent = fullPath;
+
+                const button = document.createElement("button");
+                button.setAttribute("type", "button");
+                button.setAttribute("class", "btn btn-primary btn-sm");
+                button.textContent = "Use";
+                button.addEventListener("click", () => {
+                    selectIconFileName(fullPath);
+                });
+
+                const card = document.createElement("div");
+                card.setAttribute("class", "bg-body text-center m-2 p-2 bd-highlight border rounded");
+                card.append(fileIdEl);
+                card.append(img);
+                card.append(name);
+                card.append(button);
+
+                overview.append(card);
+
+                await new Promise((resolve) => {
+                    img.addEventListener("load", function () {
+                        applyZoomToImage(this);
+                        resolve();
+                    }, { once: true });
+
+                    img.addEventListener("error", () => resolve(), { once: true });
+
+                    img.src = fullPath;
+                });
+            }
+
+            async function fillIconPicker(files) {
+                const overview = document.getElementById("iconPickerOverview");
+                const validFiles = files.filter((fileName) => 0 < fileName.length);
+                let loadedCount = 0;
+
+                overview.replaceChildren();
+                updateIconPickerLoadStatus(overview, loadedCount, validFiles.length);
+
+                for (let idx = 0; idx < files.length; ++idx) {
+                    if (0 < files[idx].length) {
+                        await appendIconTileSequentially(overview, idx, files[idx]);
+                        ++loadedCount;
+                        updateIconPickerLoadStatus(overview, loadedCount, validFiles.length);
+                    }
+                }
+
+                updateIconPickerLoadStatus(overview, validFiles.length, validFiles.length, true);
+            }
+
+            async function openIconPickerDialog(targetInputId) {
+                iconPickerTargetInputId = targetInputId;
+
+                try {
+                    if (null === iconPickerModal) {
+                        iconPickerModal = new bootstrap.Modal(document.getElementById("iconPickerDialog"));
+                    }
+
+                    iconPickerModal.show();
+
+                    const rsp = await utils.makeRequest({
+                        method: "GET",
+                        url: restClient.getBaseUri() + "/fileMgrService/files",
+                        isJsonResponse: true
+                    });
+
+                    await fillIconPicker(rsp.data.files);
+                } catch (rsp) {
+                    alert("Failed to load icon list. Open the icons page once to initialize it. (" + utils.getErrorMsg(rsp) + ")");
+                }
+            }
+
+            /* Example values with unit per channel name, used by the format preview. */
+            const EXAMPLE_VALUES = {
+                raw: "512 digits",
+                temperature: "21.50 °C",
+                humidity: "45.00 %",
+                illuminance: "120.00 lux",
+                soc: "72 %",
+                freeHeap: "81920 bytes",
+                minFreeHeap: "65536 bytes",
+                maxAllocHeap: "40960 bytes",
+                signalStrength: "-60 dBm"
+            };
+
+            /**
+             * Get an example value with unit of the selected channel for the preview.
+             *
+             * @returns {string} Example value with unit.
+             */
+            function getExampleValue() {
+                const channelSelect = document.getElementById("channelList");
+                const option = channelSelect.options[channelSelect.selectedIndex];
+                let example = "12.34";
+
+                if ((undefined !== option) && (undefined !== EXAMPLE_VALUES[option.textContent])) {
+                    example = EXAMPLE_VALUES[option.textContent];
+                }
+
+                return example;
+            }
 
             function enableUI() {
                 utils.enableForm("myForm", true);
@@ -208,6 +431,10 @@
                         }
                     }
 
+                    document.getElementById("iconFileName").value = rsp.data.iconFileName ?? "";
+                    /* A line feed is shown as \n, see setConfig(). */
+                    document.getElementById("format").value = (rsp.data.format ?? "{hr}%s").replaceAll("\n", "\\n");
+
                 } catch (rsp) {
                     alert("Failed: " + utils.getErrorMsg(rsp));
                 } finally {
@@ -225,7 +452,9 @@
                         isJsonResponse: true,
                         parameter: {
                             sensorIndex: document.getElementById("sensorList").value,
-                            channelIndex: document.getElementById("channelList").value
+                            channelIndex: document.getElementById("channelList").value,
+                            iconFileName: document.getElementById("iconFileName").value,
+                            format: document.getElementById("format").value.replaceAll("\r", "").replaceAll("\\n", "\n").replaceAll("\\r", "")
                         }
                     });
                     alert("Ok.");
@@ -270,6 +499,43 @@
                 document.getElementById("sensorList").addEventListener("change", (event) => {
                     updateChannelList(event.target.value);
                 });
+
+                document.querySelectorAll("input[name='iconZoomOptions']").forEach((radio) => {
+                    radio.addEventListener("change", () => {
+                        updateIconPickerZoom();
+                    });
+                });
+
+                document.getElementById("btnIconFileNameSelect").addEventListener("click", () => {
+                    openIconPickerDialog("iconFileName");
+                });
+
+                document.getElementById("btnIconFileNameClear").addEventListener("click", () => {
+                    clearIconFileName("iconFileName");
+                });
+
+                /* Attach the tag editor to the format input. The page shall work without the editor too,
+                 * e.g. if the filesystem is older than the firmware.
+                 */
+                if ("object" === typeof window.tagEditor) {
+                    const formatInput = document.getElementById("format");
+
+                    tagEditor.attach(formatInput, {
+                        extraTabs: [{
+                            title: "Value",
+                            items: [{ insert: "%s", label: "Value with unit", description: "%s - The sensor value with its unit" }]
+                        }],
+                        maxLength: formatInput.maxLength,
+                        /* The firmware replaces "%s" only, any other % stays as it is.
+                         * A line feed is entered as \n, see setConfig().
+                         */
+                        resolvePreview: (text) => {
+                            const usedText = ("" === text) ? "{hr}%s" : text;
+
+                            return usedText.split("%s").join(getExampleValue()).replaceAll("\\n", "\n").replaceAll("\\r", "");
+                        }
+                    });
+                }
 
                 /* Disable all forms, until the plugin instances are loaded. */
                 disableUI();

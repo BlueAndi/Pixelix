@@ -46,6 +46,7 @@
  *****************************************************************************/
 #include <stdint.h>
 #include <WString.h>
+#include "McuFrameParser.h"
 #include "Tc002Io.h"
 
 /******************************************************************************
@@ -69,6 +70,9 @@ public:
 
     /** Number of attempts to query the version. */
     static constexpr uint8_t RETRIES           = 3U;
+
+    /** Max. state of charge in %. */
+    static constexpr uint8_t SOC_MAX           = 100U;
 
     /**
      * Constructs the session.
@@ -102,6 +106,17 @@ public:
         return m_version;
     }
 
+    /**
+     * Query the battery state of charge once. Blocks up to REPLY_TIMEOUT_MS.
+     * A reply with an unexpected length or a state of charge above SOC_MAX
+     * is rejected.
+     *
+     * @param[out] stateOfCharge    State of charge in % [0; 100], only written on success.
+     *
+     * @return If a valid battery reply was received, it returns true otherwise false.
+     */
+    bool queryBattery(uint8_t& stateOfCharge);
+
 private:
 
     ISerialPort& m_port;    /**< Serial port. */
@@ -113,11 +128,14 @@ private:
     McuSession& operator=(const McuSession& session);
 
     /**
-     * Wait for the version reply. Other frames are skipped.
+     * Wait for the reply of a command. Other frames are skipped.
      *
-     * @return If the version reply was received, it returns true otherwise false.
+     * @param[in] parser    Frame parser, which holds the reply on success.
+     * @param[in] cmd       Command of the expected reply.
+     *
+     * @return If the reply was received, it returns true otherwise false.
      */
-    bool waitForVersion();
+    bool waitForReply(McuFrameParser& parser, uint8_t cmd);
 };
 
 /******************************************************************************

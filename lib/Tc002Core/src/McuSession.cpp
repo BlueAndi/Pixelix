@@ -34,7 +34,6 @@
  * Includes
  *****************************************************************************/
 #include "McuSession.h"
-#include "McuFrameParser.h"
 #include "McuProtocol.h"
 
 /******************************************************************************
@@ -82,8 +81,46 @@ bool McuSession::begin()
 
         if ((0U < requestSize) && (true == m_port.write(request, requestSize)))
         {
-            isSuccessful = waitForVersion();
+            McuFrameParser parser;
+
+            if (true == waitForReply(parser, McuProtocol::CMD_VERSION))
+            {
+                m_version    = String(reinterpret_cast<const char*>(parser.getPayload()), parser.getPayloadLen());
+                isSuccessful = true;
+            }
         }
+    }
+
+    return isSuccessful;
+}
+
+bool McuSession::queryBattery(uint8_t& stateOfCharge)
+{
+    bool           isSuccessful = false;
+    uint8_t        request[McuProtocol::FRAME_OVERHEAD];
+    const size_t   requestSize = McuProtocol::buildBatteryQuery(request, sizeof(request));
+    McuFrameParser parser;
+
+    if (0U == requestSize)
+    {
+        /* Can't happen, the request buffer fits a frame without payload. */
+    }
+    else if (false == m_port.write(request, requestSize))
+    {
+        /* Serial port error, nothing to wait for. */
+    }
+    else if (false == waitForReply(parser, McuProtocol::CMD_BATTERY))
+    {
+        /* No reply. */
+    }
+    else if ((McuProtocol::BATTERY_REPLY_LEN != parser.getPayloadLen()) || (SOC_MAX < parser.getPayload()[0U]))
+    {
+        /* Unexpected reply, rejected. */
+    }
+    else
+    {
+        stateOfCharge = parser.getPayload()[0U];
+        isSuccessful  = true;
     }
 
     return isSuccessful;
@@ -97,21 +134,19 @@ bool McuSession::begin()
  * Private Methods
  *****************************************************************************/
 
-bool McuSession::waitForVersion()
+bool McuSession::waitForReply(McuFrameParser& parser, uint8_t cmd)
 {
     bool           isReceived = false;
-    McuFrameParser parser;
-    const uint32_t start   = m_delay.nowMs();
-    uint32_t       elapsed = 0U;
+    const uint32_t start      = m_delay.nowMs();
+    uint32_t       elapsed    = 0U;
 
     while ((false == isReceived) && (REPLY_TIMEOUT_MS > elapsed))
     {
         uint8_t      byte = 0U;
         const size_t cnt  = m_port.read(&byte, sizeof(byte), REPLY_TIMEOUT_MS - elapsed);
 
-        if ((0U < cnt) && (true == parser.push(byte)) && (McuProtocol::CMD_VERSION == parser.getCmd()))
+        if ((0U < cnt) && (true == parser.push(byte)) && (cmd == parser.getCmd()))
         {
-            m_version  = String(reinterpret_cast<const char*>(parser.getPayload()), parser.getPayloadLen());
             isReceived = true;
         }
 

@@ -99,6 +99,11 @@ size_t McuProtocol::buildVersionQuery(uint8_t* buffer, size_t size)
     return buildFrame(CMD_VERSION, nullptr, 0U, buffer, size);
 }
 
+size_t McuProtocol::buildBatteryQuery(uint8_t* buffer, size_t size)
+{
+    return buildFrame(CMD_BATTERY, nullptr, 0U, buffer, size);
+}
+
 /******************************************************************************
  * Protected Methods
  *****************************************************************************/

@@ -43,7 +43,7 @@
 /******************************************************************************
  * Includes
  *****************************************************************************/
-#include <TextViewBase.hpp>
+#include <IconTextViewBase.hpp>
 
 /******************************************************************************
  * Macros
@@ -58,9 +58,10 @@ namespace _SensorPlugin
 {
 
 /**
- * SensorPlugin view.
+ * SensorPlugin view with an optional icon. Without icon the text uses the
+ * full width.
  */
-class View : public TextViewBase
+class View : public IconTextViewBase
 {
 public:
 
@@ -68,7 +69,7 @@ public:
      * Construct the view.
      */
     View() :
-        TextViewBase()
+        IconTextViewBase()
     {
     }
 
@@ -87,7 +88,7 @@ public:
      */
     void init(uint16_t width, uint16_t height) final
     {
-        TextViewBase::init(width, height);
+        IconTextViewBase::init(width, height);
 
         setFormatText("{hc}?");
     }

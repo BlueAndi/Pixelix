@@ -31,7 +31,7 @@
  *
  * The LED matrix of the Ulanzi TC002 is driven by a pixel MCU. The frames are
  * sent via SPI and latched with a GPIO, the MCU itself is initialized via the
- * serial port.
+ * serial port, see PixelMcu.
  *
  * @addtogroup HAL
  *
@@ -56,8 +56,7 @@
 #include <YAGfxBitmap.h>
 #include <FrameEncoder.h>
 #include <FrameTransmitter.h>
-#include <McuSession.h>
-#include "SerialPort.h"
+#include "PixelMcu.h"
 #include "SpiDev.h"
 #include "SysfsGpio.h"
 #include "SystemDelay.h"
@@ -84,8 +83,10 @@ public:
 
     /**
      * Constructs the display driver. No device is accessed yet.
+     *
+     * @param[in] pixelMcu  Pixel MCU, which must outlive the display driver.
      */
-    DisplayDrv();
+    explicit DisplayDrv(PixelMcu& pixelMcu);
 
     /**
      * Destroys the display driver. The worker thread is stopped and the
@@ -161,11 +162,9 @@ private:
 
     SysfsGpio               m_latch;                         /**< Latch GPIO. */
     SpiDev                  m_spi;                           /**< SPI to the pixel MCU. */
-    SerialPort              m_serialPort;                    /**< Serial port to the pixel MCU. */
     SystemDelay             m_delay;                         /**< Time source. */
     FrameTransmitter        m_transmitter;                   /**< Frame transmitter, used by the worker only. */
-    McuSession              m_mcuSession;                    /**< Pixel MCU session. */
-    bool                    m_isMcuReady;                    /**< Is the pixel MCU initialized? */
+    PixelMcu&               m_pixelMcu;                      /**< Pixel MCU. */
     mutable std::mutex      m_mutex;                         /**< Protects the members below. */
     std::condition_variable m_condition;                     /**< Signals the worker. */
     BackBuffer              m_backBuffer;                    /**< Newest frame, protected by mutex. */
@@ -178,6 +177,7 @@ private:
     std::thread             m_worker;                        /**< Worker thread, which transmits the frames. */
     uint8_t                 m_frame[Tc002Frame::FRAME_SIZE]; /**< Encoded frame, used by the worker only. */
 
+    DisplayDrv();
     DisplayDrv(const DisplayDrv& drv);
     DisplayDrv& operator=(const DisplayDrv& drv);
 
@@ -187,13 +187,6 @@ private:
      * @return If successful, it will return true otherwise false.
      */
     bool openFrameDevices();
-
-    /**
-     * Initialize the pixel MCU via the serial port.
-     *
-     * @return If successful, it will return true otherwise false.
-     */
-    bool initMcu();
 
     /**
      * Stop the worker thread and leave the latch high.

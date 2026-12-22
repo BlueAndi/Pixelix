@@ -211,6 +211,8 @@ The RainbowPlugin shows an animated rainbow on the display.
 
 The plugin shows sensor values of the selected sensor channel.
 
+Optionally an icon is shown in front of the value (`iconFileName`, empty for no icon). The format (`format`) defines the shown text: `%s` is replaced by the value with its unit, e.g. `{hc}Bat. SoC %s` shows "Bat. SoC 72 %". All text widget keywords like colors and alignment can be used, and a line feed starts a new line (entered as `\n` on the web page). An empty format shows the value right aligned, like `{hr}%s`.
+
 ### SignalDetectorPlugin
 
 The plugin is able to detect a signal, which can be combined with up to 2 frequencies.\

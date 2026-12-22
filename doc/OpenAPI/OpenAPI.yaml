@@ -339,6 +339,18 @@ paths:
             type: number
           required: true
           description: The index of the sensor specific channel which to select.
+        - in: query
+          name: iconFileName
+          schema:
+            type: string
+          required: false
+          description: The full path of the icon, e.g. /configuration/smiley.bmp. Empty for no icon, then the text uses the full display width.
+        - in: query
+          name: format
+          schema:
+            type: string
+          required: false
+          description: Format of the shown text. "%s" is replaced by the value with its unit, text widget keywords are supported. Empty for the default "{hr}%s".
       responses:
         "200":
           description: Ok
@@ -3837,6 +3849,18 @@ components:
             channelIndex:
               type: number
               example: 0
+            isAvailable:
+              type: boolean
+              description: Is the selected sensor channel available?
+              example: true
+            iconFileName:
+              type: string
+              description: Full path of the icon, empty for no icon.
+              example: /configuration/smiley.bmp
+            format:
+              type: string
+              description: Format of the shown text, "%s" is replaced by the value with its unit.
+              example: "{hc}Bat. SoC %s"
         status:
           type: string
           description: The request result.

@@ -150,6 +150,21 @@ static const uint8_t UNSOLICITED[]           = { 0xFFU, 0x55U, 0x01U, 0x01U, 0x0
 /** ACK frame. */
 static const uint8_t ACK[]                   = { 0xFFU, 0x55U, 0xFEU, 0x00U, 0x02U, 0x52U };
 
+/** Query battery request, FF 55 03 00 01 57. */
+static const uint8_t BATTERY_QUERY[]         = { 0xFFU, 0x55U, 0x03U, 0x00U, 0x01U, 0x57U };
+
+/**
+ * Battery reply: 75 %, raw voltage 0x0C1C.
+ * Constructed from the documented framing, unverified on device.
+ */
+static const uint8_t BATTERY_REPLY[]         = { 0xFFU, 0x55U, 0x03U, 0x03U, 0x4BU, 0x0CU, 0x1CU, 0x01U, 0xCDU };
+
+/** Battery reply with an invalid state of charge of 101 %. */
+static const uint8_t BATTERY_REPLY_SOC_101[] = { 0xFFU, 0x55U, 0x03U, 0x03U, 0x65U, 0x0CU, 0x1CU, 0x01U, 0xE7U };
+
+/** Battery reply with the state of charge only, the raw voltage is missing. */
+static const uint8_t BATTERY_REPLY_SHORT[]   = { 0xFFU, 0x55U, 0x03U, 0x01U, 0x4BU, 0x01U, 0xA3U };
+
 /******************************************************************************
  * Public Methods
  *****************************************************************************/
@@ -370,6 +385,83 @@ static void testSessionClockWrap()
     TEST_ASSERT_EQUAL_UINT32(McuSession::RETRIES, port.writeCnt);
 }
 
+/** Battery query matches the documented bytes. */
+static void testBuildBatteryQuery()
+{
+    uint8_t buffer[8U];
+
+    TEST_ASSERT_EQUAL_UINT32(sizeof(BATTERY_QUERY), McuProtocol::buildBatteryQuery(buffer, sizeof(buffer)));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(BATTERY_QUERY, buffer, sizeof(BATTERY_QUERY));
+}
+
+/** Unsolicited frames are skipped and the state of charge is returned. */
+static void testSessionQueryBatterySuccess()
+{
+    FakePort   port;
+    McuSession session(port, port);
+    uint8_t    stateOfCharge = 0U;
+
+    port.script(UNSOLICITED, sizeof(UNSOLICITED));
+    port.script(BATTERY_REPLY, sizeof(BATTERY_REPLY));
+
+    TEST_ASSERT_TRUE(session.queryBattery(stateOfCharge));
+    TEST_ASSERT_EQUAL_UINT8(75U, stateOfCharge);
+    TEST_ASSERT_EQUAL_UINT32(1U, port.writeCnt);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(BATTERY_QUERY, port.lastTx, sizeof(BATTERY_QUERY));
+}
+
+/** Without any reply, the query is sent once and the output is left untouched. */
+static void testSessionQueryBatteryTimeout()
+{
+    FakePort   port;
+    McuSession session(port, port);
+    uint8_t    stateOfCharge = 42U;
+
+    TEST_ASSERT_FALSE(session.queryBattery(stateOfCharge));
+    TEST_ASSERT_EQUAL_UINT8(42U, stateOfCharge);
+    TEST_ASSERT_EQUAL_UINT32(1U, port.writeCnt);
+    TEST_ASSERT_EQUAL_UINT32(McuSession::REPLY_TIMEOUT_MS, port.now);
+}
+
+/** A version reply is not taken as battery reply. */
+static void testSessionQueryBatteryIgnoresOtherReply()
+{
+    FakePort   port;
+    McuSession session(port, port);
+    uint8_t    stateOfCharge = 42U;
+
+    port.script(VERSION_REPLY, sizeof(VERSION_REPLY));
+
+    TEST_ASSERT_FALSE(session.queryBattery(stateOfCharge));
+    TEST_ASSERT_EQUAL_UINT8(42U, stateOfCharge);
+}
+
+/** A state of charge above 100 % is rejected. */
+static void testSessionQueryBatteryRejectsInvalidSoc()
+{
+    FakePort   port;
+    McuSession session(port, port);
+    uint8_t    stateOfCharge = 42U;
+
+    port.script(BATTERY_REPLY_SOC_101, sizeof(BATTERY_REPLY_SOC_101));
+
+    TEST_ASSERT_FALSE(session.queryBattery(stateOfCharge));
+    TEST_ASSERT_EQUAL_UINT8(42U, stateOfCharge);
+}
+
+/** A reply with an unexpected length is rejected. */
+static void testSessionQueryBatteryRejectsShortReply()
+{
+    FakePort   port;
+    McuSession session(port, port);
+    uint8_t    stateOfCharge = 42U;
+
+    port.script(BATTERY_REPLY_SHORT, sizeof(BATTERY_REPLY_SHORT));
+
+    TEST_ASSERT_FALSE(session.queryBattery(stateOfCharge));
+    TEST_ASSERT_EQUAL_UINT8(42U, stateOfCharge);
+}
+
 /**
  * Main entry point.
  *
@@ -399,6 +491,12 @@ int main(int argc, char** argv)
     RUN_TEST(testSessionTimeoutGivesFalse);
     RUN_TEST(testSessionIgnoresAckOnly);
     RUN_TEST(testSessionClockWrap);
+    RUN_TEST(testBuildBatteryQuery);
+    RUN_TEST(testSessionQueryBatterySuccess);
+    RUN_TEST(testSessionQueryBatteryTimeout);
+    RUN_TEST(testSessionQueryBatteryIgnoresOtherReply);
+    RUN_TEST(testSessionQueryBatteryRejectsInvalidSoc);
+    RUN_TEST(testSessionQueryBatteryRejectsShortReply);
 
     return UNITY_END();
 }

@@ -52,6 +52,7 @@
 #include <SystemDrv.h>
 #include <DisplayDrv.h>
 #include "InputPoller.h"
+#include "PixelMcu.h"
 #include "Pin.h"
 
 /******************************************************************************
@@ -140,12 +141,23 @@ public:
         return m_displayDrv;
     }
 
+    /**
+     * Get the pixel MCU, which provides the battery state of charge.
+     *
+     * @return Pixel MCU
+     */
+    PixelMcu& getPixelMcu()
+    {
+        return m_pixelMcu;
+    }
+
 private:
 
     ThreadSafeButtonDrv m_buttonDrv;   /**< Button driver, fed by the input poll thread */
     BuzzerDrv           m_buzzerDrv;   /**< Buzzer driver */
     LedDrv              m_ledDrv;      /**< Onboard LED driver */
     SystemDrv           m_systemDrv;   /**< System driver */
+    PixelMcu            m_pixelMcu;    /**< Pixel MCU, used by the display driver. Destroyed after it. */
     DisplayDrv          m_displayDrv;  /**< Display driver */
     InputPoller         m_inputPoller; /**< Input poller, which feeds the button driver. Destroyed before it. */
 
@@ -157,7 +169,8 @@ private:
         m_buzzerDrv(),
         m_ledDrv(),
         m_systemDrv(),
-        m_displayDrv(),
+        m_pixelMcu(),
+        m_displayDrv(m_pixelMcu),
         m_inputPoller(m_buttonDrv, (0 != CONFIG_TC002_KNOB_INVERT))
     {
     }

@@ -141,8 +141,8 @@ dual-core ESP32 are recommended; PSRAM enables additional image formats.
 The [Ulanzi TC002 smart pixel clock (52x16)](https://www.ulanzi.com/products/tc002-pixbar-smart-pixel-clock-ii) is supported experimentally. It
 has no ESP32: PIXELIX runs as a Linux application on the clock in place of the
 Ulanzi app and is installed from the browser, see
-[Install On The Ulanzi TC002](#install-on-the-ulanzi-tc002). Audio, battery and
-microphone are not supported yet. Details are in the
+[Install On The Ulanzi TC002](#install-on-the-ulanzi-tc002). The microphone is
+not supported yet. Details are in the
 [Ulanzi TC002 guide](./doc/boards/ulanzi-tc002/README.md).
 
 > **Power safety:** Do not power both the development board and LED matrix

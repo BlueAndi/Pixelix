@@ -2,7 +2,7 @@
 
 Pixelix runs on the Ulanzi TC002 (52x16 LED matrix) and takes the place of the Ulanzi app. The first part of this page is for owners of a TC002, the second part ("Developer documentation") for developers.
 
-Experimental: the port is not finished (no battery or microphone yet).
+Experimental: the port is not finished (no microphone yet).
 
 **Status of this guide:** the browser installer was run on a real TC002 (Chrome on Windows 11, 2026-12-21). What is still marked "(not yet verified on a device)" was not run on a device (the Zadig steps).
 
@@ -112,6 +112,16 @@ The TC002 has no buzzer but a speaker (`SP01`) at the audio block of the SSD210.
 - **Tone:** a sine wave. Every note fades in and out within 4 ms, so the joins do not click. The helper applies every command in the order of its arrival, so a repeated note starts again instead of merging with the previous one.
 - **Loudness:** full volume (RTTTL volume 10) is a sine wave of amplitude 12000 at −6 dB. Lower volumes follow a logarithmic curve over 30 dB, every RTTTL volume step is 3 dB. The helper needs about 3 % CPU.
 - **REST:** the API uses digest authentication. curl needs `--digest`, and a melody in the query string must be URL-encoded (`:`, `,`, `=`), otherwise the request is rejected with 401.
+
+## Battery (verified on a device, 2026-12-22)
+
+The pixel MCU measures the battery. The battery plugin shows its state of charge.
+
+- **Measured:** MCU firmware V1.0.17 answers the query, the REST API reported 72 % (`/rest/api/v1/sensors/3/soc`) and the battery plugin showed it on the 52x16 panel. No frame transmission error was logged while the battery was polled.
+
+- **Query:** `queryBatteryPower` (`03`) on `/dev/ttyS1`, see the command table below. The reply payload is 3 bytes: the state of charge in %, then the 16-bit big endian raw voltage. Pixelix uses the state of charge only; a reply with another length or a value above 100 % is rejected (`lib/Tc002Core/src/McuSession.*`).
+- **Serial port:** `lib/HalTc002/src/PixelMcu.*` is the only user of the serial port. It initializes the MCU for the display driver and polls the battery every 30 s in an own thread, because a request blocks up to 500 ms without a reply. The sensor (`SensorMcuBattery`) returns the last received value and never blocks; until the first reply it is 0 %.
+- **Open:** how the state of charge follows charging and discharging over a longer time. If the percent value turns out to be unusable, the raw voltage (one implementation scales it by 1.3235294 to mV) is the fallback.
 
 ## Researched facts (not yet verified on a device)
 

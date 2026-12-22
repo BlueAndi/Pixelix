@@ -63,15 +63,13 @@
  * Public Methods
  *****************************************************************************/
 
-DisplayDrv::DisplayDrv() :
+DisplayDrv::DisplayDrv(PixelMcu& pixelMcu) :
     IDisplayDrv(),
     m_latch(CONFIG_TC002_GPIO_LATCH),
     m_spi(),
-    m_serialPort(),
     m_delay(),
     m_transmitter(m_latch, m_spi, m_delay),
-    m_mcuSession(m_serialPort, m_delay),
-    m_isMcuReady(false),
+    m_pixelMcu(pixelMcu),
     m_mutex(),
     m_condition(),
     m_backBuffer(),
@@ -96,10 +94,7 @@ bool DisplayDrv::begin()
     /* The pixel MCU is initialized first, because the panel may not work
      * without it. A failed initialization is retried with the next call.
      */
-    if (false == m_isMcuReady)
-    {
-        m_isMcuReady = initMcu();
-    }
+    (void)m_pixelMcu.begin();
 
     if ((false == m_worker.joinable()) && (true == openFrameDevices()))
     {
@@ -115,7 +110,7 @@ bool DisplayDrv::begin()
     this->clear();
     this->on();
 
-    /* A silent pixel MCU is not fatal, it is logged by initMcu() only. */
+    /* A silent pixel MCU is not fatal, it is logged by the pixel MCU only. */
     return m_worker.joinable();
 }
 
@@ -213,27 +208,6 @@ bool DisplayDrv::openFrameDevices()
     const bool isSpiOpen   = m_spi.open();
 
     return (true == isLatchOpen) && (true == isSpiOpen);
-}
-
-bool DisplayDrv::initMcu()
-{
-    bool isSuccessful = false;
-
-    if (false == m_serialPort.open())
-    {
-        LOG_ERROR("Pixel MCU not initialized, serial port not available.");
-    }
-    else if (false == m_mcuSession.begin())
-    {
-        LOG_ERROR("Pixel MCU did not answer, LEDs may stay dark.");
-    }
-    else
-    {
-        LOG_INFO("Pixel MCU version: %s", m_mcuSession.getVersion().c_str());
-        isSuccessful = true;
-    }
-
-    return isSuccessful;
 }
 
 void DisplayDrv::stop()
