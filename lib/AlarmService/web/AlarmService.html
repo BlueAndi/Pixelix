@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
+
+        <!-- Styles -->
+        <link id="bootstrap-css" rel="stylesheet" type="text/css" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.8/css/bootstrap.min.css" />
+        <script>
+            (function () {
+                const cdnLink = document.getElementById("bootstrap-css");
+                let isLoaded = false;
+
+                if (null === cdnLink) {
+                    return;
+                }
+
+                const useLocalBootstrapCss = function () {
+                    cdnLink.setAttribute("href", "/style/bootstrap.min.css");
+                };
+
+                cdnLink.addEventListener("load", function () {
+                    isLoaded = true;
+                });
+
+                cdnLink.addEventListener("error", useLocalBootstrapCss);
+
+                window.setTimeout(function () {
+                    if (false === isLoaded) {
+                        useLocalBootstrapCss();
+                    }
+                }, 3000);
+            })();
+        </script>
+        <link rel="stylesheet" type="text/css" href="/style/sticky-footer-navbar.css" />
+        <link rel="stylesheet" type="text/css" href="/style/style.css" />
+
+        <title>PIXELIX</title>
+        <link rel="shortcut icon" type="image/png" href="/favicon.png" />
+    </head>
+    <body class="d-flex flex-column h-100">
+        <header>
+            <!-- Fixed navbar -->
+            <nav class="navbar navbar-expand-md fixed-top bg-dark">
+                <a class="navbar-brand" href="/index.html">
+                    <img src="/images/LogoSmall.png" alt="PIXELIX" data-bs-toggle="tooltip" data-bs-placement="bottom" data-bs-custom-class="logo-tooltip" title="Target: ~TARGET~&#10;Hostname: ~HOSTNAME~" />
+                </a>
+                <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" aria-expanded="false" aria-label="Toggle navigation">
+                    <span class="navbar-toggler-icon"></span>
+                </button>
+                <div class="collapse navbar-collapse" id="navbarCollapse">
+                    <ul class="navbar-nav me-auto" id="menu">
+                    </ul>
+                </div>
+            </nav>
+        </header>
+
+        <!-- Begin page content -->
+        <main class="flex-shrink-0">
+            <div class="container">
+                <h1 class="mt-5">AlarmService</h1>
+                <p>An alarm plays its melody, pauses 1 s and plays it again, until it is stopped or 5 minutes elapsed. Any button press stops it.</p>
+                <p>Notes:</p>
+                <ul>
+                    <li>The default melody is played, if an alarm is raised without a melody, e.g. by a timer without its own melody.</li>
+                    <li>The melody uses the RTTTL format, e.g. "Alarm:d=8,o=6,b=180:c,e,g,c7". It is limited to 256 characters.</li>
+                    <li>The volume ranges from 0 to 10.</li>
+                </ul>
+                <form id="myForm">
+                    <div class="h-100 p-2 bg-body-tertiary border rounded-3 mt-2">
+                        <div class="mb-3">
+                            <label for="melody" class="form-label">Default melody:</label>
+                            <input type="text" class="form-control" id="melody" maxlength="256" required />
+                        </div>
+                        <div class="mb-3">
+                            <label for="volume" class="form-label">Default volume:</label>
+                            <input type="number" class="form-control" id="volume" min="0" max="10" required />
+                        </div>
+                    </div>
+                    <div class="mt-2">
+                        <button type="submit" class="btn btn-primary">Save</button>
+                        <button type="button" class="btn btn-secondary" id="testButton">Test</button>
+                        <button type="button" class="btn btn-secondary" id="stopButton">Stop</button>
+                    </div>
+                </form>
+            </div>
+        </main>
+
+        <!-- Footer -->
+        <footer class="footer mt-auto py-3">
+            <div class="container">
+                <hr />
+                <span class="text-secondary">Copyright (c) 2019 - 2026 Andreas Merkle (web@blue-andi.de)</span><br />
+                <span class="text-secondary"><a href="https://github.com/BlueAndi/Pixelix/blob/master/LICENSE">MIT License</a></span>
+            </div>
+        </footer>
+
+        <!-- Bootstrap JS bundle -->
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.8/js/bootstrap.bundle.min.js"></script>
+        <script src="/js/bootstrap-fallback.js"></script>
+        <script>document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function(el){new bootstrap.Tooltip(el);});</script>
+        <!-- Pixelix menu -->
+        <script src="/js/app-menu.js"></script>
+        <!-- Pixelix utilities -->
+        <script src="/js/app-api.js"></script>
+        <!-- Pixelix REST API -->
+
+        <script>
+
+            const restClient = new pixelix.rest.Client();
+
+            function enableUI() {
+                utils.enableForm("myForm", true);
+            }
+
+            function disableUI() {
+                utils.enableForm("myForm", false);
+            }
+
+            async function request(method, topic, parameter) {
+                return utils.makeRequest({
+                    method: method,
+                    url: restClient.getBaseUri() + "/alarmService/" + topic,
+                    isJsonResponse: true,
+                    parameter: parameter
+                });
+            }
+
+            async function run(action, isSilent) {
+                disableUI();
+
+                try {
+                    await action();
+
+                    if (true !== isSilent) {
+                        alert("Ok.");
+                    }
+                } catch (rsp) {
+                    alert("Failed: " + utils.getErrorMsg(rsp));
+                } finally {
+                    enableUI();
+                }
+            }
+
+            function load() {
+                return run(async () => {
+                    const rsp = await request("GET", "config");
+
+                    document.getElementById("melody").value = rsp.data.melody;
+                    document.getElementById("volume").value = rsp.data.volume;
+                }, true);
+            }
+
+            function save() {
+                return run(() => request("POST", "config", {
+                    melody: document.getElementById("melody").value,
+                    volume: document.getElementById("volume").value
+                }));
+            }
+
+            function testAlarm() {
+                return run(() => request("POST", "alarm", {
+                    state: "on",
+                    melody: document.getElementById("melody").value,
+                    volume: document.getElementById("volume").value
+                }));
+            }
+
+            function stopAlarm() {
+                return run(() => request("POST", "alarm", {
+                    state: "off"
+                }));
+            }
+
+            document.addEventListener("DOMContentLoaded", () => {
+                menu.addSubMenu(menu.data, "Plugins", pluginSubMenu);
+                menu.addSubMenu(menu.data, "Services", serviceSubMenu);
+                menu.create("menu", menu.data);
+
+                document.getElementById("myForm").addEventListener("submit", (event) => {
+                    event.preventDefault();
+                    save();
+                });
+                document.getElementById("testButton").addEventListener("click", testAlarm);
+                document.getElementById("stopButton").addEventListener("click", stopAlarm);
+
+                load();
+            });
+        </script>
+    </body>
+</html>
