@@ -2,6 +2,7 @@
 .claude/settings.local.json
 .claude/worktrees/
 .superpowers/
+doc/superpowers/
 __pycache__
 .DS_Store
 .pio
