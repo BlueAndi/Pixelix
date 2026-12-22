@@ -9,12 +9,11 @@
 - [Purpose](#purpose)
 - [Scope](#scope)
 - [Context](#context)
-  - [Reference Hardware](#reference-hardware)
-- [Deployment](#deployment)
 - [Layers](#layers)
   - [Application Layer](#application-layer)
   - [Service Layer](#service-layer)
   - [Hardware Abstraction Layer](#hardware-abstraction-layer)
+- [Platforms](#platforms)
 - [Services](#services)
   - [Service Interface And Facade](#service-interface-and-facade)
   - [Service Lifecycle](#service-lifecycle)
@@ -60,45 +59,11 @@ Out of scope and covered elsewhere:
 
 ## Context
 
-PIXELIX is not a complete system on its own. It interacts with neighbour systems over physical and logical interfaces.
+PIXELIX is not a complete system on its own. It interacts with neighbour systems over physical and logical interfaces. The context is the same on every target: an ESP32 board, the Ulanzi TC002 and the native simulator. How PIXELIX is deployed on a target is described per platform family, see [Platforms](#platforms).
 
 ![context-diagram](./svg/context.svg)
 
 PIXELIX **provides** the local HMI (display and buttons), the web UI, the REST API and the WebSocket interface. It acts as a **client** towards the WiFi access point, the MQTT broker and any internet service a plugin pulls its data from.
-
-### Reference Hardware
-
-The diagram below shows the hardware of the original design. Many more boards are supported; the display driver and the pin assignment are selected at build time.
-
-![system-diagram](./svg/system.svg)
-
-## Deployment
-
-PIXELIX runs on dual-core ESP32 variants. A FreeRTOS task is modeled as an artifact deployed in the execution environment that schedules it.
-
-![deployment-diagram](./svg/deployment.svg)
-
-| Task name            | Core        | Description                                                                                                                                                                                                                                              |
-| -------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| arduinoEvents        | APP_CPU     | WiFi handling, see details in Arduino framework WiFiGeneric.cpp                                                                                                                                                                                          |
-| async_tcp            | PRO_CPU     | AsyncTCPSock library uses the task to interact with the LwIP TCP/IP stack and the application.                                                                                                                                                           |
-| AudioDrvTask         | PRO_CPU     | The audio driver receives the I2S samples via DMA and notifies its observers. It runs on the other core for load sharing.                                                                                                                                |
-| buttonTask           | APP_CPU     | The task is triggered by a hardware button and provides its status.                                                                                                                                                                                      |
-| esp_timer            | PRO_CPU     | [High resolution timer](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/system/esp_timer.html#high-resolution-timer) task, which calls the timer callbacks.                                                                    |
-| eventTask            | PRO_CPU     | Internal [event loop library](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/system/esp_event.html#event-loop-library) task of ESP-IDF. It dispatches posted system events (e.g. WiFi/TCP-IP) to registered handlers.         |
-| HttpSrvWork          | APP_CPU     | Worker task of the `HttpService`. It performs the blocking HTTPClient call, so the loop task is never blocked.                                                                                                                                           |
-| IDLE0                | PRO_CPU     | Idle task created for CPU 0. See [FreeRTOS applications](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/system/freertos.html#esp-idf-freertos-applications).                                                                  |
-| IDLE1                | APP_CPU     | Idle task created for CPU 1. See [FreeRTOS applications](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/system/freertos.html#esp-idf-freertos-applications).                                                                  |
-| ipc0                 | PRO_CPU     | IPC task created for CPU 0. IPC tasks are used to implement the Inter-Processor-Call feature. See [FreeRTOS applications](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/system/freertos.html#esp-idf-freertos-applications). |
-| ipc1                 | APP_CPU     | IPC task created for CPU 1. IPC tasks are used to implement the Inter-Processor-Call feature. See [FreeRTOS applications](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/system/freertos.html#esp-idf-freertos-applications). |
-| loopTask             | APP_CPU     | The standard Arduino loop task. It calls `setup()` once and periodically `loop()`. The system state machine and `Services::processAll()` run here.                                                                                                       |
-| mdns                 | PRO_CPU     | mDNS (multicast UDP) service.                                                                                                                                                                                                                            |
-| network_event        | APP_CPU     | The task processes system events, e.g. WiFi and TCP/IP events. See [event loop library](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/system/esp_event.html#event-loop-library) for more information.                        |
-| processTask          | APP_CPU     | The DisplayMgr processes the plugins in this task.                                                                                                                                                                                                       |
-| tiT                  | PRO_CPU     | The LwIP TCP/IP stack task.                                                                                                                                                                                                                              |
-| Tmr Svc              | PRO_CPU     | FreeRTOS timer service.                                                                                                                                                                                                                                  |
-| updateTask           | no-affinity | The DisplayMgr updates the physical display there.                                                                                                                                                                                                       |
-| wifi                 | PRO_CPU     | WiFi handling.                                                                                                                                                                                                                                           |
 
 ## Layers
 
@@ -110,7 +75,7 @@ A layer may only use the layers below it. There is no upward dependency.
 | ----- | -------- | -------------- |
 | Application | `src/` | System state machine, display manager, plugin manager, button handling, web frontend |
 | Service | `lib/*Service/`, `lib/BaseGfx`, `lib/YAGfx`, `lib/YAWidgets`, `lib/Views`, `lib/FadeEffects`, `lib/Fonts` | Reusable functionality, controlled by the application |
-| HAL | `lib/Hal*/`, `src/Hal/` | MCU and board specific peripherals |
+| HAL | `lib/Hal*/`, `lib/*Native/`, `lib/Tc002*/`, `src/Hal/` | Platform and board specific peripherals, one platform per build |
 | General | `lib/Utilities`, `lib/Os`, `lib/Common`, `lib/Logging` | Utilities and OS abstractions, usable by every layer |
 
 ### Application Layer
@@ -127,9 +92,25 @@ The three components in the `Generated` package are produced by the build script
 
 ### Hardware Abstraction Layer
 
-The board owns the common ESP32 drivers and exactly one display driver, which is selected at build time by the board environment in [platformio.ini](../../platformio.ini) and [config/display.ini](../../config/display.ini).
+The application and the services use the hardware only through the interfaces in `lib/HalInterface`. Every platform realizes them with its own libraries: the ESP32 families, the Ulanzi TC002 (Linux) and the native simulator. Exactly one platform is compiled into a build; it is selected by the environment in [platformio.ini](../../platformio.ini) together with [config/board.ini](../../config/board.ini) and [config/display.ini](../../config/display.ini). The drivers of a platform are described in its family document, see [Platforms](#platforms).
 
 ![hal-layer](./svg/hal_layer.svg)
+
+## Platforms
+
+The application, the services and the plugins are the same sources on every target. What differs per target is the HAL column, the feature profile (which services and plugins are compiled in, see `config/config*.ini`), the execution environment and the way PIXELIX is started and updated. The targets are grouped into platform families; each family has its own document with deployment, static view, startup and update, characteristics and optimisation notes.
+
+| Family | Document | Environments | Characteristic |
+| ------ | -------- | ------------ | -------------- |
+| ESP32 4 MB | [esp32-4mb.md](platforms/esp32-4mb.md) | `az-delivery-devkit-v4-LED-32x8`, `esp32doit-devkit-v1-LED-32x8`, `esp32doit-devkit-v1-HUB75-64x64`, `esp32-nodemcu-LED-32x8` | Flash and RAM are the limit, profiles `small` / `tiny` |
+| ESP32 8/16 MB | [esp32-large-flash.md](platforms/esp32-large-flash.md) | `adafruit_feather_esp32_v2-LED-32x8`, `lilygo-ttgo-t-display-TFT-32x8`, `m5stack_core-TFT-32x8` | Enough flash, internal RAM is the limit, profile `normal` |
+| ESP32-S3 | [esp32-s3.md](platforms/esp32-s3.md) | `adafruit_matrixportal_s3-HUB75-64x64[-makapix]`, `esp32-s3-devkitc-1-n16r8v-LED-32x8`, `esp32-s3-devkitc-1-n16r8v-LED-32x16`, `lilygo-t-display-s3-TFT-32x8`, `lilygo-t-display-s3-TFT-64x16[-makapix]` | PSRAM on most boards, Makapix variants |
+| ESP32-S2 | [esp32-s2.md](platforms/esp32-s2.md) | `wemos_lolin_s2_mini-LED-32x8` | Single core, no I2S audio |
+| Ulanzi TC001 | [ulanzi-tc001.md](platforms/ulanzi-tc001.md) | `ulanzi-tc001-LED-32x8` | ESP32 4 MB product with battery and buzzer |
+| Ulanzi TC002 | [ulanzi-tc002.md](platforms/ulanzi-tc002.md) | `ulanzi-tc002-LED-52x16` | Linux program with supervisor and web update with rollback |
+| Native simulator | [native.md](platforms/native.md) | `native`, `native-LED-32x16`, `native-LED-52x16`, `native-LED-64x64` | Windows / Linux host, SDL3 window |
+
+The ESP32 families and the Ulanzi TC001 share the boot chain, the update path over the PixelixUpdater, the partition table structure and the FreeRTOS task model. They are described once in [esp32-common.md](platforms/esp32-common.md).
 
 ## Services
 
