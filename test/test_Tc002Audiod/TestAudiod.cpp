@@ -66,6 +66,8 @@ static void testPhaseResetsOnNewFrequency();
 static void testDutyCycleZeroIsSilent();
 static void testFrequencyAboveNyquistIsSilent();
 
+extern void runAudiodStartPolicyTests();
+
 
 /******************************************************************************
  * Local Variables
@@ -114,6 +116,8 @@ extern int main(int argc, char** argv)
     RUN_TEST(testPhaseResetsOnNewFrequency);
     RUN_TEST(testDutyCycleZeroIsSilent);
     RUN_TEST(testFrequencyAboveNyquistIsSilent);
+
+    runAudiodStartPolicyTests();
 
     return UNITY_END();
 }
