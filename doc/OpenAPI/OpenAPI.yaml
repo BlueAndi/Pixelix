@@ -3201,7 +3201,7 @@ paths:
             minimum: 0
             maximum: 10
           required: false
-          description: Default volume [0; 10].
+          description: Default volume [0; 10], built-in 6.
       responses:
         "200":
           description: Ok

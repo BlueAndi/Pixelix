@@ -136,11 +136,12 @@ public:
 
 private:
 
-    static const char*     FILE_NAME;      /**< File name of the alarm settings. */
-    static const char*     ENTITY_ID;      /**< Entity id of the topics. */
-    static const char*     TOPIC_ALARM;    /**< Topic to raise and stop an alarm. */
-    static const char*     TOPIC_CONFIG;   /**< Topic of the alarm settings. */
-    static const char*     DEFAULT_MELODY; /**< Built-in default melody. */
+    static const char*     FILE_NAME;           /**< File name of the alarm settings. */
+    static const char*     ENTITY_ID;           /**< Entity id of the topics. */
+    static const char*     TOPIC_ALARM;         /**< Topic to raise and stop an alarm. */
+    static const char*     TOPIC_CONFIG;        /**< Topic of the alarm settings. */
+    static const char*     DEFAULT_MELODY;      /**< Built-in default melody. */
+    static const uint8_t   DEFAULT_VOLUME = 6U; /**< Built-in default volume. */
 
     String                 m_deviceId;         /**< Device id. */
     AlarmCtrl              m_ctrl;             /**< Decides when the melody is played again. */
