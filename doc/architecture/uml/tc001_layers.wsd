@@ -1,0 +1,83 @@
+@startuml tc001_layers
+
+title Ulanzi TC001: Static View
+
+' Package and component diagram (UML 2.5.1, 12.2 and 11.6). The common layers
+' are collapsed packages. A realization is a dashed line with a hollow
+' triangle, usage a dependency with the <<use>> keyword. The library of a
+' component is given in brackets.
+
+skinparam nodesep 25
+skinparam ranksep 45
+
+package "Application" as app {
+    component "StateMachine, DisplayMgr,\nPluginMgr, Web, Generated" as appContent
+}
+package "Services" as services {
+    component "Services of the\nfeature profile" as servicesContent
+}
+package "Plugins" as plugins {
+    component "Plugins of the\nfeature profile" as pluginsContent
+}
+package "Graphics" as gfx {
+    component "YAGfx, YAWidgets,\nViews, FadeEffects" as gfxContent
+}
+package "General" as general {
+    component "Utilities, Os,\nCommon, Logging" as generalContent
+}
+
+app ..> services : <<use>>
+app ..> plugins : <<use>>
+plugins ..> services : <<use>>
+plugins ..> gfx : <<use>>
+app ..> gfx : <<use>>
+services ..> general : <<use>>
+
+package "HalInterface" as halIf {
+    interface "IBoard" as iBoard
+    interface "IDisplayDrv" as iDisplayDrv
+    interface "IButtonDrv" as iButtonDrv
+    interface "IBuzzerDrv" as iBuzzerDrv
+    interface "ILedDrv" as iLedDrv
+    interface "ISystemDrv" as iSystemDrv
+}
+
+app ..> halIf : <<use>>
+services ..> halIf : <<use>>
+
+package "HAL Ulanzi TC001" as hal {
+    component "Board, DisplayDrv\n[HalLedMatrix]" as board
+    component "ButtonDrv, BuzzerDrv,\nSystemDrv, ClockDrv (DS1307)\n[HalEsp32]" as drivers
+    component "LedDrv\n[HalCommon]" as ledDrv
+    component "SensorLdr, SensorBattery,\nSensorSht3X, ...\n[Sensors]" as sensors
+}
+
+package "Platform libraries" as platform {
+    component "NeoPixelBus" as neoPixelBus
+    component "Arduino-ESP32,\nESP-IDF, FreeRTOS" as framework
+}
+
+board .up.|> iBoard
+board .up.|> iDisplayDrv
+board ..> neoPixelBus : <<use>>
+drivers .up.|> iButtonDrv
+drivers .up.|> iBuzzerDrv
+drivers .up.|> iSystemDrv
+drivers ..> framework : <<use>>
+ledDrv .up.|> iLedDrv
+ledDrv ..> framework : <<use>>
+sensors ..> framework : <<use>>
+app ..> sensors : <<use>>
+
+note as note_ulanziTC001
+    Feature profile **ulanziTC001** (config/configUlanziTC001.ini):
+    SettingsService, MqttService, TopicHandlerService, FileMgrService,
+    RestService, MelodyService, AlarmService, TimerService, HttpService;
+    topic handlers RestApiTopicHandler, MqttApiTopicHandler
+    10 plugins: Battery, Countdown, DateTime, GrabViaRest, IconText,
+    MultiIcon, OpenMeteo, Sunrise, SysMsg, TempHumid
+end note
+note_ulanziTC001 .. services
+note_ulanziTC001 .. plugins
+
+@enduml
