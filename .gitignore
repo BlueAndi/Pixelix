@@ -27,3 +27,4 @@ doc/doxygen/doxygen_warnings.txt
 firmware.map
 out
 src/Generated/
+lib/HalTc002/src/Generated/
