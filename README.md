@@ -23,6 +23,9 @@ ___
 
 - [What Is PIXELIX?](#what-is-pixelix)
 - [What Can It Do?](#what-can-it-do)
+  - [Display examples](#display-examples)
+  - [See PIXELIX in action](#see-pixelix-in-action)
+  - [Develop with the native environment](#develop-with-the-native-environment)
 - [Get Started](#get-started)
 - [Supported Development Boards](#supported-development-boards)
 - [Installation](#installation)
@@ -33,7 +36,14 @@ ___
   - [Verify The Installation](#verify-the-installation)
   - [Update A Running PIXELIX](#update-a-running-pixelix)
 - [Very First Startup](#very-first-startup)
+  - [Variant 1: Configure WiFi station SSID and passphrase using a browser](#variant-1-configure-wifi-station-ssid-and-passphrase-using-a-browser)
+  - [Variant 2: Configure WiFi station SSID and passphrase using a serial terminal](#variant-2-configure-wifi-station-ssid-and-passphrase-using-a-serial-terminal)
+  - [PIXELIX Is Ready](#pixelix-is-ready)
 - [User Interface](#user-interface)
+  - [One button control](#one-button-control)
+  - [Two button control (LILYGO® T-Display ESP32-S3)](#two-button-control-lilygo-t-display-esp32-s3)
+  - [Three button control (Ulanzi TC001, Ulanzi TC002)](#three-button-control-ulanzi-tc001-ulanzi-tc002)
+  - [Remote button](#remote-button)
 - [Integrations And Help](#integrations-and-help)
 - [FAQ](#faq)
 - [Used Libraries](#used-libraries)
@@ -60,20 +70,20 @@ content without changing the user interface.
 - Configure display slots, brightness, and plugins in the web interface.
 - Integrate with Home Assistant using MQTT discovery, the custom integration,
   or REST.
-- Run on supported ESP32 boards with LED matrices or selected TFT displays.
+- Run on supported ESP32 boards with LED matrices or selected TFT displays, on the Ulanzi TC001 and TC002 smart pixel clock.
 
 ### Display examples
 
-| Time and date | Date display | Icon and text |
-| --- | --- | --- |
+| Time and date                                                                       | Date display                                                                       | Icon and text                                                                      |
+| ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | ![Time and date on a PIXELIX display](./lib/DateTimePlugin/web/DateTimePlugin1.jpg) | ![Date display on a PIXELIX display](./lib/DateTimePlugin/web/DateTimePlugin2.jpg) | ![Icon and text on a PIXELIX display](./lib/IconTextPlugin/web/IconTextPlugin.jpg) |
 
-| Sensor display | Wi-Fi status | OpenMeteoPlugin |
-| --- | --- | --- |
+| Sensor display                                                                                             | Wi-Fi status                                                                          | OpenMeteoPlugin                                                                                        |
+| ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | ![Icon, text, and sensor values on a PIXELIX display](./lib/IconTextLampPlugin/web/IconTextLampPlugin.jpg) | ![Wi-Fi status on a PIXELIX display](./lib/WifiStatusPlugin/web/WifiStatusPlugin.jpg) | ![Weather forecast from OpenMeteo on a PIXELIX display](./lib/OpenMeteoPlugin/web/OpenMeteoPlugin.jpg) |
 
-| Sound reactive | Fire effect | Game of Life |
-| --- | --- | --- |
+| Sound reactive                                                                                         | Fire effect                                                              | Game of Life                                                                                    |
+| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
 | ![Sound reactive spectrum on a PIXELIX display](./lib/SoundReactivePlugin/web/SoundReactivePlugin.jpg) | ![Fire effect on a PIXELIX display](./lib/FirePlugin/web/FirePlugin.jpg) | ![Game of Life animation on a PIXELIX display](./lib/GameOfLifePlugin/web/GameOfLifePlugin.jpg) |
 
 ### See PIXELIX in action
@@ -97,12 +107,12 @@ then build the native environment with `platformio run --environment native`.
 
 There is one simulator environment per layout resolution:
 
-| Environment | Resolution |
-| --- | --- |
-| `native` | 32x8 |
-| `native-LED-32x16` | 32x16 |
-| `native-LED-52x16` | 52x16 |
-| `native-LED-64x64` | 64x64 |
+| Environment        | Resolution |
+| ------------------ | ---------- |
+| `native`           | 32x8       |
+| `native-LED-32x16` | 32x16      |
+| `native-LED-52x16` | 52x16      |
+| `native-LED-64x64` | 64x64      |
 
 Only `native` runs in CI.
 
@@ -123,9 +133,16 @@ displays. The [board guide](./doc/boards/README.md) lists supported
 combinations and pin connections. The [sensor guide](./doc/SENSORS.md) covers
 compatible sensors and wiring.
 
-The [Ulanzi TC001](https://www.ulanzi.com/products/ulanzi-pixel-smart-clock-2882)
+The [Ulanzi TC001 smart pixel clock (32x8)](https://www.ulanzi.com/products/ulanzi-pixel-smart-clock-2882)
 is a ready-to-use option. For a custom build, 8 MB of flash or more and a
 dual-core ESP32 are recommended; PSRAM enables additional image formats.
+
+The [Ulanzi TC002 smart pixel clock (52x16)](https://www.ulanzi.com/products/tc002-pixbar-smart-pixel-clock-ii) is supported experimentally. It
+has no ESP32: PIXELIX runs as a Linux application on the clock in place of the
+Ulanzi app and is installed from the browser, see
+[Install On The Ulanzi TC002](#install-on-the-ulanzi-tc002). Audio, battery and
+microphone are not supported yet. Details are in the
+[Ulanzi TC002 guide](./doc/boards/ulanzi-tc002/README.md).
 
 > **Power safety:** Do not power both the development board and LED matrix
 > through USB. High LED current can damage the board. Use a suitably rated
@@ -269,7 +286,7 @@ Pixelix can be controlled with buttons. Most of the development boards are suppo
   - 3 short pulses: IP address is shown.
   - Long pressed: Increases the display brightness until maximum.
 
-### Three button control (Ulanzi TC001)
+### Three button control (Ulanzi TC001, Ulanzi TC002)
 
 - Left button:
   - 1 short pulses: Activates the previous slot.
@@ -281,6 +298,9 @@ Pixelix can be controlled with buttons. Most of the development boards are suppo
 - Right button
   - 1 short pulse: Activates the next slot.
   - Long pressed: Increases the display brightness until maximum.
+- Knob (Ulanzi TC002 only):
+  - Turn one step left or right: Like a short pulse of the left or right button.
+  - Push: Like the Ok button.
 
 ### Remote button
 
