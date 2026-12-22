@@ -2,7 +2,7 @@
 
 Pixelix runs on the Ulanzi TC002 (52x16 LED matrix) and takes the place of the Ulanzi app. The first part of this page is for owners of a TC002, the second part ("Developer documentation") for developers.
 
-Experimental: the port is not finished (no audio, battery or microphone yet).
+Experimental: the port is not finished (no battery or microphone yet).
 
 **Status of this guide:** the browser installer was run on a real TC002 (Chrome on Windows 11, 2026-12-21). What is still marked "(not yet verified on a device)" was not run on a device (the Zadig steps).
 
@@ -98,6 +98,19 @@ Every fact carries one confidence tag:
 - `verified in source code`: read in publicly available source code for the TC002 (run on a device by its authors, not by us).
 - `stated in docs`: written in publicly available documentation for the TC002, not backed by code we read.
 - `unverified`: derived or constructed by us from the above, not observed anywhere.
+
+## Speaker (verified on a device, 2026-12-22)
+
+The TC002 has no buzzer but a speaker (`SP01`) at the audio block of the SSD210. The melody service plays its RTTTL melodies through it. Design: [2026-12-22-ulanzi-tc002-speaker-design.md](../../superpowers/specs/2026-12-22-ulanzi-tc002-speaker-design.md).
+
+- **Audio helper:** the vendor library `/lib/libmi_ao.so` needs the glibc 2.30 of the device, Pixelix is a static musl executable. Therefore the small helper `pixelix-audiod` (`lib/Tc002Audiod`, about 10 KB, built by `scripts/build_tc002_audiod.py` with Zig for `arm-linux-gnueabihf.2.30`) is embedded into `program`. At boot the buzzer driver (`lib/HalTc002/src/AudiodClient.*`) writes it to `/tmp/pixelix/pixelix-audiod` and starts it with one end of a `SOCK_SEQPACKET` socket pair (`--fd 3`). The helper reports ready (`RDY1`) and plays one 8-byte command per tone change (`lib/Tc002Core/src/AudiodProtocol.h`). A helper which exits after ready is restarted on the next tone; a failed start waits 10 s, after 3 failed starts in a row the speaker stays silent until Pixelix restarts. For a manual check: `/tmp/pixelix/pixelix-audiod --selftest` plays 440 Hz for 0.5 s (stop Pixelix first, the audio output has one user).
+- **Libraries:** load `libcam_os_wrapper.so` and `libmi_sys.so` with `RTLD_NOW | RTLD_GLOBAL` before `libmi_ao.so`; it does not list them as dependencies. There are no public MI_AO headers, the call sequence and the layouts were taken from the vendor's `media::SoundDevice` in `/lib/libzkmedia.so`.
+- **Call sequence:** `MI_SYS_Init()`, `MI_AO_SetPubAttr(0, attr)`, `MI_AO_Enable(0)`, `MI_AO_EnableChn(0, 0)`, `MI_AO_SetMute(0, 0, 0)`, `MI_AO_SetVolume(0, 0, dB, 0)`, then `MI_AO_SendFrame(0, 0, &frame, -1)` (`0xA005200D`: buffer full, retry). Exit: `MI_AO_DisableChn(0, 0)`, `MI_AO_Disable(0)`.
+- **Layouts:** `attr` is 13 × `uint32_t`: `[0]` sample rate in Hz (48000), `[4]` frame count (4), `[5]` points per frame (256), `[7]` channel count (1), the rest 0 (16 bit, master mode, mono). `frame` is 0x120 bytes, zeroed, PCM pointer at 0x08, byte length at 0x54. `MI_AO_QueryChnStat(0, 0, &state)`: 3 × `uint32_t` total, free and busy (queued) bytes.
+- **Latency:** the driver queues 64 KiB (about 0.68 s) before `MI_AO_SendFrame` blocks, and `MI_AO_Disable` discards the queue. The helper therefore sends a frame only while at most 9600 bytes (100 ms) are queued, feeds silence continuously while no tone plays (keeps the rhythm exact) and waits until the queue is empty before it disables the output. A test program which exits right after its tone stays silent.
+- **Amplifier:** GPIO 9, active high (device tree `soc/sound/amp-gpio = <9 1 9 1>`), driven through sysfs. The audio driver does not switch it. The helper switches it on after `MI_AO_Enable` and keeps it on while it runs; no hiss is audible.
+- **Loudness:** full volume (RTTTL volume 10) is a square wave of amplitude 12000 at −6 dB, calibrated by ear. Lower volumes scale the amplitude linearly. The helper needs about 3 % CPU.
+- **REST:** the API uses digest authentication. curl needs `--digest`, and a melody in the query string must be URL-encoded (`:`, `,`, `=`), otherwise the request is rejected with 401.
 
 ## Researched facts (not yet verified on a device)
 
