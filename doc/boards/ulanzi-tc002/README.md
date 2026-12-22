@@ -101,7 +101,7 @@ Every fact carries one confidence tag:
 
 ## Speaker (verified on a device, 2026-12-22)
 
-The TC002 has no buzzer but a speaker (`SP01`) at the audio block of the SSD210. The melody service plays its RTTTL melodies through it. Design: [2026-12-22-ulanzi-tc002-speaker-design.md](../../superpowers/specs/2026-12-22-ulanzi-tc002-speaker-design.md).
+The TC002 has no buzzer but a speaker (`SP01`) at the audio block of the SSD210. The melody service plays its RTTTL melodies through it.
 
 - **Audio helper:** the vendor library `/lib/libmi_ao.so` needs the glibc 2.30 of the device, Pixelix is a static musl executable. Therefore the small helper `pixelix-audiod` (`lib/Tc002Audiod`, about 10 KB, built by `scripts/build_tc002_audiod.py` with Zig for `arm-linux-gnueabihf.2.30`) is embedded into `program`. At boot the buzzer driver (`lib/HalTc002/src/AudiodClient.*`) writes it to `/tmp/pixelix/pixelix-audiod` and starts it with one end of a `SOCK_SEQPACKET` socket pair (`--fd 3`). The helper reports ready (`RDY1`) and plays one 8-byte command per tone change (`lib/Tc002Core/src/AudiodProtocol.h`). A helper which exits after ready is restarted on the next tone; a failed start waits 10 s, after 3 failed starts in a row the speaker stays silent until Pixelix restarts. For a manual check: `/tmp/pixelix/pixelix-audiod --selftest` plays 440 Hz for 0.5 s (stop Pixelix first, the audio output has one user).
 - **Libraries:** load `libcam_os_wrapper.so` and `libmi_sys.so` with `RTLD_NOW | RTLD_GLOBAL` before `libmi_ao.so`; it does not list them as dependencies. There are no public MI_AO headers, the call sequence and the layouts were taken from the vendor's `media::SoundDevice` in `/lib/libzkmedia.so`.

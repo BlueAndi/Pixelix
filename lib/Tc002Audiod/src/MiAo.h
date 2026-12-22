@@ -32,7 +32,7 @@
  * There are no public headers of the MI_AO API. The call sequence and the
  * layouts of the attribute and the frame structure were taken from the
  * vendor's media::SoundDevice in /lib/libzkmedia.so of the device, see
- * doc/superpowers/specs/2026-12-22-ulanzi-tc002-speaker-design.md.
+ * doc/boards/ulanzi-tc002/README.md, section Speaker.
  *
  * @addtogroup HAL
  *
