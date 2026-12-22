@@ -29,8 +29,8 @@
  * @brief  Buzzer driver for the Ulanzi TC002
  * @author Andreas Merkle <web@blue-andi.de>
  *
- * The buzzer of the Ulanzi TC002 is not supported yet, therefore every tone is
- * silently dropped.
+ * The Ulanzi TC002 has no buzzer, but a speaker. Its tones are played by the
+ * audio helper pixelix-audiod, see AudiodClient.
  *
  * @addtogroup HAL
  *
@@ -50,6 +50,8 @@
 #include <stdint.h>
 #include <IBuzzerDrv.h>
 
+#include "AudiodClient.h"
+
 /******************************************************************************
  * Macros
  *****************************************************************************/
@@ -59,7 +61,10 @@
  *****************************************************************************/
 
 /**
- * Buzzer driver for the Ulanzi TC002, which does nothing.
+ * Buzzer driver for the Ulanzi TC002, which plays the tones through the speaker.
+ *
+ * Not thread safe: the melody service serializes the calls with its mutex,
+ * but they come from the main loop and from the web or MQTT context.
  */
 class BuzzerDrv : public IBuzzerDrv
 {
@@ -68,68 +73,54 @@ public:
     /**
      * Constructs the buzzer driver.
      */
-    BuzzerDrv() :
-        IBuzzerDrv()
-    {
-    }
+    BuzzerDrv();
 
     /**
      * Destroys the buzzer driver.
      */
-    virtual ~BuzzerDrv()
-    {
-    }
+    virtual ~BuzzerDrv();
 
     /**
-     * Initialize the buzzer driver.
+     * Initialize the buzzer driver: start the audio helper, so it is ready
+     * before the first tone.
      *
-     * @param[in] buzzerOut Pin of the buzzer. Unused.
+     * @param[in] buzzerOut Pin of the buzzer. Unused, the TC002 has none.
      */
-    void init(const DOutPin& buzzerOut) final
-    {
-        (void)buzzerOut;
-    }
+    void init(const DOutPin& buzzerOut) final;
 
     /**
-     * Stop the buzzer.
+     * Stop the tone.
      */
-    void stop() final
-    {
-    }
+    void stop() final;
 
     /**
-     * Play a tone with the given frequency.
+     * Play a tone with the given frequency and the last duty cycle.
      *
-     * @param[in] freq  Frequency in Hz. Unused.
+     * @param[in] freq  Frequency in Hz
      */
-    void play(uint32_t freq) final
-    {
-        (void)freq;
-    }
+    void play(uint32_t freq) final;
 
     /**
      * Play a tone with the given frequency and duty cycle.
      *
-     * @param[in] freq  Frequency in Hz. Unused.
-     * @param[in] dc    Duty cycle in digits [0; 1023]. Unused.
+     * @param[in] freq  Frequency in Hz
+     * @param[in] dc    Duty cycle in digits [0; 1023], the full volume is
+     *                  reached at AudiodProtocol::MAX_DUTY_CYCLE.
      */
-    void play(uint32_t freq, uint16_t dc) final
-    {
-        (void)freq;
-        (void)dc;
-    }
+    void play(uint32_t freq, uint16_t dc) final;
 
     /**
-     * Change the duty cycle of the currently played tone.
+     * Change the duty cycle of the current tone.
      *
-     * @param[in] dc    Duty cycle in digits [0; 1023]. Unused.
+     * @param[in] dc    Duty cycle in digits [0; 1023]
      */
-    void changeDutyCycle(uint16_t dc) final
-    {
-        (void)dc;
-    }
+    void changeDutyCycle(uint16_t dc) final;
 
 private:
+
+    AudiodClient m_client;    /**< Client of the audio helper. */
+    uint32_t     m_frequency; /**< Frequency of the current tone in Hz, 0 means silence. */
+    uint16_t     m_dutyCycle; /**< Last duty cycle in digits. */
 
     BuzzerDrv(const BuzzerDrv& drv);
     BuzzerDrv& operator=(const BuzzerDrv& drv);
