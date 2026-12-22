@@ -1,0 +1,53 @@
+@startuml native_startup_update
+
+title Native Simulator: Startup And Update
+
+' Activity diagram, the swimlanes are activity partitions (UML 2.5.1, 15.6.4).
+' On the host there is no bootloader, no partition and no updater: Pixelix is
+' a process, a restart ends it.
+
+|Developer / user|
+start
+if (Started from?) then ([PlatformIO build])
+    :platformio run --environment <env>;
+    :deploy_native_fs.py copies data/
+    into .pio/build/<env>/fs
+    (runtime files are kept);
+else ([release archive])
+    :Extract the release archive,
+    run start.sh / start.cmd;
+endif
+:Start pixelix --work-dir <directory>;
+
+|Pixelix (process)|
+:System startup;
+note right
+    Call behaviour action: the activity of
+    the startup diagram in the architecture
+    README (System Startup).
+end note
+:Open the SDL3 window
+(LED grid and buttons);
+:Run: web interface on http://localhost:8080,
+REST, MQTT (plain);
+
+if (Switch to the updater requested?) then ([yes])
+    :RestartMgr finds no factory partition:
+    the request is answered with an error;
+    note right
+        esp_partition_find_first() returns
+        nullptr on the host (HalNative).
+    end note
+else ([no])
+endif
+
+:End by a restart request
+(SystemDrv::reset(): quick_exit(0)),
+by closing the window or by a signal;
+
+|Developer / user|
+:Update: build again, or replace the extracted
+release directory (back up its runtime files first);
+stop
+
+@enduml
