@@ -139,13 +139,13 @@ If a rule signals, it triggers `DisplayMgr::displayOn()`, `DisplayMgr::displayOf
 
 ## Topic Model Reference
 
-The two diagrams below are mind maps, not UML. They document the topic model and the MQTT namespace as a reference.
+The two class diagrams below document the topic model with its REST and MQTT access and the MQTT topic namespace as a reference.
 
 See also [../MQTT.md](../MQTT.md) for the API documentation and [../HOMEASSISTANT.md](../HOMEASSISTANT.md) for the Home Assistant discovery.
 
-![topic-handling-mindmap](./svg/topic_handling_mindmap.svg)
+![topic-model](./svg/topic_model.svg)
 
-![mqtt-mindmap](./svg/mqtt_mindmap.svg)
+![mqtt-topics](./svg/mqtt_topics.svg)
 
 ## Issues, Ideas And Bugs
 

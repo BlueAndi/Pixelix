@@ -1,151 +1,214 @@
-@startmindmap topic_handling_mindmap
+@startuml topic_model
 
-+[#lightgreen] Topic
+title Topic Model
 
-++ Access
+' Class diagram (UML 2.5.1, section 11.4) of the topic model and of the two
+' APIs which give access to the topics. Words in capitals in angle brackets
+' are placeholders.
 
-+++ REST API
+skinparam classAttributeIconSize 0
+hide empty members
+hide circle
 
-++++ Base URI: http://<HOSTNAME>/rest/api/v1
+' ---- Topic model ----
 
-++++ GET
-+++++ URL: <BASE-URI>/[<ENTITY-ID>/]<TOPIC>
-++++++ Examples
-+++++++ <BASE-URI>/display/plugin/myPlugin/text
-
-++++ POST
-+++++ URL: <BASE-URI>/[<ENTITY-ID>/]<TOPIC>
-++++++ Examples
-+++++++ <BASE-URI>/restart
-+++++++ <BASE-URI>/display/plugin/myPlugin/text
-
-+++++ Parameters via HTTP arguments
-******: key=value __converts to__
-<code>
-{
-    "key": "value"
+class "Topic" as topic {
+    path : String
 }
-</code>;
-******: key.sub=value __converts to__
-<code>
-{
-    "key": {
-        "sub": "value"
+note top of topic
+    A plugin deals only with topics
+    and doesn't know about REST or MQTT.
+end note
+
+class "Device" as device {
+    DEVICE-ID : String = HOSTNAME {readOnly}
+    HOSTNAME : String {id}
+}
+note left of device
+    Device identification (DEVICE-ID)
+    is the unique hostname (HOSTNAME).
+end note
+
+abstract class "Entity" as entity {
+    ENTITY-ID : String {id}
+}
+note left of entity
+    Entity identification (ENTITY-ID).
+end note
+
+class "Plugin" as pluginEntity {
+    ENTITY-ID = "display/plugin/<PLUGIN-ALIAS>"
+    PLUGIN-UID : Integer {readOnly}
+    PLUGIN-ALIAS : String
+}
+note bottom of pluginEntity
+    Plugin identification:
+    the unique plugin ID (PLUGIN-UID) is assigned at instance creation,
+    the unique plugin alias (PLUGIN-ALIAS) is assigned by the user.
+end note
+
+class "Sensor" as sensorEntity {
+    ENTITY-ID = "sensors/<SENSOR-CHANNEL-ID>"
+    SENSOR-CHANNEL-ID : Integer
+}
+note bottom of sensorEntity
+    Sensor/channel identification:
+    the provided sensor/channel information is part of an array.
+    The array index is the <SENSOR-CHANNEL-ID>.
+end note
+
+device "1" *-- "0..*" entity
+device "1" *-- "0..*" topic : device topics >
+entity "1" *-- "1..*" topic : entity topics >
+entity <|-- pluginEntity
+entity <|-- sensorEntity
+
+' ---- REST API ----
+
+class "REST API" as restApi {
+    baseUri : String = "http://<HOSTNAME>/rest/api/v1"
+    url : String = "<BASE-URI>/[<ENTITY-ID>/]<TOPIC>"
+    + GET(in url : String) : Response
+    + POST(in url : String, in arguments : String [0..*], in body : String [0..1]) : Response
+}
+note top of restApi
+    GET example:
+    <BASE-URI>/display/plugin/myPlugin/text
+
+    POST examples:
+    <BASE-URI>/restart
+    <BASE-URI>/display/plugin/myPlugin/text
+
+    A file is BASE64 encoded and provided in the HTTP body.
+end note
+
+note right of restApi
+    POST parameters via HTTP arguments convert to JSON:
+    <code>
+    key=value          -> { "key": "value" }
+    key.sub=value      -> { "key": { "sub": "value" } }
+    key._0_=value      -> { "key": [ "value" ] }
+    key._0_.sub=value  -> { "key": [ { "sub": "value" } ] }
+    </code>
+end note
+
+class "Response" as restResponse {
+    data : JSON
+    status : ResponseStatus
+}
+note bottom of restResponse
+    General response, e.g.
+    <code>
+    {
+        "data": {},
+        "status": "ok"
     }
+    </code>
+    The data element contains the request specific information.
+end note
+
+enum "ResponseStatus" as responseStatus {
+    ok
+    error
 }
-</code>;
-******: key._0_=value __converts to__
-<code>
-{
-    "key": [
-        "value"
-    ]
+
+restApi ..> restResponse : <<use>>
+restResponse ..> responseStatus : <<use>>
+restApi ..> topic : <<use>>
+
+' ---- MQTT API ----
+
+class "MQTT API" as mqttApi
+
+class "Status" as mqttStatus {
+    topic : String = "<HOSTNAME>/display/plugin/<PLUGIN-ALIAS>/<PLUGIN-TOPIC>/state"
+    sensorTopic : String = "<HOSTNAME>/sensors/<SENSOR-CHANNEL-ID>/<TOPIC>/state"
+    direction : String = "Pixelix to clients"
 }
-</code>;
-******: key._0_.sub=value __converts to__
-<code>
-{
-    "key": [{
-        "sub": "value"
-    }]
+
+class "Command" as mqttCommand {
+    topic : String = "<HOSTNAME>/display/plugin/<PLUGIN-ALIAS>/<PLUGIN-TOPIC>/set"
+    direction : String = "clients to Pixelix"
 }
-</code>;
 
-+++++ A file is BASE64 encoded and provided in HTTP body.
-
-++++ General response
-+++++ In case of successful request
-******:
-<code>
-{
-    "data": {},
-    "status": "ok"
+class "Availability" as mqttAvailability {
+    topic : String = "<HOSTNAME>/display/plugin/<PLUGIN-ALIAS>/<PLUGIN-TOPIC>/available"
+    direction : String = "Pixelix to clients"
+    payload : String = "online" or "offline"
 }
-</code>;
+note bottom of mqttAvailability
+    Skipped for the moment.
+    May be supported in future.
+end note
 
-+++++ In case of an error
-******:
-<code>
-{
-    "data": {},
-    "status": "error"
+mqttApi "1" *-down- "1" mqttStatus
+mqttApi "1" *-down- "1" mqttCommand
+mqttApi "1" *-down- "0..1" mqttAvailability
+mqttStatus -[hidden]down- mqttCommand
+mqttCommand -[hidden]down- mqttAvailability
+mqttApi ..> topic : <<use>>
+
+' ---- Home Assistant auto discovery ----
+
+class "Home Assistant auto discovery" as haDiscovery {
+    configTopic : String = "<HOMEASSISTANT-DISCOVERY-PREFIX>/<HOMEASSISTANT-COMPONENT>/<HOMEASSISTANT-NODE-ID>/<HOMEASSISTANT-OBJECT-ID>/config"
+    pluginConfigTopic : String = "<HOMEASSISTANT-DISCOVERY-PREFIX>/<HOMEASSISTANT-COMPONENT>/<HOSTNAME>/display_alias_<PLUGIN-ALIAS>_<TOPIC>/config"
+    HOMEASSISTANT-NODE-ID = DEVICE-ID with "/" and "." replaced by "_"
+    HOMEASSISTANT-OBJECT-ID = [ENTITY-ID/]TOPIC with "/" and "." replaced by "_"
+    HOMEASSISTANT-UNIQUE-ID = DEVICE-ID/[ENTITY-ID/]TOPIC
 }
-</code>;
-+++++ The data element contains the request specific information.
 
-+++ MQTT API
+note right of haDiscovery
+    Plugin topic config example:
+    <code>
+    {
+        "obj_id": "display_alias_myPlugin_text",
+        "uniq_id": "pixelix-6F1AD6B8/display_alias_myPlugin_text",
+        "dev": {
+            "ids": "B8:D6:1A:6F:F7:00",
+            "cu": "http://192.168.2.238",
+            "name": "pixelix-6F1AD6B8",
+            "mdl": "Pixelix",
+            "mf": "BlueAndi & Friends",
+            "sw": "v8.0.0:uc:lc:b",
+            "hw": "ulanzi-tc001-LED-32x8"
+        },
+        "o": {
+            "name": "Pixelix",
+            "url": "https://github.com/BlueAndi/Pixelix"
+        },
+        "name": "JustTextPlugin",
+        "ic": "mdi:form-textbox",
+        "cmd_tpl": "{\"text\": \"{{ value }}\" }",
+        "val_tpl": "{{ value_json.text }}",
+        "stat_t": "pixelix-6F1AD6B8/display/plugin/myPlugin/text/state",
+        "cmd_t": "pixelix-6F1AD6B8/display/plugin/myPlugin/text/set",
+        "avty_t": "pixelix-6F1AD6B8/status"
+    }
+    </code>
+end note
 
-++++ Homeassistant auto discovery
-+++++ General
-++++++ <HOMEASSISTANT-DISCOVERY-PREFIX>/<HOMEASSISTANT-COMPONENT>/<HOMEASSISTANT-NODE-ID>/<HOMEASSISTANT-OBJECT-ID>/config
-++++++ <HOMEASSISTANT-NODE-ID> = DEVICE-ID with "/" and "." replaced by "_"
-++++++ <HOMEASSISTANT-OBJECT-ID> = [ENTITY-ID/]TOPIC with "/" and "." replaced by "_"
-++++++ <HOMEASSISTANT-UNIQUE-ID> = DEVICE-ID/[ENTITY-ID/]TOPIC
-
-+++++ Plugin topic: <HOMEASSISTANT-DISCOVERY-PREFIX>/<HOMEASSISTANT-COMPONENT>/<HOSTNAME>/display_alias_<PLUGIN-ALIAS>_<TOPIC>/config
-*****:
-<code>
-{
-    "obj_id": "display_alias_myPlugin_text",
-    "uniq_id": "pixelix-6F1AD6B8/display_alias_myPlugin_text",
-    "dev": {
-        "ids": "B8:D6:1A:6F:F7:00",
-        "cu": "http://192.168.2.238",
-        "name": "pixelix-6F1AD6B8",
-        "mdl": "Pixelix",
-        "mf": "BlueAndi & Friends",
-        "sw": "v8.0.0:uc:lc:b",
-        "hw": "ulanzi-tc001-LED-32x8"
-    },
-    "o": {
-        "name": "Pixelix",
-        "url": "https://github.com/BlueAndi/Pixelix"
-    },
-    "name": "JustTextPlugin",
-    "ic": "mdi:form-textbox",
-    "cmd_tpl": "{\"text\": \"{{ value }}\" }",
-    "val_tpl": "{{ value_json.text }}",
-    "stat_t": "pixelix-6F1AD6B8/display/plugin/myPlugin/text/state",
-    "cmd_t": "pixelix-6F1AD6B8/display/plugin/myPlugin/text/set",
-    "avty_t": "pixelix-6F1AD6B8/status"
+enum "HOMEASSISTANT-COMPONENT" as haComponent {
+    text
+    sensor
 }
-</code>;
-++++ HOMEASSISTANT-DEVICE-CLASS
-+++++ Customizeable in Home assistant: https://www.home-assistant.io/docs/configuration/customizing-devices
-+++++ Skipped, because no matching device class is available.
-++++ HOMEASSISTANT-COMPONENT
-+++++ Components nowadays integrations: https://www.home-assistant.io/integrations
-+++++ The integration depends on the plugin.
-+++++ Integration: text
-++++++ https://www.home-assistant.io/integrations/text.mqtt/
-+++++ Integration: sensor
-++++++ https://www.home-assistant.io/integrations/sensor.mqtt/
+note right of haComponent
+    Components are nowadays called integrations:
+    https://www.home-assistant.io/integrations
+    The integration depends on the plugin.
+    text: https://www.home-assistant.io/integrations/text.mqtt/
+    sensor: https://www.home-assistant.io/integrations/sensor.mqtt/
+end note
 
-++++ Status
-+++++ MQTT topic: <HOSTNAME>/display/plugin/<PLUGIN-ALIAS>/<PLUGIN-TOPIC>/state
-+++++ MQTT topic by sensor: <HOSTNAME>/sensors/<SENSOR-CHANNEL-ID>/<TOPIC>/state
-+++++ Direction: Pixelix --> Client(s)
-++++ Command
-+++++ MQTT topic: <HOSTNAME>/display/plugin/<PLUGIN-ALIAS>/<PLUGIN-TOPIC>/set
-+++++ Direction: Client(s) --> Pixelix
-++++ Availability
-+++++ MQTT topic: <HOSTNAME>/display/plugin/<PLUGIN-ALIAS>/<PLUGIN-TOPIC>/available
-+++++ Direction: Pixelix --> Client(s)
-+++++ "online"/"offline"
-+++++ Skipped for the moment. May be supported in future.
+class "HOMEASSISTANT-DEVICE-CLASS" as haDeviceClass
+note right of haDeviceClass
+    Customizable in Home Assistant:
+    https://www.home-assistant.io/docs/configuration/customizing-devices
+    Skipped, because no matching device class is available.
+end note
 
--- A plugin deals only with topics\nand doesn't know about REST or MQTT.
--- Device identification\n(DEVICE-ID)
---- Unique hostname (HOSTNAME)
--- Entity identification\n(ENTITY-ID)
---- Plugins
----- display/plugin/<PLUGIN-ALIAS>
---- Sensors
----- sensors/<SENSOR-CHANNEL-ID>
--- Plugin identification
---- Unique plugin ID (PLUGIN-UID) assigned at instance creation
---- Unique plugin alias (PLUGIN-ALIAS) assigned by user
--- Sensor/Channel identification
---- The provided sensor/channel information is part of a array.\nThe array index is the <SENSOR-CHANNEL-ID>.
+mqttApi "1" *-right- "1" haDiscovery
+haDiscovery ..> haComponent : <<use>>
+haDiscovery ..> haDeviceClass : <<use>>
 
-@endmindmap
+@enduml
