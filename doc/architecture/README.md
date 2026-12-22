@@ -140,7 +140,7 @@ The start order below is the order in the generated service list.
 
 | # | Service | Purpose | Settings topic | Configuration file |
 | - | ------- | ------- | -------------- | ------------------ |
-| 1 | `SettingsService` | Persistent settings in the NVS, via `Preferences` | - | - |
+| 1 | `SettingsService` | Persistent settings in the non-volatile storage (NVS on ESP32, a file on Linux and the host), via `Preferences` | - | - |
 | 2 | `MqttService` | MQTT broker connectivity, publish and subscribe | `mqttService/mqtt` | `/configuration/mqttService.json` |
 | 3 | `TopicHandlerService` | Integration hub between the topic APIs and the feature modules | - | - |
 | 4 | `FileMgrService` | Access to files in the filesystem | - | - |
@@ -178,7 +178,7 @@ A plugin is a self-contained display unit. It is created by a factory, installed
 
 ![plugin-service-static-diagram](./svg/plugin-service.svg)
 
-`Plugin` implements every method of `IPluginMaintenance` except `update()`, so a concrete plugin only overrides what it really needs. The plugin specific interface must be protected against concurrent access, because a REST request is handled in the web server task while the plugin is processed in the `processTask`.
+`Plugin` implements every method of `IPluginMaintenance` except `update()`, so a concrete plugin only overrides what it really needs. The plugin specific interface must be protected against concurrent access, because a REST request is handled in the web server task while the plugin is processed in the `processTask` (a FreeRTOS task on ESP32, a thread on Linux and the host).
 
 ### Install And Uninstall
 

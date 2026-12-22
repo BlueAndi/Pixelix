@@ -42,10 +42,7 @@ node "ESP32" <<device>> as esp32 {
         artifact "ipc1 (24)" <<task>> as ipc1Task
     }
 
-    node "No task affinity" <<executionEnvironment>> as floating {
-
-        artifact "updateTask (4)" <<task>> as updateTask
-    }
+    artifact "updateTask (4)" <<task>> as updateTask
 
     note top of proCpu
         Core 0 controls the WiFi, Bluetooth and other
@@ -56,13 +53,14 @@ node "ESP32" <<device>> as esp32 {
         Core 1 is available to the application specific part.
     end note
 
-    note bottom of floating
-        Tasks without affinity are not pinned to a core. The
-        scheduler decides in every cycle on which core they run.
+    note bottom of updateTask
+        updateTask has no core affinity, it is deployed into the
+        device and not into a core. The scheduler decides in
+        every cycle on which core it runs.
     end note
 
     proCpu -[hidden]right- appCpu
-    proCpu -[hidden]--- floating
+    proCpu -[hidden]--- updateTask
 }
 
 @enduml

@@ -21,12 +21,13 @@ note top of topic
 end note
 
 class "Device" as device {
-    DEVICE-ID : String = HOSTNAME {readOnly}
+    /DEVICE-ID : String {readOnly}
     HOSTNAME : String {id}
 }
 note left of device
     Device identification (DEVICE-ID)
-    is the unique hostname (HOSTNAME).
+    is the unique hostname (HOSTNAME):
+    {DEVICE-ID = HOSTNAME}
 end note
 
 abstract class "Entity" as entity {
@@ -107,6 +108,11 @@ note bottom of restResponse
     The data element contains the request specific information.
 end note
 
+enum "AvailabilityPayload" as availabilityPayload {
+    online
+    offline
+}
+
 enum "ResponseStatus" as responseStatus {
     ok
     error
@@ -134,7 +140,7 @@ class "Command" as mqttCommand {
 class "Availability" as mqttAvailability {
     topic : String = "<HOSTNAME>/display/plugin/<PLUGIN-ALIAS>/<PLUGIN-TOPIC>/available"
     direction : String = "Pixelix to clients"
-    payload : String = "online" or "offline"
+    payload : AvailabilityPayload
 }
 note bottom of mqttAvailability
     Skipped for the moment.
@@ -153,10 +159,16 @@ mqttApi ..> topic : <<use>>
 class "Home Assistant auto discovery" as haDiscovery {
     configTopic : String = "<HOMEASSISTANT-DISCOVERY-PREFIX>/<HOMEASSISTANT-COMPONENT>/<HOMEASSISTANT-NODE-ID>/<HOMEASSISTANT-OBJECT-ID>/config"
     pluginConfigTopic : String = "<HOMEASSISTANT-DISCOVERY-PREFIX>/<HOMEASSISTANT-COMPONENT>/<HOSTNAME>/display_alias_<PLUGIN-ALIAS>_<TOPIC>/config"
-    HOMEASSISTANT-NODE-ID = DEVICE-ID with "/" and "." replaced by "_"
-    HOMEASSISTANT-OBJECT-ID = [ENTITY-ID/]TOPIC with "/" and "." replaced by "_"
-    HOMEASSISTANT-UNIQUE-ID = DEVICE-ID/[ENTITY-ID/]TOPIC
+    /HOMEASSISTANT-NODE-ID : String
+    /HOMEASSISTANT-OBJECT-ID : String
+    /HOMEASSISTANT-UNIQUE-ID : String
 }
+
+note left of haDiscovery
+    {HOMEASSISTANT-NODE-ID = DEVICE-ID with "/" and "." replaced by "_"}
+    {HOMEASSISTANT-OBJECT-ID = [ENTITY-ID/]TOPIC with "/" and "." replaced by "_"}
+    {HOMEASSISTANT-UNIQUE-ID = DEVICE-ID/[ENTITY-ID/]TOPIC}
+end note
 
 note right of haDiscovery
     Plugin topic config example:

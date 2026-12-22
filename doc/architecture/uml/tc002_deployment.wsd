@@ -21,12 +21,12 @@ artifact {
 }
 </style>
 
-' The stereotypes pixelix and stock only select the colour.
-hide <<pixelix>> stereotype
-hide <<stock>> stereotype
+' The stereotypes pixelix and stock carry the origin of an artifact, the
+' colour only repeats it.
 
 legend top right
-    Yellow = installed by Pixelix, grey = stock Ulanzi firmware.
+    «pixelix» (yellow): installed by Pixelix, «stock» (grey): part of the
+    stock Ulanzi firmware. Both are project specific stereotypes on Artifact.
     «partition» is a project specific stereotype on Node: a flash partition
     or a RAM file system. «executable», «library» and «file» are the
     standard stereotypes of the Standard Profile on Artifact.

@@ -37,7 +37,7 @@ The startup and update flow is identical to the shared ESP32 flow.
 
 ![esp32-startup-update](../svg/esp32_startup_update.svg)
 
-See [esp32-common.md](esp32-common.md#boot-chain-and-update). The tasks of the [task model](esp32-common.md#freertos-tasks) exist as well, but all of them run on the one core.
+See [esp32-common.md](esp32-common.md#boot-chain-and-update). The tasks of the [task model](esp32-common.md#freertos-tasks) exist as well, except the second-core tasks `IDLE1` and `ipc1`, and all of them run on core 0.
 
 ## Characteristics
 

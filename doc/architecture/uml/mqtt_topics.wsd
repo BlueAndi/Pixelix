@@ -10,12 +10,14 @@ title MQTT Topics
 skinparam classAttributeIconSize 0
 hide empty members
 hide circle
+set namespaceSeparator none
 
 legend top right
     A readable topic has the endpoint /state.
     A writeable topic has the endpoint /set.
     Every /state and /set endpoint requires JSON format.
     The composition between two levels is the "/" of the topic path.
+    An endpoint class is named <parent level>::<endpoint>.
 endlegend
 
 ' ---- Pixelix device namespace ----
@@ -43,13 +45,13 @@ end note
 
 class "<PLUGIN-ALIAS>" as pluginAlias
 class "<PLUGIN-TOPIC>" as pluginTopic
-class "set" as pluginSet
-class "state" as pluginState
+class "<PLUGIN-TOPIC>::set" as pluginSet
+class "<PLUGIN-TOPIC>::state" as pluginState
 note bottom of pluginSet : See plugin documentation.
 note bottom of pluginState : See plugin documentation.
 
 class "power" as power
-class "set" as powerSet {
+class "power::set" as powerSet {
     state : PowerState
 }
 note bottom of powerSet
@@ -62,7 +64,7 @@ enum "PowerState" as powerState {
 }
 
 class "restart" as restart
-class "set" as restartSet
+class "restart::set" as restartSet
 note bottom of restartSet
     Empty JSON object: {}
 end note
@@ -70,7 +72,7 @@ end note
 class "sensors" as sensors
 class "<SENSOR-CHANNEL-ID>" as sensorChannel
 class "<SENSOR-TYPE>" as sensorType
-class "state" as sensorState {
+class "<SENSOR-TYPE>::state" as sensorState {
     value : String
 }
 note bottom of sensorState
@@ -110,7 +112,7 @@ end note
 class "<HOMEASSISTANT-COMPONENT>" as haComponent
 class "<HOMEASSISTANT-NODE-ID>" as haNodeId
 class "<HOMEASSISTANT-OBJECT-ID>" as haObjectId
-class "config" as haConfig
+class "<HOMEASSISTANT-OBJECT-ID>::config" as haConfig
 note bottom of haConfig : JSON
 
 haPrefix "1" *-- "1..*" haComponent
