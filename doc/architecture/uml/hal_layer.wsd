@@ -41,11 +41,13 @@ package "Ulanzi TC002 (Linux)" as tc002Pckg {
     component "Board, DisplayDrv,\nBuzzerDrv\n[HalTc002, Tc002Core]" as tc002Board
     component "ButtonDrv\n[HalNative]" as tc002ButtonDrv
     component "SystemDrv\n[HalTc002Net]" as tc002SystemDrv
+    component "LedDrv\n[HalCommon]" as tc002LedDrv
 }
 
 package "Native simulator (host)" as nativePckg {
     component "Board, DisplayDrv,\nBuzzerDrv\n[HalLedMatrixNative]" as nativeBoard
     component "ButtonDrv, SystemDrv\n[HalNative]" as nativeDrivers
+    component "LedDrv\n[HalCommon]" as nativeLedDrv
 }
 
 esp32Board .up.|> iBoard
@@ -60,12 +62,14 @@ tc002Board .up.|> iDisplayDrv
 tc002Board .up.|> iBuzzerDrv
 tc002ButtonDrv .up.|> iButtonDrv
 tc002SystemDrv .up.|> iSystemDrv
+tc002LedDrv .up.|> iLedDrv
 
 nativeBoard .up.|> iBoard
 nativeBoard .up.|> iDisplayDrv
 nativeBoard .up.|> iBuzzerDrv
 nativeDrivers .up.|> iButtonDrv
 nativeDrivers .up.|> iSystemDrv
+nativeLedDrv .up.|> iLedDrv
 
 legend bottom
     Exactly one platform package is compiled in. It is selected by the

@@ -270,6 +270,12 @@ This is the way for developers to put Pixelix permanently on a TC002 from the re
 
 Pixelix starts through the stock app launcher `zkgui`. The installer rebuilds the read-only `res` partition (mtd3, squashfs) on the device: `etc/EasyUI.cfg` points to the bootstrap library `libpixelix-boot.so` instead of the stock `libzkgui.so`, everything else in `res` is unchanged. The program files live in `/data/pixelix` (jffs2, survives reboots and updates).
 
+![TC002 deployment](../../architecture/svg/tc002_deployment.svg)
+
+![TC002 startup and web update](../../architecture/svg/tc002_startup_update.svg)
+
+The diagram sources are [tc002_deployment.wsd](../../architecture/uml/tc002_deployment.wsd) and [tc002_startup_update.wsd](../../architecture/uml/tc002_startup_update.wsd). The architecture of the TC002 with its static view and the optimisation notes is described in [ulanzi-tc002.md](../../architecture/platforms/ulanzi-tc002.md).
+
 Boot chain:
 
 1. `zkgui` loads the bootstrap library, which replaces `zkgui` by the supervisor (`/data/pixelix/bin/supervisor`) in the same process. The bootstrap library does not touch USB and never blocks.
