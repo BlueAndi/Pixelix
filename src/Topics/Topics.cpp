@@ -51,6 +51,7 @@
 #if (0 != CONFIG_MELODY_SERVICE_ENABLE)
 
 #include <MelodyService.h>
+#include <AlarmService.h>
 
 #endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
 
@@ -246,11 +247,15 @@ void Topics::begin()
 #if (0 != CONFIG_MELODY_SERVICE_ENABLE)
 
     /* Connect the notification to the melody service. The system message plugin
-     * itself has no audio knowledge.
+     * itself has no audio knowledge. A running alarm is not interrupted, the
+     * notification melody is dropped then, but the notification is shown.
      */
     SysMsg::getInstance().registerMelodyHandler(
         [](const String& melody, uint8_t volume) {
-            (void)MelodyService::getInstance().playMelody(melody, volume);
+            if (false == AlarmService::getInstance().isAlarmActive())
+            {
+                (void)MelodyService::getInstance().playMelody(melody, volume);
+            }
         });
 
 #endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
