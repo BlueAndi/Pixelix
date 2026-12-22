@@ -50,4 +50,4 @@ Import("env")  # type: ignore
 # pylint: disable=undefined-variable
 LAYOUT: str = determine_layout(env["BUILD_FLAGS"])  # type: ignore
 
-configure("./config/configSmallUlanzi.ini", LAYOUT)
+configure("./config/configUlanziTC001.ini", LAYOUT)
