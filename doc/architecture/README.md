@@ -165,8 +165,9 @@ The start order below is the order in the generated service list.
 | 4 | `FileMgrService` | Access to files in the filesystem | - | - |
 | 5 | `RestService` | Outgoing REST requests for plugins, one at a time | - | - |
 | 6 | `MelodyService` | Plays a single RTTTL melody on the buzzer | - | - |
-| 7 | `TimerService` | Scheduled display control, up to 8 timers, evaluated every 100 ms | `timerService/timer` | `/configuration/timerService.json` |
-| 8 | `HttpService` | Outgoing HTTP and HTTPS requests, executed in a worker task | - | - |
+| 7 | `AlarmService` | Repeats an alarm melody until it is stopped or 5 min elapsed; only with `MelodyService` | `alarmService/alarm`, `alarmService/config` | `/configuration/alarmService.json` |
+| 8 | `TimerService` | Scheduled display control and alarms, up to 8 timers, evaluated every 100 ms | `timerService/timer/<n>` | `/configuration/timerService/timer<n>.json` |
+| 9 | `HttpService` | Outgoing HTTP and HTTPS requests, executed in a worker task | - | - |
 | - | `AudioService` | Audio capture, spectrum analyzer and tone detection | - | - |
 
 `AudioService` realizes `IService` as well, but it is **not** part of the generated service list. The plugins which need audio start and stop it on demand.

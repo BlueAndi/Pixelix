@@ -20,6 +20,7 @@ This document complements the [SW architecture](README.md) with the component le
   - [Plugin Stop](#plugin-stop)
 - [MQTT Service](#mqtt-service)
 - [Timer Service](#timer-service)
+- [Alarm Service](#alarm-service)
 - [Topic Model Reference](#topic-model-reference)
 - [Issues, Ideas And Bugs](#issues-ideas-and-bugs)
 - [License](#license)
@@ -121,11 +122,20 @@ The service registers its own settings topic (`mqttService/mqtt`) lazily in `pro
 
 ## Timer Service
 
-`TimerService` implements scheduled display control with persisted timer rules. It loads `/configuration/timerService.json`, registers the topic `timerService/timer` at the `TopicHandlerService`, and evaluates up to 8 timer entries every 100 ms.
+`TimerService` implements scheduled display control with persisted timer rules. Each of the up to 8 timers has its own file `/configuration/timerService/timer<n>.json` and its own topic `timerService/timer/<n>` (n = 1..8) at the `TopicHandlerService`, so one JSON document holds one timer only. The timers are evaluated every 100 ms. If no timer file exists yet, the timers of an older version are taken over from `/configuration/timerService.json`; that file is kept, so an older version still finds them.
 
-If a rule signals, it triggers `DisplayMgr::displayOn()`, `DisplayMgr::displayOff()` and/or `DisplayMgr::setBrightness()`.
+If a rule signals, it triggers `DisplayMgr::displayOn()`, `DisplayMgr::displayOff()` and/or `DisplayMgr::setBrightness()`. With a melody service (`CONFIG_MELODY_SERVICE_ENABLE`) a timer can raise an alarm too, with its own melody or the default melody of the `AlarmService`. The timer service does not depend on the alarm service: the application registers an alarm handler in `src/Topics/Topics.cpp`.
 
 ![timer-service-diagram](./svg/timer_service.svg)
+
+## Alarm Service
+
+`AlarmService` plays an alarm melody through the `MelodyService`, pauses 1 s after it ended and plays it again, until the alarm is stopped or 5 min since its start elapsed. The repeat logic is the host tested `AlarmCtrl` in the `MelodyService` library. The service exists only in the profiles with `MelodyService`.
+
+- The topic `alarmService/alarm` raises (`state=on`, optional `melody` and `volume`) and stops (`state=off`) an alarm and reports whether one is active. A new alarm replaces a running one.
+- The topic `alarmService/config` holds the default melody and volume, stored in `/configuration/alarmService.json`. An alarm without melody plays the default melody.
+- Any button press stops a running alarm. The `ButtonHandler` discards that press and every button state change after it until all buttons are released, so no other button action follows.
+- While an alarm is active, the melody of a notification is dropped; the notification itself is shown.
 
 ## Topic Model Reference
 

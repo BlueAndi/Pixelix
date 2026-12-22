@@ -3069,17 +3069,176 @@ paths:
           $ref: "#/components/responses/InternalServerError"
       security:
         - pixelixAuth: []
-  /timerService/timer:
+  /alarmService/alarm:
     get:
       tags:
         - Service
-      summary: Get timer status.
+      summary: Get the alarm state.
       description: |
-        Get timer status.
+        Get the alarm state. Only available on devices with a buzzer or speaker.
 
         Example:
         ```bash
-        $ curl -u luke:skywalker -X GET http://pixelix-FFFFFFFF/rest/api/v1/timerService/timer
+        $ curl -u luke:skywalker -X GET http://pixelix-FFFFFFFF/rest/api/v1/alarmService/alarm
+        ```
+      operationId: getAlarmServiceAlarm
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlarmServiceAlarm"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      security:
+        - pixelixAuth: []
+    post:
+      tags:
+        - Service
+      summary: Raise or stop an alarm.
+      description: |
+        Raise or stop an alarm. An alarm plays its melody, pauses 1 s and plays it
+        again, until it is stopped or 5 minutes elapsed. A running alarm is replaced.
+        Without a melody the default melody is played, without a volume the default
+        volume is used. Only available on devices with a buzzer or speaker.
+
+        Example:
+        ```bash
+        $ curl -u luke:skywalker -d "state=on" -X POST http://pixelix-FFFFFFFF/rest/api/v1/alarmService/alarm
+        ```
+      operationId: setAlarmServiceAlarm
+      parameters:
+        - in: query
+          name: state
+          schema:
+            type: string
+            enum: ["on", "off"]
+          required: true
+          description: Raise (on) or stop (off) the alarm.
+        - in: query
+          name: melody
+          schema:
+            type: string
+            maxLength: 256
+          required: false
+          description: Melody in RTTTL format.
+        - in: query
+          name: volume
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 10
+          required: false
+          description: Volume [0; 10].
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ok"
+        "404":
+          description: Invalid or missing data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      security:
+        - pixelixAuth: []
+  /alarmService/config:
+    get:
+      tags:
+        - Service
+      summary: Get the default alarm melody and volume.
+      description: |
+        Get the default alarm melody and volume. Only available on devices with a
+        buzzer or speaker.
+
+        Example:
+        ```bash
+        $ curl -u luke:skywalker -X GET http://pixelix-FFFFFFFF/rest/api/v1/alarmService/config
+        ```
+      operationId: getAlarmServiceConfig
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlarmServiceConfig"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      security:
+        - pixelixAuth: []
+    post:
+      tags:
+        - Service
+      summary: Set the default alarm melody and volume.
+      description: |
+        Set the default alarm melody, the default volume or both. Only available on
+        devices with a buzzer or speaker.
+
+        Example:
+        ```bash
+        $ curl -u luke:skywalker -d "volume=5" -X POST http://pixelix-FFFFFFFF/rest/api/v1/alarmService/config
+        ```
+      operationId: setAlarmServiceConfig
+      parameters:
+        - in: query
+          name: melody
+          schema:
+            type: string
+            maxLength: 256
+          required: false
+          description: Default melody in RTTTL format.
+        - in: query
+          name: volume
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 10
+          required: false
+          description: Default volume [0; 10].
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ok"
+        "404":
+          description: Invalid or missing data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      security:
+        - pixelixAuth: []
+  /timerService/timer/{timerId}:
+    parameters:
+      - in: path
+        name: timerId
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 8
+        description: Timer id [1; 8].
+    get:
+      tags:
+        - Service
+      summary: Get a timer setting.
+      description: |
+        Get a timer setting.
+
+        Example:
+        ```bash
+        $ curl -u luke:skywalker -X GET http://pixelix-FFFFFFFF/rest/api/v1/timerService/timer/1
         ```
       operationId: getTimerServiceTimer
       responses:
@@ -3096,89 +3255,103 @@ paths:
     post:
       tags:
         - Service
-      summary: Set timer status.
+      summary: Set a timer setting.
       description: |
-        Set timer status.
+        Set a timer setting and store it. The alarm and the melody are only available
+        on devices with a buzzer or speaker.
 
         Example:
         ```bash
-        $ curl -u luke:skywalker -d "state=off" -X POST http://pixelix-FFFFFFFF/rest/api/v1/timerService/timer
+        $ curl -u luke:skywalker -d "enabled=true" -d "hour=7" -d "minute=0" -d "monday=true" -d "tuesday=false" -d "wednesday=false" -d "thursday=false" -d "friday=false" -d "saturday=false" -d "sunday=false" -d "displayState=1" -d "brightness=-1" -d "alarm=true" -X POST http://pixelix-FFFFFFFF/rest/api/v1/timerService/timer/1
         ```
       operationId: setTimerServiceTimer
       parameters:
         - in: query
-          name: timerSettings._0_.enabled
+          name: enabled
           schema:
             type: boolean
           required: true
-          description: Enable/disable timer setting 0.
+          description: Enable/disable the timer.
         - in: query
-          name: timerSettings._0_.hour
+          name: hour
           schema:
             type: number
           required: true
-          description: Timer 0 hour [0; 23].
+          description: Timer hour [0; 23].
         - in: query
-          name: timerSettings._0_.minute
+          name: minute
           schema:
             type: number
           required: true
-          description: Timer 0 minute [0; 59].
+          description: Timer minute [0; 59].
         - in: query
-          name: timerSettings._0_.sunday
+          name: sunday
           schema:
             type: boolean
           required: true
-          description: Timer 0 enabled/disabled on Sunday.
+          description: Timer enabled/disabled on Sunday.
         - in: query
-          name: timerSettings._0_.monday
+          name: monday
           schema:
             type: boolean
           required: true
-          description: Timer 0 enabled/disabled on Monday.
+          description: Timer enabled/disabled on Monday.
         - in: query
-          name: timerSettings._0_.tuesday
+          name: tuesday
           schema:
             type: boolean
           required: true
-          description: Timer 0 enabled/disabled on Tuesday.
+          description: Timer enabled/disabled on Tuesday.
         - in: query
-          name: timerSettings._0_.wednesday
+          name: wednesday
           schema:
             type: boolean
           required: true
-          description: Timer 0 enabled/disabled on Wednesday.
+          description: Timer enabled/disabled on Wednesday.
         - in: query
-          name: timerSettings._0_.thursday
+          name: thursday
           schema:
             type: boolean
           required: true
-          description: Timer 0 enabled/disabled on Thursday.
+          description: Timer enabled/disabled on Thursday.
         - in: query
-          name: timerSettings._0_.friday
+          name: friday
           schema:
             type: boolean
           required: true
-          description: Timer 0 enabled/disabled on Friday.
+          description: Timer enabled/disabled on Friday.
         - in: query
-          name: timerSettings._0_.saturday
+          name: saturday
           schema:
             type: boolean
           required: true
-          description: Timer 0 enabled/disabled on Saturday.
+          description: Timer enabled/disabled on Saturday.
         - in: query
-          name: timerSettings._0_.displayState
+          name: displayState
           schema:
             type: number
             enum: [0, 1, 2]
           required: true
-          description: "Timer 0 display state (0: none / 1: on / 2: off)."
+          description: "Timer display state (0: none / 1: on / 2: off)."
         - in: query
-          name: timerSettings._0_.brightness
+          name: brightness
           schema:
             type: number
           required: true
-          description: Timer 0 brightnes in %. A -1 means disabled.
+          description: Timer brightness. A -1 means disabled.
+        - in: query
+          name: alarm
+          schema:
+            type: boolean
+          required: false
+          description: Raise an alarm, when the timer fires.
+        - in: query
+          name: melody
+          schema:
+            type: string
+            maxLength: 256
+          required: false
+          description: Alarm melody in RTTTL format, empty for the default alarm melody.
       responses:
         "200":
           description: Ok
@@ -4803,7 +4976,7 @@ components:
           type: string
           description: The request result.
           example: ok
-    TimerServiceTimer:
+    AlarmServiceAlarm:
       type: object
       required:
         - data
@@ -4812,50 +4985,91 @@ components:
         data:
           type: object
           required:
-            - timerSettings
+            - active
           properties:
-            timerSettings:
-              type: array
-              items:
-                type: object
-                properties:
-                  enabled:
-                    type: boolean
-                    example: false
-                  hour:
-                    type: number
-                    example: 8
-                  minute:
-                    type: number
-                    example: 0
-                  sunday:
-                    type: boolean
-                    example: false
-                  monday:
-                    type: boolean
-                    example: false
-                  tuesday:
-                    type: boolean
-                    example: false
-                  wednesday:
-                    type: boolean
-                    example: false
-                  thursday:
-                    type: boolean
-                    example: false
-                  friday:
-                    type: boolean
-                    example: false
-                  saturday:
-                    type: boolean
-                    example: false
-                  displayState:
-                    type: number
-                    enum: [0, 1, 2]
-                    example: 0
-                  brightness:
-                    type: number
-                    example: -1
+            active:
+              type: boolean
+              example: false
+        status:
+          type: string
+          description: The request result.
+          example: ok
+    AlarmServiceConfig:
+      type: object
+      required:
+        - data
+        - status
+      properties:
+        data:
+          type: object
+          required:
+            - melody
+            - volume
+          properties:
+            melody:
+              type: string
+              example: "Alarm:d=8,o=6,b=180:c,e,g,c7,4p,c,e,g,c7"
+            volume:
+              type: integer
+              example: 10
+        status:
+          type: string
+          description: The request result.
+          example: ok
+    TimerServiceTimer:
+      type: object
+      required:
+        - data
+        - status
+      properties:
+        data:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              example: false
+            hour:
+              type: number
+              example: 8
+            minute:
+              type: number
+              example: 0
+            sunday:
+              type: boolean
+              example: false
+            monday:
+              type: boolean
+              example: false
+            tuesday:
+              type: boolean
+              example: false
+            wednesday:
+              type: boolean
+              example: false
+            thursday:
+              type: boolean
+              example: false
+            friday:
+              type: boolean
+              example: false
+            saturday:
+              type: boolean
+              example: false
+            displayState:
+              type: number
+              enum: [0, 1, 2]
+              example: 0
+            brightness:
+              type: number
+              example: -1
+            alarm:
+              type: boolean
+              description: Only available on devices with a buzzer or speaker.
+              example: false
+            melody:
+              type: string
+              description: Only available on devices with a buzzer or speaker.
+              example: ""
         status:
           type: string
           description: The request result.

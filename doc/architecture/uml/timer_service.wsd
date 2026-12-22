@@ -9,12 +9,15 @@ start
 
 :Read device id via SettingsService;
 
-if (Load /configuration/timerService.json successful?) then (yes)
+if (Any /configuration/timerService/timer<n>.json exists?) then (yes)
+  :Load each timer from its own file;
 else (no)
-  :Persist default timer configuration;
+  :Take /configuration/timerService.json over, if it exists
+  (the file is kept for older versions);
+  :Save each timer to its own file;
 endif
 
-:Register topic "timerService/timer"
+:Register the topics "timerService/timer/<n>" (n = 1..8)
 via TopicHandlerService;
 :Start process timer (100 ms);
 
@@ -41,6 +44,11 @@ while (Service running?) is (yes)
         :DisplayMgr::setBrightness();
       else (no)
       endif
+
+      if (Alarm set? (only with melody service)) then (yes)
+        :Alarm handler: AlarmService::raiseAlarm(melody);
+      else (no)
+      endif
     else (no)
     endif
 
@@ -48,16 +56,16 @@ while (Service running?) is (yes)
   else (no)
   endif
 
-  if (TopicHandlerService setTopic("timer")?) then (yes)
-    :Update in-memory timer settings;
-    :Save /configuration/timerService.json;
+  if (TopicHandlerService setTopic("timer/<n>")?) then (yes)
+    :Update the in-memory timer setting;
+    :Save /configuration/timerService/timer<n>.json;
   else (no)
   endif
 
 endwhile (no)
 
 :TimerService::stop();
-:Unregister topic "timerService/timer";
+:Unregister the topics "timerService/timer/<n>";
 stop
 
 @enduml
