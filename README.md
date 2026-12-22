@@ -93,6 +93,7 @@ Click a preview to watch the video:
 [![PIXELIX and friends](https://img.youtube.com/vi/u1W9nlzJOI4/1.jpg)](https://youtu.be/u1W9nlzJOI4 "PIXELIX & Friends")
 [![PIXELIX display](https://img.youtube.com/vi/dik8Rm6f3o0/1.jpg)](https://youtu.be/dik8Rm6f3o0 "PIXELIX")
 [![PIXELIX remote button](https://img.youtube.com/vi/UCjJCI5JShY/1.jpg)](https://youtu.be/UCjJCI5JShY "PIXELIX - Remote Button")
+[![PIXELIX Christmas 2026 on the Ulanzi TC002](https://img.youtube.com/vi/YxNdCDyFAT0/1.jpg)](https://youtu.be/YxNdCDyFAT0 "Pixelix Christmas 2026 on the Ulanzi TC002")
 
 ### Develop with the native environment
 
