@@ -1,0 +1,81 @@
+@startuml esp32_large_flash_deployment
+
+title ESP32 8/16 MB: Deployment
+
+' Deployment diagram (UML 2.5.1, section 19): artifacts are deployed by nesting
+' them into the node which holds them, communication paths are plain lines.
+' The boot chain and the partition table are described in esp32-common.md.
+
+skinparam nodesep 25
+skinparam ranksep 40
+
+legend top right
+    «partition» is a project specific stereotype on Node: a flash
+    partition or a RAM file system. «executable» and «file» are
+    standard stereotypes of the Standard Profile on Artifact.
+endlegend
+
+node "PC" <<device>> as pc {
+    node "Web browser" <<executionEnvironment>> as browser {
+        artifact "Pixelix web interface" <<file>> as webUi
+    }
+}
+
+node "MQTT broker /\nHome Assistant" <<device>> as broker
+node "Wi-Fi access point" <<device>> as accessPoint
+
+node "ESP32 board\n(Adafruit Feather V2, LILYGO TTGO T-Display, M5Stack Core)" <<device>> as board {
+
+    node "ESP32\n2x Xtensa LX6, 240 MHz,\n520 kB SRAM" <<device>> as mcu {
+        node "FreeRTOS\n(ESP-IDF, Arduino-ESP32)" <<executionEnvironment>> as rtos
+    }
+
+    node "PSRAM 2 MB\n(Feather V2 only)" <<device>> as psram
+
+    node "SPI flash 8 or 16 MB" <<device>> as flash {
+        node "nvs (20 KiB)" <<partition>> as nvsPart {
+            artifact "Device settings" <<file>> as settings
+        }
+        node "otadata (8 KiB)" <<partition>> as otadataPart
+        node "factory (832 KiB)" <<partition>> as factoryPart {
+            artifact "PixelixUpdater\n(<env>-factory.bin)" <<executable>> as updater
+        }
+        node "ota_0 (4160 / 11968 KiB)" <<partition>> as ota0Part {
+            artifact "Pixelix\n(firmware.bin)" <<executable>> as firmware
+        }
+        node "spiffs (3072 / 3456 KiB)\nLittleFS" <<partition>> as fsPart {
+            artifact "littlefs.bin:\nweb pages, configuration" <<file>> as littlefs
+        }
+        node "coredump (64 KiB)" <<partition>> as coredumpPart
+    }
+
+    node "LED matrix 32x8\nWS2812B (Feather V2)" <<device>> as ledMatrix
+    node "TFT display\nST7789 135x240 (T-Display),\nILI9341 320x240 (M5Stack)" <<device>> as tft
+    node "Buttons" <<device>> as button
+    node "Light sensor (LDR)" <<device>> as ldr
+    node "DHT11 / SHT3x\n(optional)" <<device>> as tempSensor
+    node "I2S microphone\n(optional)" <<device>> as mic
+}
+
+' --- Communication paths inside the board ---
+mcu -- flash : SPI
+mcu -- psram : SPI
+mcu -- ledMatrix : 1-wire data line\n(NeoPixelBus, 800 kbps)
+mcu -- tft : SPI\n(TFT_eSPI)
+mcu -- button : GPIO
+mcu -- ldr : ADC
+mcu -- tempSensor : GPIO 1-wire / I2C
+mcu -- mic : I2S
+
+' --- Communication paths to the outside ---
+pc -- board : USB (serial, flashing)
+mcu -- accessPoint : Wi-Fi 2.4 GHz
+pc -- accessPoint : HTTP, WebSocket
+broker -- accessPoint : MQTT, REST
+
+note right of rtos
+    Runs the application of the boot
+    partition selected in otadata.
+end note
+
+@enduml
