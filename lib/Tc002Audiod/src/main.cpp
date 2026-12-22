@@ -30,8 +30,10 @@
  * @author Andreas Merkle <web@blue-andi.de>
  *
  * Usage:
+ * @verbatim
  *   pixelix-audiod --fd <n>    Play the tone commands of the socket <n>.
  *   pixelix-audiod --selftest  Play a 440 Hz tone for 500 ms.
+ * @endverbatim
  *
  * Pixelix starts the helper with one end of a SOCK_SEQPACKET socket pair.
  * The helper is linked dynamically against the glibc of the device, because
