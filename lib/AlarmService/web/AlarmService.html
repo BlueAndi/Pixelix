@@ -163,13 +163,13 @@
                     state: "on",
                     melody: document.getElementById("melody").value,
                     volume: document.getElementById("volume").value
-                }));
+                }), true);
             }
 
             function stopAlarm() {
                 return run(() => request("POST", "alarm", {
                     state: "off"
-                }));
+                }), true);
             }
 
             document.addEventListener("DOMContentLoaded", () => {
