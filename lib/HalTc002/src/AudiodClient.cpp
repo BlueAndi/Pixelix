@@ -87,6 +87,9 @@ static const char HELPER_FD_TEXT[] = "3";
 /** Exit code of the child, if executing the helper failed. */
 static const int EXEC_FAILED       = 127;
 
+/** Upper bound (exclusive) of the file descriptors, which the child closes, if the system does not tell. */
+static const int MAX_CLOSE_FD      = 1024;
+
 /******************************************************************************
  * Public Methods
  *****************************************************************************/
@@ -236,7 +239,13 @@ void AudiodClient::start(uint32_t nowMs)
     }
     else
     {
-        const pid_t pid = fork();
+        /* Determined before fork(), because sysconf() and getpid() are used
+         * to prepare the child, which may only call async-signal-safe functions.
+         */
+        const long  openMax   = sysconf(_SC_OPEN_MAX);
+        const int   maxFd     = ((0L < openMax) && (MAX_CLOSE_FD > openMax)) ? static_cast<int>(openMax) : MAX_CLOSE_FD;
+        const pid_t parentPid = getpid();
+        const pid_t pid       = fork();
 
         if (0 > pid)
         {
@@ -248,8 +257,21 @@ void AudiodClient::start(uint32_t nowMs)
         {
             /* Child: only async-signal-safe calls until execv(). */
             const char* const argv[] = { HELPER_PATH, "--fd", HELPER_FD_TEXT, nullptr };
+            sigset_t          allSignals;
+            int               fd = 0;
 
+            /* The helper shall not outlive Pixelix. Linux sends the signal
+             * when the forking thread terminates: the helper is started by the
+             * main loop (board init and the melody service), which lives as
+             * long as Pixelix. If Pixelix died before prctl(), the signal is
+             * never sent, therefore the parent is checked afterwards.
+             */
             (void)prctl(PR_SET_PDEATHSIG, SIGTERM);
+
+            if (parentPid != getppid())
+            {
+                _exit(EXEC_FAILED);
+            }
 
             /* dup2() clears the close-on-exec flag of the copy, but it does
              * nothing if the socket has already the target number.
@@ -262,6 +284,20 @@ void AudiodClient::start(uint32_t nowMs)
             {
                 (void)dup2(sockets[1], HELPER_FD);
             }
+
+            /* Close every other inherited file descriptor. Sockets of the web
+             * server or the MQTT client are not close-on-exec; a copy in the
+             * long-lived helper would keep their connections open after
+             * Pixelix closed them.
+             */
+            for (fd = HELPER_FD + 1; fd < maxFd; ++fd)
+            {
+                (void)close(fd);
+            }
+
+            /* A signal mask of the forking thread would be inherited across execv(). */
+            (void)sigemptyset(&allSignals);
+            (void)sigprocmask(SIG_SETMASK, &allSignals, nullptr);
 
             /* execv() does not modify the arguments, the cast is required by its POSIX signature. */
             (void)execv(HELPER_PATH, const_cast<char* const*>(argv));

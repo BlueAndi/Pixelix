@@ -86,7 +86,8 @@ public:
     ~Audiod();
 
     /**
-     * Initialize the audio output, report ready on the socket and play its
+     * Initialize the audio output, report ready on the socket as soon as the
+     * output accepted the first frame, and play its
      * commands until the socket is closed or a stop is requested. Frames are
      * sent continuously, silence while no tone is active, so the output
      * never runs empty.
@@ -107,7 +108,10 @@ public:
 private:
 
     /** Maximum number of packets, which are read in one go. */
-    static constexpr size_t      MAX_PACKETS = 16U;
+    static constexpr size_t MAX_PACKETS            = 16U;
+
+    /** Number of failed frames in a row, after which the helper exits instead of spinning. */
+    static constexpr uint32_t    MAX_SEND_FAILURES = 10U;
 
     const volatile sig_atomic_t& m_isStopRequested; /**< Stop flag of the signal handler. */
     MiAo                         m_ao;              /**< Audio output. */
@@ -143,8 +147,10 @@ private:
     /**
      * Play one frame of the current tone, which is silence if no tone is active.
      * Blocks until the audio output accepted it.
+     *
+     * @return If the audio output accepted the frame, it returns true otherwise false.
      */
-    void playFrame();
+    bool playFrame();
 };
 
 /******************************************************************************

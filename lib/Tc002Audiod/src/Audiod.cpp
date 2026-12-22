@@ -95,11 +95,19 @@ int Audiod::run(int fd)
     {
         /* Guard path: reported by openOutput(). */
     }
+    else if (false == playFrame())
+    {
+        /* Guard path: the output does not take frames. The helper exits before
+         * it reports ready, so Pixelix counts it as a failed start.
+         */
+        fprintf(stderr, "audiod: The audio output does not accept frames.\n");
+    }
     else
     {
         uint8_t       ready[AudiodProtocol::READY_SIZE];
         const size_t  readySize = AudiodProtocol::encodeReady(ready, sizeof(ready));
         const ssize_t sent      = send(fd, ready, readySize, MSG_NOSIGNAL);
+        uint32_t      failures  = 0U;
 
         if (static_cast<ssize_t>(readySize) != sent)
         {
@@ -107,14 +115,29 @@ int Audiod::run(int fd)
         }
         else
         {
-            while ((0 == m_isStopRequested) && (false == m_isClosed))
+            exitCode = EXIT_OK;
+
+            /* A failing output returns at once, so the loop would spin. */
+            while ((0 == m_isStopRequested) && (false == m_isClosed) && (MAX_SEND_FAILURES > failures))
             {
                 drain(fd);
-                playFrame();
+
+                if (true == playFrame())
+                {
+                    failures = 0U;
+                }
+                else
+                {
+                    ++failures;
+                }
+            }
+
+            if (MAX_SEND_FAILURES <= failures)
+            {
+                fprintf(stderr, "audiod: The audio output failed %u times in a row.\n", static_cast<unsigned int>(failures));
+                exitCode = EXIT_AUDIO_FAILED;
             }
         }
-
-        exitCode = EXIT_OK;
     }
 
     closeOutput();
@@ -139,7 +162,7 @@ int Audiod::selfTest()
 
         for (idx = 0U; (idx < toneFrames) && (0 == m_isStopRequested); ++idx)
         {
-            playFrame();
+            (void)playFrame();
         }
 
         exitCode = EXIT_OK;
@@ -231,12 +254,13 @@ void Audiod::drain(int fd)
     }
 }
 
-void Audiod::playFrame()
+bool Audiod::playFrame()
 {
     int16_t samples[MiAo::FRAME_POINTS];
 
     m_wave.fill(samples, MiAo::FRAME_POINTS);
-    (void)m_ao.sendFrame(samples, MiAo::FRAME_POINTS);
+
+    return m_ao.sendFrame(samples, MiAo::FRAME_POINTS);
 }
 
 /******************************************************************************
