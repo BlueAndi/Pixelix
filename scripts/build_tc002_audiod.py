@@ -65,7 +65,7 @@ _AUDIOD_DIR: str = "lib/Tc002Audiod/src"
 _CORE_DIR: str = "lib/Tc002Core/src"
 
 # Tc002Core units, which the audio helper uses. They need only the C++ standard library.
-_CORE_SOURCES: tuple[str, ...] = ("AudiodProtocol.cpp", "SquareWave.cpp")
+_CORE_SOURCES: tuple[str, ...] = ("AudiodProtocol.cpp", "SineWave.cpp")
 
 # Generated source with the embedded helper, git-ignored.
 _IMAGE_SOURCE: str = "lib/HalTc002/src/Generated/AudiodImage.cpp"

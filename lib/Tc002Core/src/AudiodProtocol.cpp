@@ -35,6 +35,7 @@
  *****************************************************************************/
 #include "AudiodProtocol.h"
 
+#include <math.h>
 #include <string.h>
 
 /******************************************************************************
@@ -123,29 +124,6 @@ bool AudiodProtocol::decodeCommand(const uint8_t* buffer, size_t len, Command& c
     return isValid;
 }
 
-bool AudiodProtocol::decodeLatest(const uint8_t* const* packets, const size_t* lengths, size_t count, Command& cmd)
-{
-    bool isAnyValid = false;
-
-    if ((nullptr != packets) && (nullptr != lengths))
-    {
-        size_t idx = 0U;
-
-        for (idx = 0U; idx < count; ++idx)
-        {
-            Command candidate = { 0U, 0U };
-
-            if (true == decodeCommand(packets[idx], lengths[idx], candidate))
-            {
-                cmd        = candidate;
-                isAnyValid = true;
-            }
-        }
-    }
-
-    return isAnyValid;
-}
-
 size_t AudiodProtocol::encodeReady(uint8_t* buffer, size_t size)
 {
     size_t written = 0U;
@@ -178,8 +156,21 @@ bool AudiodProtocol::isReady(const uint8_t* buffer, size_t len)
 int16_t AudiodProtocol::amplitude(uint16_t dutyCycle)
 {
     const uint32_t clipped = (MAX_DUTY_CYCLE < dutyCycle) ? MAX_DUTY_CYCLE : dutyCycle;
+    int16_t        result  = 0;
 
-    return static_cast<int16_t>((static_cast<uint32_t>(FULL_SCALE_AMPLITUDE) * clipped) / MAX_DUTY_CYCLE);
+    if (0U == clipped)
+    {
+        /* Silence: the logarithmic curve never reaches 0. */
+    }
+    else
+    {
+        const double ratio = static_cast<double>(clipped) / static_cast<double>(MAX_DUTY_CYCLE);
+        const double level = static_cast<double>(VOLUME_RANGE_DB) * (ratio - 1.0); /* [dB] */
+
+        result             = static_cast<int16_t>(lround(static_cast<double>(FULL_SCALE_AMPLITUDE) * pow(10.0, level / 20.0)));
+    }
+
+    return result;
 }
 
 /******************************************************************************

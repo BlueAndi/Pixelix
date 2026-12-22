@@ -61,13 +61,16 @@
  *****************************************************************************/
 
 /** Frequency of the self test in Hz. */
-static const uint32_t SELF_TEST_FREQUENCY = 440U;
+static const uint32_t SELF_TEST_FREQUENCY   = 440U;
 
 /** Duration of the self test in ms. */
-static const uint32_t SELF_TEST_MS        = 500U;
+static const uint32_t SELF_TEST_MS          = 500U;
 
 /** Receive buffer size: one byte more than a command, so a larger packet is detected. */
-static const size_t RECEIVE_SIZE          = AudiodProtocol::COMMAND_SIZE + 1U;
+static const size_t RECEIVE_SIZE            = AudiodProtocol::COMMAND_SIZE + 1U;
+
+/** Number of frames after the self test tone, which cover its fade out. */
+static const uint32_t SELF_TEST_FADE_FRAMES = 1U;
 
 /******************************************************************************
  * Public Methods
@@ -165,6 +168,14 @@ int Audiod::selfTest()
             (void)playFrame();
         }
 
+        /* Fade out instead of cutting the tone off. */
+        m_wave.setTone(0U, 0U);
+
+        for (idx = 0U; idx < SELF_TEST_FADE_FRAMES; ++idx)
+        {
+            (void)playFrame();
+        }
+
         exitCode = EXIT_OK;
     }
 
@@ -210,46 +221,38 @@ void Audiod::closeOutput()
 
 void Audiod::drain(int fd)
 {
-    uint8_t        buffers[MAX_PACKETS][RECEIVE_SIZE];
-    const uint8_t* packets[MAX_PACKETS];
-    size_t         lengths[MAX_PACKETS];
-    bool           isPending = true;
+    uint8_t buffer[RECEIVE_SIZE];
+    bool    isPending = true;
+    size_t  count     = 0U;
 
-    while ((true == isPending) && (false == m_isClosed))
+    /* The packets are applied one by one, because the generator needs every
+     * silence between two notes. The rest of a flood waits for the next frame.
+     */
+    while ((true == isPending) && (MAX_PACKETS > count))
     {
-        size_t count = 0U;
+        /* MSG_TRUNC returns the real length, so a larger packet is not mistaken for a command. */
+        const ssize_t received = recv(fd, buffer, RECEIVE_SIZE, MSG_DONTWAIT | MSG_TRUNC);
 
-        while ((true == isPending) && (MAX_PACKETS > count))
-        {
-            /* MSG_TRUNC returns the real length, so a larger packet is not mistaken for a command. */
-            const ssize_t received = recv(fd, buffers[count], RECEIVE_SIZE, MSG_DONTWAIT | MSG_TRUNC);
-
-            if (0 < received)
-            {
-                packets[count] = buffers[count];
-                lengths[count] = static_cast<size_t>(received);
-                ++count;
-            }
-            else if ((0 > received) && ((EAGAIN == errno) || (EWOULDBLOCK == errno) || (EINTR == errno)))
-            {
-                isPending = false;
-            }
-            else
-            {
-                /* End of file or a broken socket: Pixelix is gone. */
-                m_isClosed = true;
-                isPending  = false;
-            }
-        }
-
-        if (0U < count)
+        if (0 < received)
         {
             AudiodProtocol::Command cmd = { 0U, 0U };
 
-            if (true == AudiodProtocol::decodeLatest(packets, lengths, count, cmd))
+            if (true == AudiodProtocol::decodeCommand(buffer, static_cast<size_t>(received), cmd))
             {
                 m_wave.setTone(cmd.frequency, cmd.dutyCycle);
             }
+
+            ++count;
+        }
+        else if ((0 > received) && ((EAGAIN == errno) || (EWOULDBLOCK == errno) || (EINTR == errno)))
+        {
+            isPending = false;
+        }
+        else
+        {
+            /* End of file or a broken socket: Pixelix is gone. */
+            m_isClosed = true;
+            isPending  = false;
         }
     }
 }

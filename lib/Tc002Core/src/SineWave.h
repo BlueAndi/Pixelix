@@ -25,8 +25,8 @@
     DESCRIPTION
 *******************************************************************************/
 /**
- * @file   SquareWave.h
- * @brief  Square wave generator of the Ulanzi TC002 audio helper
+ * @file   SineWave.h
+ * @brief  Sine wave generator of the Ulanzi TC002 audio helper
  * @author Andreas Merkle <web@blue-andi.de>
  *
  * @addtogroup HAL
@@ -34,8 +34,8 @@
  * @{
  */
 
-#ifndef SQUARE_WAVE_H
-#define SQUARE_WAVE_H
+#ifndef SINE_WAVE_H
+#define SINE_WAVE_H
 
 /******************************************************************************
  * Compile Switches
@@ -56,28 +56,36 @@
  *****************************************************************************/
 
 /**
- * Generates a 16 bit mono square wave. Its amplitude follows the duty cycle,
+ * Generates a 16 bit mono sine wave. Its amplitude follows the duty cycle,
  * see AudiodProtocol::amplitude().
+ *
+ * Every tone fades in, and it fades out before it stops or changes, so the
+ * joins between the notes do not click. A tone, which is set again while it
+ * plays, keeps sounding. A silence in between, even if it is replaced before
+ * the next fill, lets the same tone start again, as repeated notes need it.
  */
-class SquareWave
+class SineWave
 {
 public:
+
+    /** Duration of a fade in or out in ms. */
+    static constexpr uint32_t FADE_TIME_MS = 4U;
 
     /**
      * Constructs a silent generator.
      *
      * @param[in] sampleRate    Sample rate in Hz
      */
-    explicit SquareWave(uint32_t sampleRate);
+    explicit SineWave(uint32_t sampleRate);
 
     /**
      * Destroys the generator.
      */
-    ~SquareWave();
+    ~SineWave();
 
     /**
-     * Set the tone. A changed frequency starts at phase 0, which is the
-     * high half period, so the tone starts without a click.
+     * Set the tone. A different tone or a silence starts after the playing
+     * tone faded out. A new tone starts at phase 0 and fades in.
      *
      * @param[in] frequency Frequency in Hz, 0 means silence
      * @param[in] dutyCycle Duty cycle in digits, 0 means silence
@@ -85,8 +93,9 @@ public:
     void setTone(uint32_t frequency, uint16_t dutyCycle);
 
     /**
-     * Is the generator silent? It is, if the frequency or the duty cycle is 0,
-     * or the frequency is above half the sample rate.
+     * Is the generator silent? It is, if no tone sounds, not even fading out,
+     * and the set tone is silence: its frequency or its duty cycle is 0, or its
+     * frequency is above half the sample rate.
      *
      * @return If silent, it returns true otherwise false.
      */
@@ -102,13 +111,41 @@ public:
 
 private:
 
-    uint32_t m_sampleRate; /**< Sample rate in Hz. */
-    uint32_t m_frequency;  /**< Frequency in Hz. */
-    int16_t  m_amplitude;  /**< Amplitude of the current tone. */
-    uint32_t m_phase;      /**< Phase in units of 1 / sample rate of a period, [0; sample rate). */
+    /** Number of bits of the sine table index. */
+    static constexpr uint32_t TABLE_BITS = 10U;
 
-    SquareWave(const SquareWave& wave);
-    SquareWave& operator=(const SquareWave& wave);
+    /** Number of entries of the sine table, which cover one period. */
+    static constexpr size_t TABLE_SIZE   = static_cast<size_t>(1U) << TABLE_BITS;
+
+    uint32_t                m_sampleRate;        /**< Sample rate in Hz. */
+    uint32_t                m_fadeSamples;       /**< Number of samples of a fade in or out, at least 1. */
+    uint32_t                m_step;              /**< Phase increment per sample of the sounding tone, 0 means silence. */
+    int16_t                 m_amplitude;         /**< Amplitude of the sounding tone. */
+    uint32_t                m_nextStep;          /**< Phase increment per sample of the set tone, 0 means silence. */
+    int16_t                 m_nextAmplitude;     /**< Amplitude of the set tone. */
+    bool                    m_isChangePending;   /**< Shall the sounding tone fade out and the set tone start? */
+    uint32_t                m_envelope;          /**< Envelope of the sounding tone [0; m_fadeSamples]. */
+    uint32_t                m_phase;             /**< Phase of the sounding tone, the 32 bit range is one period. */
+    int16_t                 m_table[TABLE_SIZE]; /**< One period of a full scale sine. */
+
+    SineWave(const SineWave& wave);
+    SineWave& operator=(const SineWave& wave);
+
+    /**
+     * Get the phase increment per sample of a frequency.
+     *
+     * @param[in] frequency Frequency in Hz
+     *
+     * @return Phase increment, 0 if the frequency is 0 or above half the sample rate.
+     */
+    uint32_t toStep(uint32_t frequency) const;
+
+    /**
+     * Advance the envelope and the phase by one sample.
+     *
+     * @return Sample
+     */
+    int16_t nextSample();
 };
 
 /******************************************************************************
@@ -119,6 +156,6 @@ private:
  * Functions
  *****************************************************************************/
 
-#endif /* SQUARE_WAVE_H */
+#endif /* SINE_WAVE_H */
 
 /** @} */

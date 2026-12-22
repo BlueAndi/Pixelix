@@ -47,7 +47,7 @@
 #include <signal.h>
 #include <stdint.h>
 #include <AudiodProtocol.h>
-#include <SquareWave.h>
+#include <SineWave.h>
 
 #include "AmpGpio.h"
 #include "MiAo.h"
@@ -116,7 +116,7 @@ private:
     const volatile sig_atomic_t& m_isStopRequested; /**< Stop flag of the signal handler. */
     MiAo                         m_ao;              /**< Audio output. */
     AmpGpio                      m_amp;             /**< Amplifier enable. */
-    SquareWave                   m_wave;            /**< Tone generator. */
+    SineWave                     m_wave;            /**< Tone generator. */
     bool                         m_isClosed;        /**< Did Pixelix close the socket? */
 
     Audiod(const Audiod& audiod);
@@ -137,7 +137,9 @@ private:
     void closeOutput();
 
     /**
-     * Read every pending packet without blocking and apply the latest valid command.
+     * Read the pending packets without blocking and apply every valid command
+     * in the order of its arrival, at most MAX_PACKETS per call. A silence
+     * between two equal tones therefore starts the tone again.
      * Detects the closed socket.
      *
      * @param[in] fd    Socket

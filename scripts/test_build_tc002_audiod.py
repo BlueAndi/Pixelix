@@ -79,7 +79,7 @@ def test_sources_include_shared_units() -> None:
     assert "MiAo.cpp" in names
     assert "AmpGpio.cpp" in names
     assert "AudiodProtocol.cpp" in names
-    assert "SquareWave.cpp" in names
+    assert "SineWave.cpp" in names
 
 
 def test_dependencies_include_headers() -> None:
@@ -93,7 +93,7 @@ def test_dependencies_include_headers() -> None:
     assert "Audiod.cpp" in names
     assert "Audiod.h" in names
     assert "AudiodProtocol.h" in names
-    assert "SquareWave.h" in names
+    assert "SineWave.h" in names
 
 
 def test_image_source_round_trip() -> None:

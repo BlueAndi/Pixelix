@@ -78,6 +78,9 @@ constexpr int16_t FULL_SCALE_AMPLITUDE = 12000;
 /** Volume of the audio output in dB. Calibrated by ear on the device together with FULL_SCALE_AMPLITUDE. */
 constexpr int32_t VOLUME_DB            = -6;
 
+/** Range of the volume curve in dB: a duty cycle near 0 is this much quieter than the full volume. */
+constexpr int32_t VOLUME_RANGE_DB      = 30;
+
 /** Sample rate of the audio output in Hz. */
 constexpr uint32_t SAMPLE_RATE         = 48000U;
 
@@ -111,18 +114,6 @@ size_t encodeCommand(const Command& cmd, uint8_t* buffer, size_t size);
 bool decodeCommand(const uint8_t* buffer, size_t len, Command& cmd);
 
 /**
- * Decode the latest valid command of several queued packets.
- *
- * @param[in]   packets Packets in the order of their arrival
- * @param[in]   lengths Length of every packet in bytes
- * @param[in]   count   Number of packets
- * @param[out]  cmd     Command of the last valid packet, only written if there is one
- *
- * @return If at least one packet is valid, it returns true otherwise false.
- */
-bool decodeLatest(const uint8_t* const* packets, const size_t* lengths, size_t count, Command& cmd);
-
-/**
  * Encode the ready packet.
  *
  * @param[out]  buffer  Destination buffer
@@ -143,7 +134,10 @@ size_t encodeReady(uint8_t* buffer, size_t size);
 bool isReady(const uint8_t* buffer, size_t len);
 
 /**
- * Get the sample amplitude of a duty cycle.
+ * Get the sample amplitude of a duty cycle. The volume follows a logarithmic
+ * curve, so equal steps of the duty cycle sound like equal steps of the
+ * loudness: the level is VOLUME_RANGE_DB * (dutyCycle / MAX_DUTY_CYCLE - 1) dB
+ * relative to FULL_SCALE_AMPLITUDE. A duty cycle of 0 is silence.
  *
  * @param[in]   dutyCycle   Duty cycle in digits, values above MAX_DUTY_CYCLE are clipped
  *

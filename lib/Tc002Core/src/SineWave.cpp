@@ -25,16 +25,18 @@
     DESCRIPTION
 *******************************************************************************/
 /**
- * @file   SquareWave.cpp
- * @brief  Square wave generator of the Ulanzi TC002 audio helper
+ * @file   SineWave.cpp
+ * @brief  Sine wave generator of the Ulanzi TC002 audio helper
  * @author Andreas Merkle <web@blue-andi.de>
  */
 
 /******************************************************************************
  * Includes
  *****************************************************************************/
-#include "SquareWave.h"
+#include "SineWave.h"
 #include "AudiodProtocol.h"
+
+#include <math.h>
 
 /******************************************************************************
  * Compiler Switches
@@ -56,75 +58,87 @@
  * Local Variables
  *****************************************************************************/
 
+/** Full scale of a sine table entry. */
+static const int32_t TABLE_FULL_SCALE = 32767;
+
 /******************************************************************************
  * Public Methods
  *****************************************************************************/
 
-SquareWave::SquareWave(uint32_t sampleRate) :
+SineWave::SineWave(uint32_t sampleRate) :
     m_sampleRate(sampleRate),
-    m_frequency(0U),
+    m_fadeSamples((sampleRate * FADE_TIME_MS) / 1000U),
+    m_step(0U),
     m_amplitude(0),
-    m_phase(0U)
+    m_nextStep(0U),
+    m_nextAmplitude(0),
+    m_isChangePending(false),
+    m_envelope(0U),
+    m_phase(0U),
+    m_table()
 {
-}
+    const double PI  = 3.14159265358979323846;
+    size_t       idx = 0U;
 
-SquareWave::~SquareWave()
-{
-}
-
-void SquareWave::setTone(uint32_t frequency, uint16_t dutyCycle)
-{
-    if (frequency != m_frequency)
+    /* A very low sample rate would have no fade at all, but the envelope divides by it. */
+    if (0U == m_fadeSamples)
     {
-        m_phase = 0U;
+        m_fadeSamples = 1U;
     }
 
-    m_frequency = frequency;
-    m_amplitude = AudiodProtocol::amplitude(dutyCycle);
+    for (idx = 0U; idx < TABLE_SIZE; ++idx)
+    {
+        const double angle = (2.0 * PI * static_cast<double>(idx)) / static_cast<double>(TABLE_SIZE);
+
+        m_table[idx]       = static_cast<int16_t>(lround(static_cast<double>(TABLE_FULL_SCALE) * sin(angle)));
+    }
 }
 
-bool SquareWave::isSilent() const
+SineWave::~SineWave()
 {
-    const bool isAboveNyquist = ((m_sampleRate / 2U) < m_frequency);
-
-    return ((0U == m_frequency) || (0 == m_amplitude) || (true == isAboveNyquist));
 }
 
-void SquareWave::fill(int16_t* samples, size_t count)
+void SineWave::setTone(uint32_t frequency, uint16_t dutyCycle)
+{
+    uint32_t step      = toStep(frequency);
+    int16_t  amplitude = AudiodProtocol::amplitude(dutyCycle);
+
+    if ((0U == step) || (0 == amplitude))
+    {
+        step      = 0U;
+        amplitude = 0;
+    }
+
+    /* Only the same audible tone keeps sounding. A silence always ends the
+     * sounding tone, even if the same tone is set again before the next fill.
+     */
+    if ((0U == step) || (step != m_step) || (amplitude != m_amplitude))
+    {
+        m_isChangePending = true;
+    }
+
+    m_nextStep      = step;
+    m_nextAmplitude = amplitude;
+}
+
+bool SineWave::isSilent() const
+{
+    return ((0U == m_envelope) && (0U == m_nextStep));
+}
+
+void SineWave::fill(int16_t* samples, size_t count)
 {
     if (nullptr == samples)
     {
         /* Guard path: no destination to fill. */
     }
-    else if (true == isSilent())
+    else
     {
         size_t idx = 0U;
 
         for (idx = 0U; idx < count; ++idx)
         {
-            samples[idx] = 0;
-        }
-
-        /* The next tone starts at a zero crossing, which avoids a click. */
-        m_phase = 0U;
-    }
-    else
-    {
-        const int16_t high = m_amplitude;
-        const int16_t low  = static_cast<int16_t>(-m_amplitude);
-        size_t        idx  = 0U;
-
-        for (idx = 0U; idx < count; ++idx)
-        {
-            /* The phase is below the sample rate, so twice of it fits into 32 bit for every sample rate up to 2 GHz. */
-            samples[idx]  = ((2U * m_phase) < m_sampleRate) ? high : low;
-
-            m_phase      += m_frequency;
-
-            if (m_phase >= m_sampleRate)
-            {
-                m_phase -= m_sampleRate;
-            }
+            samples[idx] = nextSample();
         }
     }
 }
@@ -136,6 +150,67 @@ void SquareWave::fill(int16_t* samples, size_t count)
 /******************************************************************************
  * Private Methods
  *****************************************************************************/
+
+uint32_t SineWave::toStep(uint32_t frequency) const
+{
+    uint32_t step = 0U;
+
+    if ((0U == frequency) || ((m_sampleRate / 2U) < frequency))
+    {
+        /* Silence: no frequency, or one which can not be represented. */
+    }
+    else
+    {
+        /* The frequency is at most half the sample rate, so the step is below 2^31. */
+        step = static_cast<uint32_t>((static_cast<uint64_t>(frequency) << 32U) / static_cast<uint64_t>(m_sampleRate));
+    }
+
+    return step;
+}
+
+int16_t SineWave::nextSample()
+{
+    int16_t sample = 0;
+
+    if (true == m_isChangePending)
+    {
+        if (0U < m_envelope)
+        {
+            --m_envelope;
+        }
+        else
+        {
+            /* The sounding tone faded out completely, the set tone starts at phase 0. */
+            m_step            = m_nextStep;
+            m_amplitude       = m_nextAmplitude;
+            m_phase           = 0U;
+            m_isChangePending = false;
+        }
+    }
+    else if ((0U != m_step) && (m_fadeSamples > m_envelope))
+    {
+        ++m_envelope;
+    }
+    else
+    {
+        /* Steady tone or silence. */
+        ;
+    }
+
+    if (0U != m_step)
+    {
+        const size_t tableIdx  = static_cast<size_t>(m_phase >> (32U - TABLE_BITS));
+        int32_t      value     = (static_cast<int32_t>(m_table[tableIdx]) * static_cast<int32_t>(m_amplitude)) / TABLE_FULL_SCALE;
+
+        value                  = (value * static_cast<int32_t>(m_envelope)) / static_cast<int32_t>(m_fadeSamples);
+        sample                 = static_cast<int16_t>(value);
+
+        /* The phase wraps around at the end of a period, which is intended. */
+        m_phase               += m_step;
+    }
+
+    return sample;
+}
 
 /******************************************************************************
  * External Functions
