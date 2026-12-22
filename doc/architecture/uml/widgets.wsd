@@ -2,6 +2,8 @@
 
 title Widgets
 
+skinparam classAttributeIconSize 0
+
 class YAGfx
 class YAGfxCanvas
 
@@ -12,7 +14,7 @@ end note
 abstract class Widget {
     - m_canvas : YAGfxCanvas
     + update(gfx : YAGfx&) : void
-    # {abstract} paint(gfx : YAGfx&) = 0 : void
+    # {abstract} paint(gfx : YAGfx&) : void
 }
 
 note left of Widget

@@ -1,6 +1,8 @@
 @startuml gfx
 
-title Graphic Base Functionality
+title Graphic Base Functionality
+
+skinparam classAttributeIconSize 0
 
 ' A C++ template alias is a UML TemplateBinding, which is a dependency
 ' stereotyped <<bind>>, never a generalization.
@@ -29,10 +31,10 @@ note right of baseGfxBitmap
 end note
 
 class "BaseGfxStaticBitmap<TColor, width : uint16_t, height : uint16_t>" as baseGfxStaticBitmap {
-    + getWidth() const : uint16_t
-    + getHeight() const : uint16_t
-    + getColor(x : int16_t, y : int16_t) = 0 : TColor&
-    + getColor(x : int16_t, y : int16_t) const : const TColor&
+    + getWidth() : uint16_t {query}
+    + getHeight() : uint16_t {query}
+    + getColor(x : int16_t, y : int16_t) : TColor&
+    + getColor(x : int16_t, y : int16_t) : const TColor& {query}
     + drawPixel(x : int16_t, y : int16_t, color : const TColor&) : void
 }
 
@@ -46,10 +48,10 @@ class "BaseGfxDynamicBitmap<TColor>" as baseGfxDynamicBitmap {
     + create(width : uint16_t, height : uint16_t) : bool
     + release()
     + isAllocated() : bool
-    + getWidth() const : uint16_t
-    + getHeight() const : uint16_t
-    + getColor(x : int16_t, y : int16_t) = 0 : TColor&
-    + getColor(x : int16_t, y : int16_t) const : const TColor&
+    + getWidth() : uint16_t {query}
+    + getHeight() : uint16_t {query}
+    + getColor(x : int16_t, y : int16_t) : TColor&
+    + getColor(x : int16_t, y : int16_t) : const TColor& {query}
     + drawPixel(x : int16_t, y : int16_t, color : const TColor&) : void
 }
 
@@ -59,11 +61,11 @@ note top of baseGfxDynamicBitmap
 end note
 
 class "BaseGfx<TColor>" as baseGfx {
-    + {abstract} getWidth() const = 0 : uint16_t
-    + {abstract} getHeight() const = 0 : uint16_t
-    + {abstract} getColor(x : int16_t, y : int16_t) = 0 : TColor&
-    + {abstract} getColor(x : int16_t, y : int16_t) const = 0 : const TColor&
-    + {abstract} drawPixel(x : int16_t, y : int16_t, color : const TColor&) = 0 : void
+    + {abstract} getWidth() : uint16_t {query}
+    + {abstract} getHeight() : uint16_t {query}
+    + {abstract} getColor(x : int16_t, y : int16_t) : TColor&
+    + {abstract} getColor(x : int16_t, y : int16_t) : const TColor& {query}
+    + {abstract} drawPixel(x : int16_t, y : int16_t, color : const TColor&) : void
     + drawVLine(x : int16_t, y : int16_t, width : uint16_t) : void
     + drawHLine(x : int16_t, y : int16_t, height : uint16_t) : void
     + drawLine(xs : int16_t, ys : int16_t, xe : int16_t, ye : int16_t, color : const TColor&) : void
@@ -87,15 +89,15 @@ class "BaseGfxCanvas<TColor>" as baseGfxCanvas {
     - m_height : uint16_t
     + BaseGfxCanvas(gfx : BaseGfx<TColor>, width : uint16_t, height : uint16_t, offsX : int16_t, offsY : int16_t)
     + setGfx(gfx : BaseGfx<TColor>&) : void
-    + getOffsX() const : int16_t
-    + getOffsY() const : int16_t
+    + getOffsX() : int16_t {query}
+    + getOffsY() : int16_t {query}
     + setOffsX(offsX : int16_t) : void
     + setOffsY(offsY : int16_t) : void
     + setWidth(width : uint16_t) : void
     + setHeight(height : uint16_t) : void
-    + getWidth() const : uint16_t
-    + getHeight() const : uint16_t
-    + getColor(x : int16_t, y : int16_t) const : const TColor&
+    + getWidth() : uint16_t {query}
+    + getHeight() : uint16_t {query}
+    + getColor(x : int16_t, y : int16_t) : const TColor& {query}
     + drawPixel(x : int16_t, y : int16_t, color : const TColor&) : void
 }
 
@@ -122,7 +124,7 @@ class "BaseFont<TColor>" as baseFont {
     + getGfxFont() : const GFXfont*
     + setGfxFont(gfxFont : const GFXfont*) : void
     + getHeigth() : uint16_t
-    + getCharBoundingBox(singleChar : char, width : uint16_t&, height : uint16_t) const : bool
+    + getCharBoundingBox(singleChar : char, width : uint16_t&, height : uint16_t) : bool {query}
     + drawChar(gfx : BaseGfx<TColor>&, cursorX : int16_t&, cursorY : int16_t&, singleChar : char, color : const TColor&) : void
 }
 
@@ -132,15 +134,15 @@ class "BaseGfxText<TColor>" as baseGfxText {
     - m_textColor : TColor
     - m_isTextWrapEnabled : bool
     - m_font : BaseFont<TColor>
-    + getTextCursorPos(x : int16_t&, y : int16_t&) const : void
-    + getTextCursorPosX() const : int16_t
-    + getTextCursorPosY() const : int16_t
+    + getTextCursorPos(x : int16_t&, y : int16_t&) : void {query}
+    + getTextCursorPosX() : int16_t {query}
+    + getTextCursorPosY() : int16_t {query}
     + setTextCursorPos(x : int16_t, y : int16_t) : void
-    + getTextColor() const : TColor
-    + setTextColor(color : const TColor&) const : void
-    + isTextWrapEnabled() const : bool
+    + getTextColor() : TColor {query}
+    + setTextColor(color : const TColor&) : void {query}
+    + isTextWrapEnabled() : bool {query}
     + setTextWrap(isEnabled : bool) : void
-    + getFont() const : BaseFont<TColor>&
+    + getFont() : BaseFont<TColor>& {query}
     + setFont(font : BaseFont<TColor>&) : void
     + getTextBoundingBox(width : uint16_t, height : uint16_t, text : const char*, boxWidth : uint16_t&, boxHeight : uint16_t&) : bool
     + drawChar(gfx : BaseGfx<TColor>&, singleChar : char) : void
@@ -162,7 +164,7 @@ class "BaseGfxPen<TColor>" as baseGfxPen {
     + moveTo(x : int16_t, y : int16_t) : void
     + lineTo(x : int16_t, y : int16_t) : void
     + plot(x : int16_t, y : int16_t) : void
-    + getColor() const : TColor
+    + getColor() : TColor {query}
     + setColor(color : const TColor&) : void
 }
 
@@ -187,11 +189,11 @@ end note
 YAGfx ..> baseGfx: <<bind>>\n<TColor -> Color>
 
 abstract class "IDisplay" as iDisplay {
-    + {abstract} begin() = 0 : bool
-    + {abstract} show() = 0 : void
-    + {abstract} isReady() = 0 : bool
-    + {abstract} setBrightness(brightness : uint8_t) = 0 : void
-    + {abstract} clear() = 0 : void
+    + {abstract} begin() : bool
+    + {abstract} show() : void
+    + {abstract} isReady() : bool
+    + {abstract} setBrightness(brightness : uint8_t) : void
+    + {abstract} clear() : void
 }
 
 note left of iDisplay
@@ -214,8 +216,8 @@ package "DisplayMgr" {
         + isReady() : bool
         + setBrightness(brightness : uint8_t) : void
         + clear() : void
-        + getColor(x : int16_t, y : int16_t) = 0 : TColor&
-        + getColor(x : int16_t, y : int16_t) const : Color&
+        + getColor(x : int16_t, y : int16_t) : TColor&
+        + getColor(x : int16_t, y : int16_t) : Color& {query}
         - drawPixel(x : int16_t, y : int16_t, color : const Color&) : void
         - write(singleChar : uint8_t) : size_t
     }
@@ -243,5 +245,10 @@ note right of displayMgr
 end note
 
 display <.. displayMgr: <<use>>
+
+legend bottom
+    Project specific stereotypes (Pixelix profile):
+    «typedef» (Class): C++ type alias.
+endlegend
 
 @enduml

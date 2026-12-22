@@ -26,13 +26,13 @@ idle --> fadeIn: [slot with an enabled plugin found]
 
 fadeIn --> active: [fade in complete]
 
-active --> fadeOut: [plugin disabled] or\n[plugin removed from slot] /\nselect the next slot with an enabled plugin
-active --> fadeOut: [timeout] and\n[next slot contains an enabled plugin] and\n[next slot __is not__ the current slot] /\nselect the next slot
-active --> fadeOut: [slot requested by user] and\n[requested slot contains an enabled plugin] and\n[requested slot __is not__ the current slot] /\nselect the requested slot
-active --> active: ([timeout] and\n[next slot contains an enabled plugin] and\n[next slot __is the same as__ the current slot]) or\n[slot duration reconfigured]
+active --> fadeOut: [plugin disabled or\nplugin removed from slot] /\nselect the next slot with an enabled plugin
+active --> fadeOut: [timeout and\nnext slot contains an enabled plugin and\nnext slot __is not__ the current slot] /\nselect the next slot
+active --> fadeOut: [slot requested by user and\nrequested slot contains an enabled plugin and\nrequested slot __is not__ the current slot] /\nselect the requested slot
+active --> active: [(timeout and\nnext slot contains an enabled plugin and\nnext slot __is the same as__ the current slot) or\nslot duration reconfigured]
 
-fadeOut --> idle: [fade out complete] and\n[no slot selected]
-fadeOut --> fadeIn: [fade out complete] and\n[slot selected]
+fadeOut --> idle: [fade out complete and\nno slot selected]
+fadeOut --> fadeIn: [fade out complete and\nslot selected]
 
 note top of active
     If the user configures a slot duration of 0 ms, the timer stays

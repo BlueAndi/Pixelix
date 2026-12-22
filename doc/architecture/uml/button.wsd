@@ -2,9 +2,9 @@
 
 title User Button Debouncing
 
-' UML 2.5.1: every branch of a fork either joins or ends. The ISR branch and
-' the task branch both run forever, so each one ends with "detach" instead of
-' flowing into an unreachable final node.
+' UML 2.5.1: every branch of a fork either joins or ends. The ISR branch ends
+' with a flow final node after each interrupt; the task branch runs forever,
+' its flow final node is never reached.
 
 note right
     Design: the ISR only reports that a button edge was detected.
@@ -24,7 +24,7 @@ fork
 
     note right: Runs in the ISR.
 
-    detach
+    end
 
 fork again
 
@@ -33,35 +33,35 @@ fork again
         :Wait up to DEBOUNCING_TIME / 4 (25 ms)
         for a button id on the queue;
 
-        if (Button id received?) then (yes)
+        if (Button id received?) then ([yes])
             :(Re)start the debounce timer
             (DEBOUNCING_TIME) of that button;
-        else (no)
+        else ([no])
         endif
 
-        while (For every button?) is (next button)
+        while (For every button?) is ([next button])
 
-            if (Debounce timer running and timed out?) then (yes)
+            if (Debounce timer running and timed out?) then ([yes])
 
                 :Read the button pin level;
                 :Derive PRESSED or RELEASED from the level;
 
-                if (State differs from the stored one?) then (yes)
+                if (State differs from the stored one?) then ([yes])
                     :Store the new button state;
                     :Notify the observer;
-                else (no)
+                else ([no])
                 endif
 
                 :Stop the debounce timer;
 
-            else (no)
+            else ([no])
             endif
 
-        endwhile (all buttons done)
+        endwhile ([all buttons done])
 
-    repeat while (Run forever?) is (yes)
+    repeat while (Run forever?) is ([yes]) not ([no])
 
-    detach
+    end
 
 end fork
 

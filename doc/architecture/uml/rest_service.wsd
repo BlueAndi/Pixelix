@@ -2,13 +2,15 @@
 
 title REST Service
 
+skinparam classAttributeIconSize 0
+
 ' UML 2.5.1 has no "struct" classifier and an interface declares no
 ' constructors. A C++ struct is modelled as a class with a stereotype.
 
 interface IService {
-    + {abstract} start() = 0 : bool
-    + {abstract} stop() = 0 : void
-    + {abstract} process() = 0 : void
+    + {abstract} start() : bool
+    + {abstract} stop() : void
+    + {abstract} process() : void
 }
 
 class RestService <<singleton>> {
@@ -107,5 +109,12 @@ Request --> RequestId
 Request --> PreProcessCallback
 RequestQueue o--> "*" Request
 ResponseQueue o--> "*" Response
+
+legend bottom
+    Project specific stereotypes (Pixelix profile):
+    «singleton» (Class): exactly one instance exists.
+    «typedef» (Class): C++ type alias.
+    «struct» (Class): C++ struct, a data structure with public members only.
+endlegend
 
 @enduml

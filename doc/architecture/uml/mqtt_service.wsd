@@ -9,56 +9,56 @@ start
 
 :Read device id via SettingsService;
 
-if (Load /configuration/mqttService.json successful?) then (yes)
-else (no)
+if (Load /configuration/mqttService.json successful?) then ([yes])
+else ([no])
   :Persist default MQTT configuration;
 endif
 
 :connectAllBrokers();
 
-while (Service running?) is (yes)
+while (Service running?) is ([yes])
 
   :MqttService::process();
 
-  if (Settings topic already registered?) then (yes)
-  else (no)
+  if (Settings topic already registered?) then ([yes])
+  else ([no])
     :Register topic "mqttService/mqtt"
     via TopicHandlerService;
   endif
 
   :For each MqttBrokerConnection;
 
-  if (State == DISCONNECTED?) then (yes)
-    if (Reconnect timer expired and WiFi connected?) then (yes)
+  if (State == DISCONNECTED?) then ([yes])
+    if (Reconnect timer expired and WiFi connected?) then ([yes])
       :Try MQTT connect;
-      if (Connected?) then (yes)
+      if (Connected?) then ([yes])
         :Publish birth payload;
         :Resubscribe stored topics;
-      else (no)
+      else ([no])
         :Restart reconnect timer;
       endif
-    else (no)
+    else ([no])
     endif
-  else (no)
-    if (State == CONNECTED?) then (yes)
+  else ([no])
+    if (State == CONNECTED?) then ([yes])
       :PubSubClient.loop();
-      if (Connection lost?) then (yes)
+      if (Connection lost?) then ([yes])
         :Set state DISCONNECTED;
         :Restart reconnect timer;
-      else (no)
+      else ([no])
       endif
-    else (no)
+    else ([no])
     endif
   endif
 
-  if (TopicHandlerService setTopic("mqtt")?) then (yes)
+  if (TopicHandlerService setTopic("mqtt")?) then ([yes])
     :Update settings and save /configuration/mqttService.json;
     :disconnectAllBrokers();
     :connectAllBrokers();
-  else (no)
+  else ([no])
   endif
 
-endwhile (no)
+endwhile ([no])
 
 :MqttService::stop();
 :Unregister topic "mqttService/mqtt";

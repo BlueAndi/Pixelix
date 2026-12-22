@@ -44,7 +44,8 @@ RestartState: entry / Stop all services.
 RestartState: entry / Unmount the filesystem.
 RestartState: do / Restart.
 
-[*] --> InitState: Power up
+[*] --> InitState
+note left of InitState: Entered after power up.
 
 InitState --> APState: [button pressed] /\nset WiFi access point mode
 InitState --> ConnectingState: [button released] /\nset WiFi station mode

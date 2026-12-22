@@ -9,9 +9,9 @@ start
 
 :Read device id via SettingsService;
 
-if (Any /configuration/timerService/timer<n>.json exists?) then (yes)
+if (Any /configuration/timerService/timer<n>.json exists?) then ([yes])
   :Load each timer from its own file;
-else (no)
+else ([no])
   :Take /configuration/timerService.json over, if it exists
   (the file is kept for older versions);
   :Save each timer to its own file;
@@ -21,48 +21,48 @@ endif
 via TopicHandlerService;
 :Start process timer (100 ms);
 
-while (Service running?) is (yes)
+while (Service running?) is ([yes])
 
   :TimerService::process();
 
-  if (Process timer timeout?) then (yes)
+  if (Process timer timeout?) then ([yes])
     :Read current time via ClockDrv;
     :Evaluate TimerSetting[0..7];
 
-    if (Any enabled timer is signalling?) then (yes)
-      if (Display state ON?) then (yes)
+    if (Any enabled timer is signalling?) then ([yes])
+      if (Display state ON?) then ([yes])
         :DisplayMgr::displayOn();
-      else (no)
+      else ([no])
       endif
 
-      if (Display state OFF?) then (yes)
+      if (Display state OFF?) then ([yes])
         :DisplayMgr::displayOff();
-      else (no)
+      else ([no])
       endif
 
-      if (Brightness in [0..255]?) then (yes)
+      if (Brightness in [0..255]?) then ([yes])
         :DisplayMgr::setBrightness();
-      else (no)
+      else ([no])
       endif
 
-      if (Alarm set? (only with melody service)) then (yes)
+      if (Alarm set? (only with melody service)) then ([yes])
         :Alarm handler: AlarmService::raiseAlarm(melody);
-      else (no)
+      else ([no])
       endif
-    else (no)
+    else ([no])
     endif
 
     :Restart process timer;
-  else (no)
+  else ([no])
   endif
 
-  if (TopicHandlerService setTopic("timer/<n>")?) then (yes)
+  if (TopicHandlerService setTopic("timer/<n>")?) then ([yes])
     :Update the in-memory timer setting;
     :Save /configuration/timerService/timer<n>.json;
-  else (no)
+  else ([no])
   endif
 
-endwhile (no)
+endwhile ([no])
 
 :TimerService::stop();
 :Unregister the topics "timerService/timer/<n>";
