@@ -65,6 +65,7 @@ See [esp32-common.md](esp32-common.md#boot-chain-and-update) for the description
 
 - The firmware must fit into 1728 KiB. A new service or plugin is added to `small` or `tiny` only if it is needed on these boards; otherwise it goes into `normal` only. Check the size of the firmware of every environment of this family before adding a library.
 - The web pages, plugin pages and icons share 1408 KiB of LittleFS with the configuration and the plugin data. Keep web assets small and compressed.
+- Every environment of this family sets `CONFIG_COLOR_DEPTH=16` in `config/board.ini`: the frame buffers of the graphics stack use RGB565 instead of the default 32 bit colour (`lib/YAGfx/src/YAColor.h`), which halves the memory per pixel. Keep it for new boards of this family.
 - Without PSRAM, `PsramJsonDocument` falls back to the normal heap (`lib/Utilities/src/PsramJsonDocument.hpp`). Large JSON documents (REST responses of plugins, configuration) therefore compete with Wi-Fi, TCP/IP and the web server for internal RAM. Size JSON documents to what is needed and release them early.
 - HTTPS requests need a TLS session on the heap; on these boards a request may fail if the heap is fragmented. Plugins should tolerate failed requests and retry later.
 - The HUB75 driver keeps its DMA frame buffers in internal RAM (the classic ESP32 cannot use PSRAM for DMA); together with the flash this is the reason why the HUB75 board uses `tiny` (estimate, not measured). A larger panel or a deeper colour depth costs RAM directly.
