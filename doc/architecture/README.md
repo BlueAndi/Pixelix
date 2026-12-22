@@ -104,7 +104,7 @@ The application, the services and the plugins are the same sources on every targ
 | ------ | -------- | ------------ | -------------- |
 | ESP32 4 MB | [esp32-4mb.md](platforms/esp32-4mb.md) | `az-delivery-devkit-v4-LED-32x8`, `esp32doit-devkit-v1-LED-32x8`, `esp32doit-devkit-v1-HUB75-64x64`, `esp32-nodemcu-LED-32x8` | Flash and RAM are the limit, profiles `small` / `tiny` |
 | ESP32 8/16 MB | [esp32-large-flash.md](platforms/esp32-large-flash.md) | `adafruit_feather_esp32_v2-LED-32x8`, `lilygo-ttgo-t-display-TFT-32x8`, `m5stack_core-TFT-32x8` | Enough flash, internal RAM is the limit, profile `normal` |
-| ESP32-S3 | [esp32-s3.md](platforms/esp32-s3.md) | `adafruit_matrixportal_s3-HUB75-64x64[-makapix]`, `esp32-s3-devkitc-1-n16r8v-LED-32x8`, `esp32-s3-devkitc-1-n16r8v-LED-32x16`, `lilygo-t-display-s3-TFT-32x8`, `lilygo-t-display-s3-TFT-64x16[-makapix]` | PSRAM on most boards, Makapix variants |
+| ESP32-S3 | [esp32-s3.md](platforms/esp32-s3.md) | `adafruit_matrixportal_s3-HUB75-64x64[-makapix]`, `esp32-s3-devkitc-1-n16r8v-LED-32x8`, `esp32-s3-devkitc-1-n16r8v-LED-32x16`, `lilygo-t-display-s3-TFT-32x8`, `lilygo-t-display-s3-TFT-64x16[-makapix]` | PSRAM on every board, Makapix variants with PSRAMFS |
 | ESP32-S2 | [esp32-s2.md](platforms/esp32-s2.md) | `wemos_lolin_s2_mini-LED-32x8` | Single core, no I2S audio |
 | Ulanzi TC001 | [ulanzi-tc001.md](platforms/ulanzi-tc001.md) | `ulanzi-tc001-LED-32x8` | ESP32 4 MB product with battery and buzzer |
 | Ulanzi TC002 | [ulanzi-tc002.md](platforms/ulanzi-tc002.md) | `ulanzi-tc002-LED-52x16` | Linux program with supervisor and web update with rollback |
