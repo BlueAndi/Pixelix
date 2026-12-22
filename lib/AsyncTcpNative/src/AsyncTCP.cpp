@@ -75,6 +75,7 @@ static IPAddress toIPAddress(uint32_t netOrderAddr);
 AsyncClient::AsyncClient(int sock) :
     m_socket(sock),
     m_isCloseRequested(false),
+    m_closeRequestTime(0U),
     m_isNoDelay(false),
     m_isAckPending(false),
     m_rxTimeout(0U),
@@ -269,7 +270,18 @@ bool AsyncClient::canSend() const
 
 void AsyncClient::close()
 {
-    requestClose();
+    if (false == hasPendingTxData())
+    {
+        requestClose();
+    }
+    else
+    {
+        /* The event loop sends the pending data first, see process(). The
+         * timestamp is written before the flag, which publishes it.
+         */
+        m_closeRequestTime = millis();
+        m_isCloseRequested = true;
+    }
 }
 
 int8_t AsyncClient::abort()
@@ -441,10 +453,40 @@ void AsyncClient::process(bool isReadable, bool isWritable)
     {
         /* Guard: no connection. */
     }
-    /* Another thread requested the close, see requestClose(). */
+    /* A close is requested, see close() and requestClose(). Pending data is
+     * sent first, unless the peer is lost or the flush takes too long.
+     * Received data is ignored meanwhile.
+     */
     else if (true == m_isCloseRequested)
     {
-        handleDisconnect();
+        bool isFlushPending = (true == hasPendingTxData()) &&
+                              (TX_FLUSH_TIMEOUT > (millis() - m_closeRequestTime));
+
+        if (false == isFlushPending)
+        {
+            handleDisconnect();
+        }
+        else if (true == isWritable)
+        {
+            bool isPeerLost = false;
+
+            {
+                std::lock_guard<std::mutex> guard(m_txMutex);
+
+                (void)sendLocked(isPeerLost);
+            }
+
+            if ((true == isPeerLost) ||
+                (false == hasPendingTxData()))
+            {
+                handleDisconnect();
+            }
+        }
+        else
+        {
+            /* Wait until the socket is writable again. */
+            ;
+        }
     }
     else if (true == isReadable)
     {
@@ -736,8 +778,10 @@ void AsyncClient::requestClose()
     {
         /* The disconnect handler may destroy this client, which must not
          * happen while the event loop works with it. Therefore the close is
-         * performed by the event loop thread, see process().
+         * performed by the event loop thread, see process(). The timestamp
+         * marks the flush time as elapsed, so pending data is discarded.
          */
+        m_closeRequestTime = millis() - TX_FLUSH_TIMEOUT;
         m_isCloseRequested = true;
     }
 }

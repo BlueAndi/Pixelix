@@ -1,0 +1,97 @@
+@startuml tc002_startup_update
+
+title Ulanzi TC002 Startup And Web Update
+
+' Activity diagram, the swimlanes are activity partitions (UML 2.5.1, 15.6.4).
+' The supervisor replaces zkgui in the same process, so both run in the init
+' service zkswe. Pixelix is a child process of the supervisor.
+
+|zkgui|
+start
+:init starts ssd_init.sh, zkdaemon and adbd;
+:init starts the service zkswe (/bin/zkgui);
+:Read /tmp/EasyUI.cfg, else /res/etc/EasyUI.cfg;
+:Load the startup library
+/res/lib/libpixelix-boot.so;
+
+|libpixelix-boot.so|
+:ELF constructor: read
+/data/pixelix/state/boot-attempts;
+
+if (Supervisor present and boot-attempts < 3?) then ([yes])
+    :boot-attempts + 1
+    (temporary file, then rename);
+    :execve /data/pixelix/bin/supervisor
+    (replaces zkgui in the same process);
+else ([no])
+    :Start "supervisor usb-keeper" detached
+    (only if the supervisor is present);
+    :Copy /res/etc/EasyUI-ulanzi.cfg
+    to /tmp/EasyUI.cfg;
+    :execve /bin/zkgui, which loads
+    /res/lib/libzkgui.so:
+    the Ulanzi app runs (fallback);
+    stop
+endif
+
+|supervisor|
+:Set sys.zkapp.state = running
+(otherwise zkdaemon reflashes res);
+:Remove part files of interrupted uploads;
+:Schedule the USB checks at 5 s, 15 s and 30 s:
+reconnect only if current_speed reads UNKNOWN;
+
+repeat
+    if (Last exit code 0 and an update
+    staged in /tmp/pixelix/update?) then ([yes])
+        :Firmware: program -> program.prev,
+        new program -> program, create update-pending;
+        :Filesystem: merge data.tar into data/
+        (runtime state is kept);
+    else ([no])
+    endif
+
+    :Start bin/program --work-dir /data/pixelix
+    as child process;
+
+    |Pixelix (program)|
+    :Initialize board, services and plugins,
+    Wi-Fi in station or access point mode;
+    :Run: display, web interface, REST, MQTT;
+    note right
+        Running for 60 s counts as healthy. The supervisor then
+        resets boot-attempts to 0, deletes update-pending and
+        sets sys.zkapp.state = running again.
+    end note
+
+    if (Firmware or filesystem
+    uploaded on the update page?) then ([yes])
+        :Check the upload (size, ARM ELF
+        or tar structure, free space);
+        :Stage it in /tmp/pixelix/update;
+        :Request restart (exit code 0);
+    else ([no])
+        :End by restart request (exit code 0)
+        or by a crash (other exit code, signal);
+    endif
+
+    |supervisor|
+    if (Exit code 0?) then ([yes])
+        :Restart at once;
+    else ([no])
+        if (update-pending, program.prev present and
+        3 failed starts before the healthy mark?) then ([yes])
+            :Roll back: program -> program.failed,
+            program.prev -> program;
+        else ([no])
+            :Wait with back-off
+            1 s, 2 s, 4 s ... 30 s;
+        endif
+    endif
+repeat while (program or program.prev startable?) is ([yes]) not ([no])
+
+:Copy /res/etc/EasyUI-ulanzi.cfg to /tmp/EasyUI.cfg
+and execve /bin/zkgui (Ulanzi fallback);
+stop
+
+@enduml

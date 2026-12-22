@@ -44,6 +44,14 @@
  * Compile Switches
  *****************************************************************************/
 
+/**
+ * With 1 the MAC address and the chip id are virtual. A target with a real
+ * network interface sets it to 0 and implements getEFuseMAC() and getChipId().
+ */
+#ifndef CONFIG_HAL_NATIVE_NET_STUB
+#define CONFIG_HAL_NATIVE_NET_STUB 1
+#endif /* CONFIG_HAL_NATIVE_NET_STUB */
+
 /******************************************************************************
  * Includes
  *****************************************************************************/
@@ -183,6 +191,8 @@ public:
         return "N/A";
     }
 
+#if (0 != CONFIG_HAL_NATIVE_NET_STUB)
+
     /**
      * Get the MAC address, which is programmed in the eFuse.
      *
@@ -202,6 +212,24 @@ public:
     {
         chipId = VIRTUAL_CHIP_ID;
     }
+
+#else /* (0 != CONFIG_HAL_NATIVE_NET_STUB) */
+
+    /**
+     * Get the MAC address of the network interface.
+     *
+     * @param[out] macAddr  MAC address, e.g. "CC:C4:B2:44:26:41"
+     */
+    void getEFuseMAC(String& macAddr) const final;
+
+    /**
+     * Get the chip id, derived from the MAC address of the network interface.
+     *
+     * @param[out] chipId   Chip id, 12 hex digits, e.g. "CCC4B2442641"
+     */
+    void getChipId(String& chipId) const final;
+
+#endif /* (0 != CONFIG_HAL_NATIVE_NET_STUB) */
 
     /**
      * Get the PSRAM size.

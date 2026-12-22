@@ -191,7 +191,14 @@ class ConfigureCommonTest(unittest.TestCase):
                     "LAYOUT_OTHER"
                 ),
             )
-            self.assertFalse((other_dst / "generic.txt").exists())
+            # Without a specific layout the firmware uses LAYOUT_GENERIC
+            # (lib/Views/src/Layouts.h), so its files are copied.
+            self.assertEqual("generic", (other_dst / "generic.txt").read_text(
+                encoding="utf-8"
+            ))
+            self.assertFalse((other_dst / "layout.txt").exists())
+            # A specific layout does not get the generic files in addition.
+            self.assertFalse((dst / "generic.txt").exists())
             manifest["pixelix"]["name"] = "other"
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
             self.assertEqual(

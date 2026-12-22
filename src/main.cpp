@@ -56,6 +56,12 @@
 #include "TwoButtonCtrl.hpp"
 #include "ThreeButtonCtrl.hpp"
 
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+
+#include <AlarmService.h>
+
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
+
 #if (configCHECK_FOR_STACK_OVERFLOW > 0)
 #include "freertos/task.h"
 #endif /* (configCHECK_FOR_STACK_OVERFLOW > 0) */
@@ -246,6 +252,24 @@ void setup()
      * Do this after init state!
      */
     Board::getInstance().getButtonDrv().registerObserver(gButtonHandler);
+
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+
+    /* Any button press stops a running alarm and causes no other action. */
+    gButtonHandler.registerPressInterceptor(
+        []() -> bool {
+            AlarmService& alarmService = AlarmService::getInstance();
+            bool          isConsumed   = alarmService.isAlarmActive();
+
+            if (true == isConsumed)
+            {
+                alarmService.stopAlarm();
+            }
+
+            return isConsumed;
+        });
+
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
 
     /* Initialize task watchdog. */
     (void)esp_task_wdt_init(TASK_WDT_TIMEOUT_S, true);

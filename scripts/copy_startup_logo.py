@@ -50,8 +50,8 @@ def copy_startup_logo(layout: str) -> bool:
     """Copy the startup logo which fits to the display layout.
 
     The logo is not scaled by the firmware, therefore every display layout
-    needs its own one. It is a generated part of the filesystem image and
-    not under version control.
+    needs its own one. It is a generated part of the filesystem image and not
+    under version control.
 
     If no logo exists for the layout, a logo left over from another layout is
     removed. Otherwise it would be shown cropped. Without a logo the firmware

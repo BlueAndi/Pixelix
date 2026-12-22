@@ -38,6 +38,7 @@ This index puts user guides first. For a first installation, start with the
 - [Configure boards and build variants](./config/README.md)
 - [Custom ESP-IDF libraries](./CUSTOM-IDF-LIBRARIES.md)
 - [Software architecture](./architecture/README.md)
+  - [Platform families](./architecture/README.md#platforms): ESP32 4 MB, ESP32 8/16 MB, ESP32-S3, ESP32-S2, Ulanzi TC001, Ulanzi TC002, native simulator
 - [Develop a plugin](./PLUGIN-DEV.md)
 - [Third-party libraries and license information](./USED-LIBRARIES.md)
 - [Web frontend conventions](./WEB-CONVENTIONS.md)

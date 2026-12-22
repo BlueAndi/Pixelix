@@ -388,54 +388,79 @@ void DateTimePlugin::updateDateTime(bool force)
 
     if (true == isClockAvailable)
     {
-        bool showDate = false;
-        bool showTime = false;
+        bool showDate        = false;
+        bool showTime        = false;
+        bool canShowTogether = false;
 
         /* Decide what to show. */
         switch (m_mode)
         {
-        case MODE_DATE_TIME: {
-            uint32_t duration          = (nullptr == m_slotInterf) ? 0U : m_slotInterf->getDuration();
-            uint8_t  halfDurationTicks = 0U;
-            uint8_t  fullDurationTicks = 0U;
+        case MODE_DATE_TIME:
+            /* If the view can show time and date together (e.g. in two lines),
+             * there is no need to switch between them. This is decided on every
+             * update, because it depends on the font, which can change at any time.
+             */
+            canShowTogether = m_view.canShowDateAndTimeTogether();
 
-            /* If infinite duration was set, switch between time and date with a fix period. */
-            if (0U == duration)
+            /* A font change at runtime can switch between together and alternating
+             * mode. Redraw immediately, otherwise the old text would stay until the
+             * next scheduled change. Start the alternating sequence from the beginning.
+             */
+            if (canShowTogether != m_wasShownTogether)
             {
-                duration = DURATION_DEFAULT;
+                m_wasShownTogether = canShowTogether;
+                m_durationCounter  = 0U;
+                force              = true;
             }
 
-            halfDurationTicks = (duration / (2U * MS_TO_SEC_DIVIDER));
-            fullDurationTicks = 2U * halfDurationTicks;
-
-            /* The time shall be shown in the first half slot duration. */
-            if ((halfDurationTicks >= m_durationCounter) ||
-                (fullDurationTicks < m_durationCounter))
+            if (true == canShowTogether)
             {
                 showTime = true;
+                showDate = true;
             }
             else
             {
-                showDate = true;
-            }
+                uint32_t duration          = (nullptr == m_slotInterf) ? 0U : m_slotInterf->getDuration();
+                uint8_t  halfDurationTicks = 0U;
+                uint8_t  fullDurationTicks = 0U;
 
-            /* Reset duration counter after a complete plugin slot duration is finished. */
-            if (fullDurationTicks < m_durationCounter)
-            {
-                m_durationCounter = 0U;
-            }
+                /* If infinite duration was set, switch between time and date with a fix period. */
+                if (0U == duration)
+                {
+                    duration = DURATION_DEFAULT;
+                }
 
-            /* Force the update in case it changes from time to date or vice versa.
-             * This must be done, because we can not rely on the comparison whether
-             * the date/time changed and a update is necessary anyway.
-             */
-            if ((0U == m_durationCounter) ||
-                ((halfDurationTicks + 1U) == m_durationCounter))
-            {
-                force = true;
+                halfDurationTicks = (duration / (2U * MS_TO_SEC_DIVIDER));
+                fullDurationTicks = 2U * halfDurationTicks;
+
+                /* The time shall be shown in the first half slot duration. */
+                if ((halfDurationTicks >= m_durationCounter) ||
+                    (fullDurationTicks < m_durationCounter))
+                {
+                    showTime = true;
+                }
+                else
+                {
+                    showDate = true;
+                }
+
+                /* Reset duration counter after a complete plugin slot duration is finished. */
+                if (fullDurationTicks < m_durationCounter)
+                {
+                    m_durationCounter = 0U;
+                }
+
+                /* Force the update in case it changes from time to date or vice versa.
+                 * This must be done, because we can not rely on the comparison whether
+                 * the date/time changed and a update is necessary anyway.
+                 */
+                if ((0U == m_durationCounter) ||
+                    ((halfDurationTicks + 1U) == m_durationCounter))
+                {
+                    force = true;
+                }
             }
-        }
-        break;
+            break;
 
         case MODE_DATE_ONLY:
             showDate = true;
@@ -458,7 +483,29 @@ void DateTimePlugin::updateDateTime(bool force)
             m_view.setCurrentTime(timeInfo);
         }
 
-        if (true == showTime)
+        if ((true == showTime) && (true == showDate))
+        {
+            /* Show time and date together, time in the first line and date in
+             * the second line. Update in case its forced to do it, the time
+             * changed or the day changed.
+             */
+            if ((true == force) ||
+                (m_shownSecond != timeInfo.tm_sec) ||
+                (m_shownDayOfTheYear != timeInfo.tm_yday))
+            {
+                String timeAndDateAsStr;
+
+                /* Format both parts in one call, so an empty part does not suppress the other. */
+                if (true == getTimeAsString(timeAndDateAsStr, "{hc}" + m_timeFormat + "\n" + m_dateFormat, &timeInfo))
+                {
+                    m_view.setFormatText(timeAndDateAsStr);
+
+                    m_shownSecond       = timeInfo.tm_sec;
+                    m_shownDayOfTheYear = timeInfo.tm_yday;
+                }
+            }
+        }
+        else if (true == showTime)
         {
             /* Show the time only in case
              * its forced to do it or
@@ -538,7 +585,7 @@ bool DateTimePlugin::getTimeAsString(String& time, const String& format, const t
         const uint32_t MAX_TIME_BUFFER_SIZE = 128U;
         char           buffer[MAX_TIME_BUFFER_SIZE];
 
-        if (0U != strftime(buffer, sizeof(buffer), format.c_str(), currentTime))
+        if (0U != strftime(buffer, sizeof(buffer), format.c_str(), timeStructPtr))
         {
             time         = buffer;
             isSuccessful = true;

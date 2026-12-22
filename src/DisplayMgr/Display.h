@@ -61,7 +61,7 @@
 /**
  * This display represents a LED matrix of 32x8 NeoPixels (WS2812B).
  */
-class Display : public IDisplay
+class Display final : public IDisplay
 {
 public:
 

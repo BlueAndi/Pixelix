@@ -44,10 +44,11 @@
  * Includes
  *****************************************************************************/
 #include "Layouts.h"
-#include "./layout/IconTextLampViewGeneric.h"
-#include "./layout/IconTextLampView32x8.h"
-#include "./layout/IconTextLampView32x16.h"
-#include "./layout/IconTextLampView64x64.h"
+#include "./layout/generic/IconTextLampViewGeneric.h"
+#include "./layout/32x8/IconTextLampView32x8.h"
+#include "./layout/32x16/IconTextLampView32x16.h"
+#include "./layout/52x16/IconTextLampView52x16.h"
+#include "./layout/64x64/IconTextLampView64x64.h"
 
 /******************************************************************************
  * Macros
@@ -92,6 +93,20 @@ public:
  */
 template <>
 class IconTextLampView<LAYOUT_32X16> : public IconTextLampView32x16
+{
+public:
+
+    /**
+     * Destroys the view.
+     */
+    virtual ~IconTextLampView() = default;
+};
+
+/**
+ * View for icon, text and lamps for 52x16 display.
+ */
+template <>
+class IconTextLampView<LAYOUT_52X16> : public IconTextLampView52x16
 {
 public:
 

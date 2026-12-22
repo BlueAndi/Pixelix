@@ -44,6 +44,7 @@
 /******************************************************************************
  * Includes
  *****************************************************************************/
+#include <stdint.h>
 
 /** Webserver configuration constants. */
 namespace WebConfig
@@ -62,6 +63,15 @@ namespace WebConfig
 #define CONFIG_WEBSERVER_PORT (80U)
 
 #endif /* CONFIG_WEBSERVER_PORT */
+
+#ifndef CONFIG_TC002_UPDATE
+
+/** Firmware and filesystem update of the Ulanzi TC002 over the REST API
+ * (0: disabled, 1: enabled). Only the TC002 build enables it.
+ */
+#define CONFIG_TC002_UPDATE (0)
+
+#endif /* CONFIG_TC002_UPDATE */
 
 /** Web server port */
 static const uint32_t WEBSERVER_PORT   = CONFIG_WEBSERVER_PORT;

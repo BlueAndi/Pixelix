@@ -66,7 +66,7 @@
 /**
  * Serial interface for test purposes only.
  */
-class HardwareSerial : public Stream
+class HardwareSerial final : public Stream
 {
 public:
 

@@ -23,7 +23,7 @@ package "HAL contracts" as contractsPkg {
 
     class "SensorChannelType<T>" as sensorChannelType
     sensorChannelType ..|> iSensorChannel
-    iSensor --> iSensorChannel: <<provide>>
+    iSensor "1" --> "0..*" iSensorChannel: provides >
 }
 
 package "HAL implementations" as halPkg {
@@ -92,5 +92,10 @@ package "Application" as appPkg {
 display ....> iDisplayDrv: <<use>>
 app ....> iBoard: <<use>>
 sensorDataProvider ...> iSensor: <<use>>
+
+legend bottom
+    Project specific stereotypes (Pixelix profile):
+    «singleton» (Class): exactly one instance exists.
+endlegend
 
 @enduml

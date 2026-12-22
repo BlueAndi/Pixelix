@@ -1,0 +1,49 @@
+@startuml native_deployment
+
+title Native Simulator: Deployment
+
+' Deployment diagram (UML 2.5.1, section 19): artifacts are deployed by nesting
+' them into the node which holds them, communication paths are plain lines.
+
+skinparam nodesep 25
+skinparam ranksep 40
+
+legend top right
+    «directory» is a project specific stereotype on Node: a directory
+    of the host file system. «executable», «library» and «file» are
+    standard stereotypes of the Standard Profile on Artifact.
+endlegend
+
+node "PC (Windows or Linux, x86-64)" <<device>> as pc {
+
+    node "Windows / Linux" <<executionEnvironment>> as os {
+        artifact "pixelix[.exe] (release) or\nprogram[.exe] (build)" <<executable>> as program
+        artifact "SDL3\n(window, input, audio)" <<library>> as sdl
+        artifact "start.sh / start.cmd\n(release launcher)" <<file>> as launcher
+
+        node "Web browser" <<executionEnvironment>> as browser {
+            artifact "Pixelix web interface\nhttp://localhost:8080" <<file>> as webUi
+        }
+    }
+
+    node "Working directory (--work-dir)\n.pio/build/<env>/fs or the extracted pixelix/" <<directory>> as workDir {
+        artifact "data/\nweb pages, configuration" <<file>> as dataDir
+        artifact "preferences.txt\n(settings, replaces NVS)" <<file>> as preferences
+        artifact "imgui.ini\n(window layout)" <<file>> as imguiIni
+    }
+
+    node "Monitor\n(SDL3 window: LED grid,\nbuttons)" <<device>> as monitor
+    node "Keyboard, mouse" <<device>> as input
+    node "Audio output\n(melodies)" <<device>> as audio
+}
+
+node "MQTT broker /\nHome Assistant\n(plain, no TLS)" <<device>> as broker
+node "Internet service\n(plain HTTP, no TLS)" <<device>> as internet
+
+os -- monitor
+os -- input
+os -- audio
+pc -- broker : MQTT, REST (LAN)
+pc -- internet : HTTP
+
+@enduml

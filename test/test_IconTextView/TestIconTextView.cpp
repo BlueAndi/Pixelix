@@ -91,6 +91,7 @@ static void testIconAndText();
 static void testIconOnly();
 static void testTextOnly();
 static void testIconOnlyFullSize();
+static void testEmptyTextDropsOldText();
 
 /******************************************************************************
  * Local Variables
@@ -140,6 +141,7 @@ extern int main(int argc, char** argv)
     RUN_TEST(testIconOnly);
     RUN_TEST(testTextOnly);
     RUN_TEST(testIconOnlyFullSize);
+    RUN_TEST(testEmptyTextDropsOldText);
 
     return UNITY_END();
 }
@@ -338,4 +340,50 @@ static void testIconOnlyFullSize()
     TEST_ASSERT_EQUAL_INT16(0, top);
     TEST_ASSERT_EQUAL_INT16(static_cast<int16_t>(CONFIG_LED_MATRIX_WIDTH - 1U), right);
     TEST_ASSERT_EQUAL_INT16(static_cast<int16_t>(CONFIG_LED_MATRIX_HEIGHT - 1U), bottom);
+}
+
+/**
+ * An empty text in between drops the old text. The next text fades in
+ * directly and the old, no longer visible text does not show up again by
+ * fading it out first.
+ */
+static void testEmptyTextDropsOldText()
+{
+    const uint32_t MAX_UPDATES = 100U;
+    YAGfxTest      gfx;
+    TestView       view;
+    uint32_t       updateCnt = 0U;
+    int16_t        left      = 0;
+    int16_t        top       = 0;
+    int16_t        right     = 0;
+    int16_t        bottom    = 0;
+
+    view.init(gfx.getWidth(), gfx.getHeight());
+
+    /* Show the first text until it is faded in completely. */
+    view.setFormatText("A");
+
+    for (updateCnt = 0U; updateCnt < MAX_UPDATES; ++updateCnt)
+    {
+        gfx.fillScreen(ColorDef::BLACK);
+        view.update(gfx);
+    }
+
+    TEST_ASSERT_TRUE(getDrawnArea(gfx, left, top, right, bottom));
+
+    /* An empty text hides it. */
+    view.setFormatText("");
+    gfx.fillScreen(ColorDef::BLACK);
+    view.update(gfx);
+
+    TEST_ASSERT_FALSE(getDrawnArea(gfx, left, top, right, bottom));
+
+    /* The next text starts to fade in from black, the old text must not be
+     * shown again.
+     */
+    view.setFormatText("B");
+    gfx.fillScreen(ColorDef::BLACK);
+    view.update(gfx);
+
+    TEST_ASSERT_FALSE(getDrawnArea(gfx, left, top, right, bottom));
 }

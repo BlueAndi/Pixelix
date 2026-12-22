@@ -1,0 +1,112 @@
+@startuml tc002_deployment
+
+title Ulanzi TC002 Deployment
+
+' UML 2.5.1 (section 19): artifacts are deployed by nesting them into the node
+' or execution environment which hosts them. An executable is shown in the
+' execution environment which runs it, a data file in the storage which holds it.
+' Communication paths between nodes are plain solid lines.
+
+skinparam nodesep 25
+skinparam ranksep 40
+
+<style>
+artifact {
+    .stock {
+        BackGroundColor #EEEEEE
+    }
+    .pixelix {
+        BackGroundColor #FFE9B3
+    }
+}
+</style>
+
+' The stereotypes pixelix and stock carry the origin of an artifact, the
+' colour only repeats it.
+
+legend top right
+    «pixelix» (yellow): installed by Pixelix, «stock» (grey): part of the
+    stock Ulanzi firmware. Both are project specific stereotypes on Artifact.
+    «partition» is a project specific stereotype on Node: a flash partition
+    or a RAM file system. «executable», «library» and «file» are the
+    standard stereotypes of the Standard Profile on Artifact.
+endlegend
+
+node "PC" <<device>> as pc {
+    node "Chrome / Edge" <<executionEnvironment>> as browser {
+        artifact "USB installer\n(usb-installer, WebUSB adb)" <<file>> as usbInstaller
+        artifact "Pixelix web interface\n(update page)" <<file>> as webUi
+    }
+}
+
+node "MQTT broker /\nHome Assistant" <<device>> as broker
+node "Wi-Fi access point" <<device>> as accessPoint
+
+node "Ulanzi TC002" <<device>> as tc002 {
+
+    node "SigmaStar SSD210\n2x Cortex-A7, 36 MB RAM" <<device>> as soc {
+
+        node "Linux 4.9.84 (armhf)" <<executionEnvironment>> as linux {
+
+            artifact "supervisor\n/data/pixelix/bin\nstatic musl" <<executable>> <<pixelix>> as supervisorExe
+            artifact "program (Pixelix)\n/data/pixelix/bin\nstatic musl" <<executable>> <<pixelix>> as programExe
+            artifact "program.prev\n/data/pixelix/bin" <<executable>> <<pixelix>> as programPrevExe
+            artifact "init, zkdaemon,\nadbd" <<executable>> <<stock>> as stockDaemons
+
+            node "glibc 2.30 (stock rootfs)" <<executionEnvironment>> as glibc {
+                artifact "zkgui\n/bin" <<executable>> <<stock>> as zkguiExe
+                artifact "libpixelix-boot.so\n/res/lib, no libc" <<library>> <<pixelix>> as bootLib
+                artifact "libzkgui.so\n/res/lib (Ulanzi app)" <<library>> <<stock>> as ulanziLib
+                artifact "wpa_supplicant,\nhostapd, dnsmasq" <<executable>> <<stock>> as netTools
+                artifact "pixelix-audiod\n/tmp/pixelix" <<executable>> <<pixelix>> as audiodExe
+                artifact "libmi_ao.so, libmi_sys.so,\nlibcam_os_wrapper.so" <<library>> <<stock>> as miLibs
+            }
+        }
+
+        node "/tmp\ntmpfs 16 MiB (RAM)" <<partition>> as tmpFs {
+            artifact "EasyUI.cfg\n(only in the fallback)" <<file>> <<pixelix>> as tmpCfg
+            artifact "update/program,\nupdate/data.tar" <<file>> <<pixelix>> as stagedUpdate
+            artifact "supervisor.log,\nprogram.log" <<file>> <<pixelix>> as logs
+        }
+    }
+
+    node "SPI NOR flash 32 MiB" <<device>> as flash {
+
+        node "res (mtd3)\nsquashfs ro, /res" <<partition>> as resPart {
+            artifact "etc/EasyUI.cfg\n-> libpixelix-boot.so" <<file>> <<pixelix>> as easyUiCfg
+            artifact "etc/EasyUI-ulanzi.cfg\n-> libzkgui.so" <<file>> <<pixelix>> as easyUiUlanziCfg
+        }
+
+        node "data (mtd6)\njffs2 rw, /data" <<partition>> as dataPart {
+            artifact "pixelix/data/\nweb pages, configuration" <<file>> <<pixelix>> as dataDir
+            artifact "pixelix/preferences\n(settings)" <<file>> <<pixelix>> as preferences
+            artifact "pixelix/state/\nboot-attempts, update-pending" <<file>> <<pixelix>> as stateDir
+        }
+
+        node "UDISK (mtd7)\nvfat ro, /mnt/storage" <<partition>> as udiskPart {
+            artifact "update.img\n(stock recovery image)" <<file>> <<stock>> as updateImg
+        }
+    }
+
+    node "Pixel MCU" <<device>> as pixelMcu
+    node "LED matrix 52x16" <<device>> as ledMatrix
+    node "Wi-Fi AIC8800DC" <<device>> as wifiChip
+    node "3 buttons + knob" <<device>> as buttons
+    node "Speaker + amplifier" <<device>> as speaker
+}
+
+' --- Communication paths inside the TC002 ---
+soc ---- flash : SPI
+soc - pixelMcu : SPI spidev0.0 + GPIO 35 latch (frames)\nUART ttyS1 1.5 Mbaud (control)
+pixelMcu -- ledMatrix
+soc -u- wifiChip : SDIO
+soc --- buttons : GPIO (evdev)
+soc --- speaker : MI_AO + GPIO 9 (amplifier)
+
+' --- Communication paths to the outside ---
+pc -- tc002 : USB (adb, WebUSB)
+accessPoint -- wifiChip : Wi-Fi 2.4 GHz
+pc -- accessPoint : HTTP, WebSocket
+broker -- accessPoint : MQTT, REST
+
+@enduml

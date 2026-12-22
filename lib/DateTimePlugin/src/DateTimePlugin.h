@@ -80,6 +80,7 @@ public:
         m_mode(MODE_DATE_TIME),
         m_checkUpdateTimer(),
         m_durationCounter(0U),
+        m_wasShownTogether(false),
         m_shownSecond(-1),
         m_shownDayOfTheYear(-1),
         m_timeFormat(TIME_FORMAT_DEFAULT),
@@ -334,6 +335,7 @@ private:
     Mode                   m_mode;              /**< Display mode about what shall be shown. */
     SimpleTimer            m_checkUpdateTimer;  /**< Timer, used for cyclic check if date/time update is necessary. */
     uint8_t                m_durationCounter;   /**< Variable to count the Plugin duration in CHECK_UPDATE_PERIOD ticks . */
+    bool                   m_wasShownTogether;  /**< Last result of the view's canShowDateAndTimeTogether(). A change (e.g. by a font change) forces a redraw. */
     int                    m_shownSecond;       /**< Used to trigger a display update in case the time shall be shown. [0; 59] */
     int                    m_shownDayOfTheYear; /**< Used to trigger a display update in case the date shall be shown. [0; 365] */
     String                 m_timeFormat;        /**< Time format according to strftime(). */

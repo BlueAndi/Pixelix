@@ -2,10 +2,12 @@
 
 title Audio Service
 
+skinparam classAttributeIconSize 0
+
 package "AudioService" as audioServicePckg {
 
     interface IAudioObserver {
-        + {abstract} notify(data : int32_t*, size : size_t) = 0 : void
+        + {abstract} notify(data : int32_t*, size : size_t) : void
     }
 
     class AudioDrv <<singleton>> {
@@ -60,5 +62,10 @@ note right of AudioService
     the spectrum analyzer and the tone detector
     instances to the plugins.
 end note
+
+legend bottom
+    Project specific stereotypes (Pixelix profile):
+    «singleton» (Class): exactly one instance exists.
+endlegend
 
 @enduml

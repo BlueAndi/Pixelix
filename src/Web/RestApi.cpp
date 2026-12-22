@@ -45,6 +45,7 @@
 #include "SlotList.h"
 #include "RestartMgr.h"
 #include "CoredumpDecoder.h"
+#include "Tc002Update.h"
 
 #include <Util.h>
 #include <WiFi.h>
@@ -136,10 +137,23 @@ static void                         handleHomeAssistantAutomaticDiscoveryStatus(
 static void                         handleCoredump(AsyncWebServerRequest* request);
 static void                         handleCoredumpDownload(AsyncWebServerRequest* request);
 static bool                         isPathSafe(const String& path);
+static void                         markUploadAborted(AsyncWebServerRequest* request);
 
 /******************************************************************************
  * Local Variables
  *****************************************************************************/
+
+/**
+ * Web login user, which the authentication of the routes uses. The upload
+ * handler checks the credentials with the same values.
+ */
+static String gWebLoginUser;
+
+/**
+ * Web login password, which the authentication of the routes uses. The upload
+ * handler checks the credentials with the same values.
+ */
+static String gWebLoginPassword;
 
 /** Table of content types and the file extensions they will be derived from. */
 static const ContentTypeElem contentTypeTable[] = {
@@ -176,6 +190,11 @@ static const RestApiRoute gRestApiRoutes[] = {
     { "/homeAssistant/automaticDiscovery/status", HTTP_GET, handleHomeAssistantAutomaticDiscoveryStatus, nullptr, nullptr },
     { "/coredump/download", HTTP_GET, handleCoredumpDownload, nullptr, nullptr },
     { "/coredump", HTTP_GET | HTTP_DELETE, handleCoredump, nullptr, nullptr }
+#if (0 != CONFIG_TC002_UPDATE)
+    ,
+    { "/update/firmware", HTTP_POST, Tc002Update::handleRequest, Tc002Update::uploadFirmware, nullptr },
+    { "/update/filesystem", HTTP_POST, Tc002Update::handleRequest, Tc002Update::uploadFilesystem, nullptr }
+#endif /* (0 != CONFIG_TC002_UPDATE) */
 };
 
 /******************************************************************************
@@ -202,6 +221,14 @@ void RestApi::init(AsyncWebServer& srv)
 
     webLoginUser              = settings.getWebLoginUser().getValueFromRam();
     webLoginPassword          = settings.getWebLoginPassword().getValueFromRam();
+
+    /* The upload handler checks the credentials with the same values as the route authentication. */
+    gWebLoginUser             = webLoginUser;
+    gWebLoginPassword         = webLoginPassword;
+
+#if (0 != CONFIG_TC002_UPDATE)
+    Tc002Update::init(webLoginUser, webLoginPassword);
+#endif /* (0 != CONFIG_TC002_UPDATE) */
 
     /* Register all REST API routes. */
     for (size_t idx = 0; idx < UTIL_ARRAY_NUM(gRestApiRoutes); ++idx)
@@ -1586,6 +1613,12 @@ static void handleFilePost(AsyncWebServerRequest* request)
         RestUtil::prepareRspErrorHttpMethodNotSupported(jsonDoc);
         httpStatusCode = HttpStatus::STATUS_CODE_NOT_FOUND;
     }
+    /* The upload handler marks an aborted upload in the temporary object. */
+    else if (nullptr != request->_tempObject)
+    {
+        RestUtil::prepareRspError(jsonDoc, "Upload aborted.");
+        httpStatusCode = HttpStatus::STATUS_CODE_BAD_REQUEST;
+    }
     else
     {
         (void)RestUtil::prepareRspSuccess(jsonDoc);
@@ -1596,6 +1629,16 @@ static void handleFilePost(AsyncWebServerRequest* request)
 
 /**
  * File upload handler.
+ *
+ * The web server calls it while it parses the request body, which is before the
+ * authentication middleware of the route runs. Therefore the credentials are
+ * checked here at the begin of the upload, otherwise an unauthenticated client
+ * could write files. An unauthorized upload is ignored without a response, the
+ * authentication middleware responds after the body.
+ *
+ * An aborted upload is marked in the temporary object of the request, which the
+ * request handler evaluates for the response. The web server releases it with
+ * free() together with the request.
  *
  * @param[in] request   HTTP request.
  * @param[in] filename  Name of the uploaded file.
@@ -1608,11 +1651,27 @@ static void uploadHandler(AsyncWebServerRequest* request, const String& filename
 {
     bool isError = false;
 
-    /* Begin of upload? */
-    if (0 == index)
+    if (nullptr == request)
     {
+        return;
+    }
+
+    /* Begin of upload? */
+    if (0U == index)
+    {
+        /* Must be the first check: the authentication middleware runs only after the upload. */
+        if (false == RestUtil::isAuthorized(request, gWebLoginUser, gWebLoginPassword))
+        {
+            LOG_WARNING("Upload of %s rejected, not authorized.", filename.c_str());
+        }
+        /* The client chooses the filename, it must stay within the filesystem. */
+        else if ((true == filename.isEmpty()) || (false == isPathSafe(filename)))
+        {
+            LOG_WARNING("Upload of %s rejected, invalid path.", filename.c_str());
+            isError = true;
+        }
         /* Create directories if not exist. */
-        if (false == FileUtil::createDirectories(filename))
+        else if (false == FileUtil::createDirectories(filename))
         {
             isError = true;
         }
@@ -1629,31 +1688,60 @@ static void uploadHandler(AsyncWebServerRequest* request, const String& filename
                 LOG_INFO("Receiving file %s.", filename.c_str());
             }
         }
+
+        if (true == isError)
+        {
+            LOG_INFO("File %s upload aborted.", filename.c_str());
+            markUploadAborted(request);
+        }
     }
 
+    /* Only a file, which was opened for an authorized request, is written. */
     if (true == request->_tempFile)
     {
-        (void)request->_tempFile.write(data, len);
+        if (len != request->_tempFile.write(data, len))
+        {
+            LOG_ERROR("File %s upload aborted, less data written.", filename.c_str());
+
+            /* Do not keep a partial file. */
+            request->_tempFile.close();
+            (void)FILESYSTEM.remove(filename);
+
+            markUploadAborted(request);
+        }
+        else if (true == final)
+        {
+            LOG_INFO("File %s successful written.", filename.c_str());
+
+            request->_tempFile.close();
+        }
+        else
+        {
+            /* More data follows. */
+            ;
+        }
     }
+}
 
-    if ((true == final) &&
-        (false == isError))
+/**
+ * Mark an aborted upload in the temporary object of the request. The request
+ * handler evaluates it and responds with an error. If the mark can not be
+ * allocated, the request is aborted, otherwise it would be answered as success.
+ *
+ * @param[in] request   HTTP request
+ */
+static void markUploadAborted(AsyncWebServerRequest* request)
+{
+    if (nullptr == request->_tempObject)
     {
-        LOG_INFO("File %s successful written.", filename.c_str());
+        /* Allocated, because the web server releases the temporary object of the request with free(). */
+        request->_tempObject = malloc(1U);
 
-        request->_tempFile.close();
-    }
-    else if (true == isError)
-    {
-        LOG_INFO("File %s upload aborted.", filename.c_str());
-
-        request->_tempFile.close();
-    }
-
-    if (true == isError)
-    {
-        /* Inform client about abort.*/
-        request->send(HttpStatus::STATUS_CODE_BAD_REQUEST, "text/plain", "Upload aborted.");
+        if (nullptr == request->_tempObject)
+        {
+            LOG_ERROR("Out of memory for the upload abort mark, request aborted.");
+            request->abort();
+        }
     }
 }
 

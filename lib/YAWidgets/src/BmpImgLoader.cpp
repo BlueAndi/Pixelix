@@ -477,15 +477,21 @@ bool BmpImgLoader::readPalettizedPixel(File& fd, uint32_t offset, uint32_t pos, 
 
 bool BmpImgLoader::readDirectPixel(File& fd, uint32_t offset, uint32_t pos, uint16_t bpp, Color& color)
 {
-    bool     isSuccessful = true;
-    uint16_t bytePerPixel = bpp / 8U;
-    uint8_t  lineBuffer[bytePerPixel];
+    const size_t MIN_BYTE_PER_PIXEL = 3U; /* Blue, green and red. */
+    bool         isSuccessful       = true;
+    size_t       bytePerPixel       = bpp / 8U;
+    uint8_t      lineBuffer[4U]; /* Large enough for 24 and 32 bit per pixel. */
 
-    if (false == fd.seek(offset + pos, SeekSet))
+    if ((MIN_BYTE_PER_PIXEL > bytePerPixel) ||
+        (sizeof(lineBuffer) < bytePerPixel))
     {
         isSuccessful = false;
     }
-    else if (sizeof(lineBuffer) != fd.read(lineBuffer, sizeof(lineBuffer)))
+    else if (false == fd.seek(offset + pos, SeekSet))
+    {
+        isSuccessful = false;
+    }
+    else if (bytePerPixel != fd.read(lineBuffer, bytePerPixel))
     {
         isSuccessful = false;
     }

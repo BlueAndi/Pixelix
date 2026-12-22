@@ -1,0 +1,97 @@
+@startuml esp32_s3_layers
+
+title ESP32-S3: Static View
+
+' Package and component diagram (UML 2.5.1, 12.2 and 11.6). The common layers
+' are collapsed packages. A realization is a dashed line with a hollow
+' triangle, usage a dependency with the <<use>> keyword. The library of a
+' component is given in brackets.
+
+skinparam nodesep 25
+skinparam ranksep 45
+
+package "Application" as app {
+    component "StateMachine, DisplayMgr,\nPluginMgr, Web, Generated" as appContent
+}
+package "Services" as services {
+    component "Services of the\nfeature profile" as servicesContent
+}
+package "Plugins" as plugins {
+    component "Plugins of the\nfeature profile" as pluginsContent
+}
+package "Graphics" as gfx {
+    component "YAGfx, YAWidgets,\nViews, FadeEffects" as gfxContent
+}
+package "General" as general {
+    component "Utilities, Os,\nCommon, Logging" as generalContent
+}
+
+app ..> services : <<use>>
+app ..> plugins : <<use>>
+plugins ..> services : <<use>>
+plugins ..> gfx : <<use>>
+app ..> gfx : <<use>>
+services ..> general : <<use>>
+
+package "HalInterface" as halIf {
+    interface "IBoard" as iBoard
+    interface "IDisplayDrv" as iDisplayDrv
+    interface "IButtonDrv" as iButtonDrv
+    interface "IBuzzerDrv" as iBuzzerDrv
+    interface "ILedDrv" as iLedDrv
+    interface "ISystemDrv" as iSystemDrv
+}
+
+app ..> halIf : <<use>>
+services ..> halIf : <<use>>
+
+package "HAL ESP32-S3" as hal {
+    component "Board, DisplayDrv\n[HalLedMatrix | HalHub75Esp32 |\nHalTftDisplay]" as board
+    component "ButtonDrv, BuzzerDrv,\nSystemDrv, ClockDrv\n[HalEsp32]" as drivers
+    component "LedDrv\n[HalCommon]" as ledDrv
+    component "SensorLdr, SensorDhtX,\nSensorSht3X, ...\n[Sensors]" as sensors
+}
+
+package "Platform libraries" as platform {
+    component "NeoPixelBus" as neoPixelBus
+    component "ESP32-HUB75-\nMatrixPanel-I2S-DMA" as hub75Lib
+    component "TFT_eSPI" as tftEspi
+    component "Arduino-ESP32,\nESP-IDF, FreeRTOS, I2S" as framework
+}
+
+board .up.|> iBoard
+board .up.|> iDisplayDrv
+board ..> neoPixelBus : <<use>>
+board ..> hub75Lib : <<use>>
+board ..> tftEspi : <<use>>
+drivers .up.|> iButtonDrv
+drivers .up.|> iBuzzerDrv
+drivers .up.|> iSystemDrv
+drivers ..> framework : <<use>>
+ledDrv .up.|> iLedDrv
+ledDrv ..> framework : <<use>>
+sensors ..> framework : <<use>>
+app ..> sensors : <<use>>
+
+note as note_normal
+    Feature profile **normal** (config/configNormal.ini):
+    SettingsService, MqttService, TopicHandlerService, FileMgrService,
+    RestService, AudioService, TimerService, HttpService;
+    topic handlers RestApiTopicHandler, MqttApiTopicHandler
+    25 plugins, all except the board specific ones
+    (Battery, Makapix)
+end note
+note_normal .. services
+note_normal .. plugins
+
+note as note_makapixNormal
+    Feature profile **makapixNormal** (config/configMakapixNormal.ini):
+    SettingsService, MqttService, TopicHandlerService, FileMgrService,
+    RestService, TimerService, HttpService; topic handler RestApiTopicHandler
+    22 plugins: normal without ChicagoBusTracker, GrabViaMqtt,
+    SignalDetector, SoundReactive, plus Makapix
+end note
+note_makapixNormal .. services
+note_makapixNormal .. plugins
+
+@enduml

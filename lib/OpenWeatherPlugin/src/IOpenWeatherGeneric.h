@@ -71,6 +71,14 @@ class IOpenWeatherGeneric
 public:
 
     /**
+     * Destroys the generic weather data interface.
+     * It is virtual, because a weather source is destroyed via its interface.
+     */
+    virtual ~IOpenWeatherGeneric()
+    {
+    }
+
+    /**
      * Get the API key.
      *
      * @return API key

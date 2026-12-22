@@ -37,6 +37,9 @@ from typing import Any
 # Variables
 ###############################################################################
 
+# Layout of every display size without its own layout, see lib/Views/src/Layouts.h.
+_GENERIC_LAYOUT: str = "LAYOUT_GENERIC"
+
 ###############################################################################
 # Classes
 ###############################################################################
@@ -172,10 +175,19 @@ def _web_files(
         return [], False
 
     files = component["web"]["files"]
-    layout_files = []
+    layout_files = None
+    generic_files = []
     for lib_layout in component["web"]["layouts"]:
         if lib_layout["name"] == layout:
             layout_files = lib_layout["files"]
+        elif lib_layout["name"] == _GENERIC_LAYOUT:
+            generic_files = lib_layout["files"]
+
+    # A display size without its own layout uses the generic one, like the
+    # firmware does, see lib/Views/src/Layouts.h.
+    if layout_files is None:
+        layout_files = generic_files
+
     return [lib_path + "/" + path for path in files + layout_files], False
 
 

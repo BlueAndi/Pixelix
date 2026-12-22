@@ -66,9 +66,16 @@
  *****************************************************************************/
 
 /* Initialize constant values. */
-const char* TimerService::FILE_NAME = "/configuration/timerService.json";
-const char* TimerService::TOPIC     = "timer";
-const char* TimerService::ENTITY_ID = "timerService";
+const char* TimerService::OLD_FILE_NAME = "/configuration/timerService.json";
+const char* TimerService::DIRECTORY     = "/configuration/timerService";
+const char* TimerService::TOPIC         = "timer";
+const char* TimerService::ENTITY_ID     = "timerService";
+
+/** JSON size of one timer setting, including a melody with its maximum length. */
+static const size_t TIMER_JSON_SIZE     = 768U;
+
+/** JSON size of all timer settings in the file of an older version, which had no melodies. */
+static const size_t OLD_JSON_SIZE       = 4096U;
 
 /******************************************************************************
  * Public Methods
@@ -108,14 +115,19 @@ bool TimerService::start()
         }
         else
         {
+            uint8_t idx;
+
             m_deviceId = settings.getHostname().getValueFromRam();
 
-            if (false == loadSettings())
-            {
-                saveSettings();
-            }
+            loadSettings();
 
-            topicHandlerService.registerTopic(m_deviceId, ENTITY_ID, TOPIC, jsonExtra, getTopicFunc, hasChangedFunc, setTopicFunc, nullptr);
+            for (idx = 0U; idx < MAX_TIMER_COUNT; ++idx)
+            {
+                String topic      = String(TOPIC) + "/" + (idx + 1U);
+
+                m_hasChanged[idx] = true;
+                topicHandlerService.registerTopic(m_deviceId, ENTITY_ID, topic, jsonExtra, getTopicFunc, hasChangedFunc, setTopicFunc, nullptr);
+            }
 
             m_processTimer.start(PROCESS_PERIOD);
         }
@@ -141,8 +153,13 @@ bool TimerService::start()
 void TimerService::stop()
 {
     TopicHandlerService& topicHandlerService = TopicHandlerService::getInstance();
+    uint8_t              idx;
 
-    topicHandlerService.unregisterTopic(m_deviceId, ENTITY_ID, TOPIC);
+    for (idx = 0U; idx < MAX_TIMER_COUNT; ++idx)
+    {
+        topicHandlerService.unregisterTopic(m_deviceId, ENTITY_ID, String(TOPIC) + "/" + (idx + 1U));
+    }
+
     m_processTimer.stop();
 
     m_mutex.destroy();
@@ -200,6 +217,17 @@ void TimerService::process()
 
                             DisplayMgr::getInstance().setBrightness(static_cast<uint8_t>(brightness));
                         }
+
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+
+                        if ((true == m_settings[idx].isAlarm()) && (nullptr != m_alarmHandler))
+                        {
+                            LOG_INFO("Timer %u is raising an alarm.", static_cast<unsigned int>(idx + 1U));
+
+                            m_alarmHandler(m_settings[idx].getMelody());
+                        }
+
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
                     }
                 }
             }
@@ -208,6 +236,17 @@ void TimerService::process()
         m_processTimer.restart();
     }
 }
+
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+
+void TimerService::registerAlarmHandler(AlarmHandler handler)
+{
+    MutexGuard<Mutex> guard(m_mutex);
+
+    m_alarmHandler = handler;
+}
+
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
 
 /******************************************************************************
  * Protected Methods
@@ -227,16 +266,123 @@ void TimerService::clear()
     }
 }
 
-bool TimerService::loadSettings()
+void TimerService::loadSettings()
+{
+    uint8_t idx;
+    bool    hasOwnFile[MAX_TIMER_COUNT];
+    bool    isAnyMissing = false;
+
+    clear();
+
+    for (idx = 0U; idx < MAX_TIMER_COUNT; ++idx)
+    {
+        hasOwnFile[idx] = FILESYSTEM.exists(getFileName(idx));
+
+        if (false == hasOwnFile[idx])
+        {
+            isAnyMissing = true;
+        }
+    }
+
+    /* Each timer without its own file is taken over from the file of an older
+     * version, if it exists. A timer with its own file is never overwritten by
+     * it. If writing fails, the next start takes that timer over again.
+     */
+    if ((true == isAnyMissing) && (true == loadOldSettings()))
+    {
+        LOG_INFO("Timer settings taken over from %s.", OLD_FILE_NAME);
+    }
+
+    for (idx = 0U; idx < MAX_TIMER_COUNT; ++idx)
+    {
+        if (false == hasOwnFile[idx])
+        {
+            (void)saveTimer(idx);
+        }
+        else if (false == loadTimer(idx))
+        {
+            LOG_WARNING("Failed to load timer setting %u.", idx + 1U);
+        }
+        else
+        {
+            ;
+        }
+    }
+}
+
+String TimerService::getFileName(uint8_t idx)
+{
+    return String(DIRECTORY) + "/timer" + (idx + 1U) + ".json";
+}
+
+bool TimerService::loadTimer(uint8_t idx)
 {
     bool                isSuccessful = false;
-    const size_t        JSON_SIZE    = Json::getJsonSize(4096U);
-    DynamicJsonDocument jsonDoc(JSON_SIZE);
+    DynamicJsonDocument jsonDoc(Json::getJsonSize(TIMER_JSON_SIZE));
     JsonFile            jsonFile(FILESYSTEM);
 
-    if (false == jsonFile.load(FILE_NAME, jsonDoc))
+    if (MAX_TIMER_COUNT <= idx)
     {
-        LOG_WARNING("Failed to load timer settings.");
+        ;
+    }
+    else if (true == jsonFile.load(getFileName(idx), jsonDoc))
+    {
+        isSuccessful = m_settings[idx].fromJson(jsonDoc.as<JsonObjectConst>());
+    }
+    else
+    {
+        ;
+    }
+
+    return isSuccessful;
+}
+
+bool TimerService::saveTimer(uint8_t idx)
+{
+    bool                isSuccessful = false;
+    DynamicJsonDocument jsonDoc(Json::getJsonSize(TIMER_JSON_SIZE));
+    JsonObject          jsonTimerSetting = jsonDoc.to<JsonObject>();
+    JsonFile            jsonFile(FILESYSTEM);
+
+    if (MAX_TIMER_COUNT <= idx)
+    {
+        ;
+    }
+    else if ((false == FILESYSTEM.exists(DIRECTORY)) && (false == FILESYSTEM.mkdir(DIRECTORY)))
+    {
+        LOG_ERROR("Failed to create %s.", DIRECTORY);
+    }
+    else
+    {
+        m_settings[idx].toJson(jsonTimerSetting);
+
+        if (false == jsonFile.save(getFileName(idx), jsonDoc))
+        {
+            LOG_ERROR("Failed to save timer setting %u.", idx + 1U);
+        }
+        else
+        {
+            isSuccessful = true;
+        }
+    }
+
+    return isSuccessful;
+}
+
+bool TimerService::loadOldSettings()
+{
+    bool                isSuccessful = false;
+    DynamicJsonDocument jsonDoc(Json::getJsonSize(OLD_JSON_SIZE));
+    JsonFile            jsonFile(FILESYSTEM);
+
+    if (false == FILESYSTEM.exists(OLD_FILE_NAME))
+    {
+        /* Nothing to take over. */
+        ;
+    }
+    else if (false == jsonFile.load(OLD_FILE_NAME, jsonDoc))
+    {
+        LOG_WARNING("Failed to load %s.", OLD_FILE_NAME);
     }
     else
     {
@@ -249,91 +395,71 @@ bool TimerService::loadSettings()
         else
         {
             JsonArrayConst jsonTimerSettingsArray = jsonTimerSettings.as<JsonArrayConst>();
-            size_t         idx                    = 0U;
+            size_t         count                  = (MAX_TIMER_COUNT >= jsonTimerSettingsArray.size()) ? jsonTimerSettingsArray.size() : MAX_TIMER_COUNT;
+            size_t         idx;
 
-            clear();
-
-            for (JsonObjectConst jsonTimerSetting : jsonTimerSettingsArray)
+            for (idx = 0U; idx < count; ++idx)
             {
-                if (false == m_settings[idx].fromJson(jsonTimerSetting))
+                if (false == m_settings[idx].fromJson(jsonTimerSettingsArray[idx]))
                 {
-                    LOG_WARNING("Failed to load timer setting %u.", idx);
-                }
-                else
-                {
-                    ++idx;
-                }
-
-                if (MAX_TIMER_COUNT <= idx)
-                {
-                    break;
+                    LOG_WARNING("Failed to take timer setting %u over.", static_cast<unsigned int>(idx + 1U));
                 }
             }
 
-            m_hasSettingsChanged = true;
-
-            isSuccessful         = true;
+            isSuccessful = true;
         }
     }
 
     return isSuccessful;
 }
 
-bool TimerService::saveSettings()
+bool TimerService::getTimerIndex(const String& topic, uint8_t& idx)
 {
-    bool                isSuccessful = false;
-    const size_t        JSON_SIZE    = Json::getJsonSize(4096U);
-    DynamicJsonDocument jsonDoc(JSON_SIZE);
-    JsonArray           jsonTimerSettings = jsonDoc.createNestedArray("timerSettings");
-    JsonFile            jsonFile(FILESYSTEM);
-    size_t              idx;
+    bool         isValid = false;
+    const String prefix  = String(TOPIC) + "/";
 
-    for (idx = 0U; idx < MAX_TIMER_COUNT; ++idx)
+    if (true == topic.startsWith(prefix))
     {
-        JsonObject jsonTimerSetting = jsonTimerSettings.createNestedObject();
+        uint8_t timerId = 0U;
 
-        m_settings[idx].toJson(jsonTimerSetting);
+        if ((true == Util::strToUInt8(topic.substring(prefix.length()), timerId)) &&
+            (0U < timerId) &&
+            (MAX_TIMER_COUNT >= timerId))
+        {
+            idx     = timerId - 1U;
+            isValid = true;
+        }
     }
 
-    if (false == jsonFile.save(FILE_NAME, jsonDoc))
+    return isValid;
+}
+
+bool TimerService::getTopic(const String& topic, JsonObject& jsonValue)
+{
+    bool              isSuccessful = false;
+    uint8_t           idx          = 0U;
+    MutexGuard<Mutex> guard(m_mutex);
+
+    if (true == getTimerIndex(topic, idx))
     {
-        LOG_ERROR("Failed to save timer settings.");
-    }
-    else
-    {
+        m_settings[idx].toJson(jsonValue);
         isSuccessful = true;
     }
 
     return isSuccessful;
 }
 
-bool TimerService::getTopic(const String& topic, JsonObject& jsonValue)
-{
-    size_t            idx;
-    JsonArray         jsonTimerSettings = jsonValue.createNestedArray("timerSettings");
-    MutexGuard<Mutex> guard(m_mutex);
-
-    /* The callback is dedicated to a topic, therefore the
-     * topic parameter is not used.
-     */
-    UTIL_NOT_USED(topic);
-
-    for (idx = 0U; idx < MAX_TIMER_COUNT; ++idx)
-    {
-        JsonObject jsonTimerSetting = jsonTimerSettings.createNestedObject();
-
-        m_settings[idx].toJson(jsonTimerSetting);
-    }
-
-    return true;
-}
-
 bool TimerService::hasTopicChanged(const String& topic)
 {
+    bool              hasChanged = false;
+    uint8_t           idx        = 0U;
     MutexGuard<Mutex> guard(m_mutex);
-    bool              hasChanged = m_hasSettingsChanged;
 
-    m_hasSettingsChanged         = false;
+    if (true == getTimerIndex(topic, idx))
+    {
+        hasChanged        = m_hasChanged[idx];
+        m_hasChanged[idx] = false;
+    }
 
     return hasChanged;
 }
@@ -341,35 +467,21 @@ bool TimerService::hasTopicChanged(const String& topic)
 bool TimerService::setTopic(const String& topic, const JsonObjectConst& jsonValue)
 {
     bool              isSuccessful = false;
-    size_t            idx;
-    JsonVariantConst  jsonTimerSettings = jsonValue["timerSettings"];
+    uint8_t           idx          = 0U;
     MutexGuard<Mutex> guard(m_mutex);
 
-    /* The callback is dedicated to a topic, therefore the
-     * topic parameter is not used.
-     */
-    UTIL_NOT_USED(topic);
-
-    if (true == jsonTimerSettings.is<JsonArrayConst>())
+    if (false == getTimerIndex(topic, idx))
     {
-        JsonArrayConst jsonTimerSettingsArray = jsonTimerSettings.as<JsonArrayConst>();
-        size_t         count                  = (MAX_TIMER_COUNT >= jsonTimerSettingsArray.size()) ? jsonTimerSettingsArray.size() : MAX_TIMER_COUNT;
-
-        for (idx = 0U; idx < count; ++idx)
-        {
-            if (false == m_settings[idx].fromJson(jsonTimerSettingsArray[idx]))
-            {
-                LOG_WARNING("Failed to set timer setting %u.", idx);
-            }
-        }
-
-        m_hasSettingsChanged = true;
-        isSuccessful         = true;
+        ;
     }
-
-    if (true == isSuccessful)
+    else if (false == m_settings[idx].fromJson(jsonValue))
     {
-        isSuccessful = saveSettings();
+        LOG_WARNING("Invalid timer setting %u.", idx + 1U);
+    }
+    else
+    {
+        m_hasChanged[idx] = true;
+        isSuccessful      = saveTimer(idx);
     }
 
     return isSuccessful;

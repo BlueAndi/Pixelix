@@ -1,0 +1,26 @@
+{
+    "name": "Tc002Core",
+    "version": "0.1.0",
+    "description": "Platform independent core of the Ulanzi TC002 drivers.",
+    "authors": [
+        {
+            "name": "Andreas Merkle",
+            "email": "web@blue-andi.de",
+            "url": "https://github.com/BlueAndi",
+            "maintainer": true
+        }
+    ],
+    "license": "MIT",
+    "dependencies": [{
+        "name": "BaseGfx"
+    }, {
+        "name": "HalInterface"
+    }, {
+        "name": "YAGfx"
+    }],
+    "frameworks": "*",
+    "platforms": "*",
+    "build": {
+        "includeDir": "src"
+    }
+}

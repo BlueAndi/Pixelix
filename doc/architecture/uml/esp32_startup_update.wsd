@@ -1,0 +1,66 @@
+@startuml esp32_startup_update
+
+title ESP32 Startup And Update
+
+' Activity diagram, the swimlanes are activity partitions (UML 2.5.1, 15.6.4).
+' The boot partition is stored in the otadata partition. Pixelix lives in
+' ota_0, the PixelixUpdater in factory.
+
+|Bootloader|
+start
+
+repeat
+    :ROM bootloader loads the
+    2nd stage bootloader;
+    :Read the selected boot partition
+    from otadata;
+
+    if (Selected boot partition?) then ([ota_0])
+
+        |Pixelix (ota_0)|
+        :System startup;
+        note right
+            Call behaviour action: the activity of
+            the startup diagram in the architecture
+            README (System Startup).
+        end note
+        :Run: display, web interface, REST, MQTT;
+
+        if (Switch to the updater requested?) then ([yes])
+            note right
+                Requested by the Update page of the web
+                interface (REST), by the MiniTerminal command
+                "restart updater" or by a button press
+                in the ErrorState.
+            end note
+            :RestartMgr::setFactoryAsBootPartition():
+            set factory as boot partition in otadata;
+        else ([no])
+        endif
+        :Restart;
+
+    else ([factory])
+
+        |PixelixUpdater (factory)|
+        :Serve the updater web page;
+        :Receive firmware.bin or littlefs.bin
+        from the browser;
+        :Write ota_0 (firmware) or the
+        filesystem partition (littlefs);
+        :Set ota_0 as boot partition;
+        :Restart;
+        note right
+            The PixelixUpdater is a separate project
+            (github.com/BlueAndi/PixelixUpdater).
+            Its internal steps are not part of
+            this repository.
+        end note
+
+    endif
+
+    |Bootloader|
+repeat while (Restarted?) is ([yes]) not ([power off])
+
+stop
+
+@enduml

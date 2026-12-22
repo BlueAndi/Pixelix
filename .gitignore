@@ -2,6 +2,7 @@
 .claude/settings.local.json
 .claude/worktrees/
 .superpowers/
+doc/superpowers/
 __pycache__
 .DS_Store
 .pio
@@ -19,6 +20,7 @@ scripts/servicesSubMenu.js
 data/js/app-menu.js
 data/js/*SubMenu.js
 data/images/LogoStartup.gif
+data/configuration/*.bmp
 data/plugins/
 data/services/
 doc/doxygen/html/
@@ -26,3 +28,4 @@ doc/doxygen/doxygen_warnings.txt
 firmware.map
 out
 src/Generated/
+lib/HalTc002/src/Generated/

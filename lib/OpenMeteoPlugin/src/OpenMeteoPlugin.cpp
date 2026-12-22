@@ -668,25 +668,34 @@ String OpenMeteoPlugin::getIconIdFromWeatherCode(uint8_t weatherCode, bool isDay
     const uint8_t WEATHER_CODE_FEW_CLOUDS[]       = { 1U, 2U };
     const uint8_t WEATHER_CODE_SCATTERED_CLOUDS[] = { 3U };
     const uint8_t WEATHER_CODE_MIST[]             = { 45U, 48U };
-    const uint8_t WEATHER_CODE_RAIN[]             = { 51U, 53U, 55U, 56U, 57U, 61U, 63U, 65U, 66U, 67U };
+    const uint8_t WEATHER_CODE_DRIZZLE[]          = { 51U, 53U, 55U };
+    const uint8_t WEATHER_CODE_FREEZING_RAIN[]    = { 56U, 57U, 66U, 67U };
+    const uint8_t WEATHER_CODE_RAIN[]             = { 61U, 63U, 65U };
     const uint8_t WEATHER_CODE_SNOW[]             = { 71U, 73U, 75U, 77U, 85U, 86U };
     const uint8_t WEATHER_CODE_SHOWER_RAIN[]      = { 80U, 81U, 82U };
-    const uint8_t WEATHER_CODE_THUNDERSTORM[]     = { 95U, 96U, 99U };
+    const uint8_t WEATHER_CODE_THUNDERSTORM[]     = { 95U };
+    const uint8_t WEATHER_CODE_HAIL[]             = { 96U, 99U };
 
     /* Weather codes:
      * https://www.nodc.noaa.gov/archive/arc0021/0002199/1.1/data/0-data/HTML/WMO-CODE/WMO4677.HTM
      *
-     * | Weather          | OpenWeather | Open-Meteo                             |
-     * | ---------------- | ----------- | -------------------------------------- |
-     * | Clear sky        | 01d, 01n    | 0                                      |
-     * | Few clouds       | 02d, 02n    | 1, 2                                   |
-     * | Scattered clouds | 03d, 03n    | 3                                      |
-     * | Broken clouds    | 04d, 04n    |                                        |
-     * | Mist             | 50d, 50n    | 45, 48                                 |
-     * | Rain             | 10d, 10n    | 51, 53, 55, 56, 57, 61, 63, 65, 66, 67 |
-     * | Snow             | 13d, 13n    | 71, 73, 75, 77, 85, 86                 |
-     * | Shower rain      | 09d, 09n    | 80, 81, 82                             |
-     * | Thunderstorm     | 11d, 11n    | 95, 96, 99                             |
+     * The icon ids follow OpenWeather. Drizzle, freezing rain and hail have no
+     * OpenWeather counterpart and use own icon ids.
+     *
+     * | Weather            | OpenWeather      | Open-Meteo             |
+     * | ------------------ | ---------------- | ---------------------- |
+     * | Clear sky          | 01d, 01n         | 0                      |
+     * | Few clouds         | 02d, 02n         | 1, 2                   |
+     * | Scattered clouds   | 03d, 03n         | 3                      |
+     * | Broken clouds      | 04d, 04n         |                        |
+     * | Mist               | 50d, 50n         | 45, 48                 |
+     * | Drizzle            | (drizzle)        | 51, 53, 55             |
+     * | Freezing rain      | (sleet)          | 56, 57, 66, 67         |
+     * | Rain               | 10d, 10n         | 61, 63, 65             |
+     * | Snow               | 13d, 13n         | 71, 73, 75, 77, 85, 86 |
+     * | Shower rain        | 09d, 09n         | 80, 81, 82             |
+     * | Thunderstorm       | 11d, 11n         | 95                     |
+     * | Thunderstorm, hail | (hail)           | 96, 99                 |
      */
 
     /* Clear sky? */
@@ -709,6 +718,16 @@ String OpenMeteoPlugin::getIconIdFromWeatherCode(uint8_t weatherCode, bool isDay
     {
         iconId = "50";
     }
+    /* Drizzle? */
+    else if (true == isPartOf(WEATHER_CODE_DRIZZLE, UTIL_ARRAY_NUM(WEATHER_CODE_DRIZZLE), weatherCode))
+    {
+        iconId = "drizzle";
+    }
+    /* Freezing rain? */
+    else if (true == isPartOf(WEATHER_CODE_FREEZING_RAIN, UTIL_ARRAY_NUM(WEATHER_CODE_FREEZING_RAIN), weatherCode))
+    {
+        iconId = "sleet";
+    }
     /* Rain? */
     else if (true == isPartOf(WEATHER_CODE_RAIN, UTIL_ARRAY_NUM(WEATHER_CODE_RAIN), weatherCode))
     {
@@ -728,6 +747,11 @@ String OpenMeteoPlugin::getIconIdFromWeatherCode(uint8_t weatherCode, bool isDay
     else if (true == isPartOf(WEATHER_CODE_THUNDERSTORM, UTIL_ARRAY_NUM(WEATHER_CODE_THUNDERSTORM), weatherCode))
     {
         iconId = "11";
+    }
+    /* Thunderstorm with hail? */
+    else if (true == isPartOf(WEATHER_CODE_HAIL, UTIL_ARRAY_NUM(WEATHER_CODE_HAIL), weatherCode))
+    {
+        iconId = "hail";
     }
     else
     {

@@ -167,6 +167,28 @@ void RestUtil::sendJsonRsp(AsyncWebServerRequest* request, const JsonDocument& j
     }
 }
 
+bool RestUtil::isAuthorized(const AsyncWebServerRequest* request, const String& user, const String& password)
+{
+    bool isOk = false;
+
+    if (nullptr == request)
+    {
+        /* Guard path: no request, no authorization. */
+    }
+    else if ((0U < user.length()) && (0U < password.length()))
+    {
+        /* The realm must be the same as the authentication middleware uses. */
+        isOk = request->authenticate(user.c_str(), password.c_str(), asyncsrv::T_LOGIN_REQ, false);
+    }
+    else
+    {
+        /* No credentials configured, the route has no authentication. */
+        isOk = true;
+    }
+
+    return isOk;
+}
+
 /******************************************************************************
  * Local Functions
  *****************************************************************************/

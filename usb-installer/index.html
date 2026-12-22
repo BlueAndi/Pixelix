@@ -133,6 +133,130 @@
                     </div>
                     <span class="step-state" id="wifi-state">WAITING</span>
                 </article>
+
+                <div class="tc002-flow" id="tc002-flow" hidden>
+                    <article class="step" id="step-tc002-connect">
+                        <div class="step-number">03</div>
+                        <div class="step-body">
+                            <h2>Connect the Ulanzi TC002</h2>
+                            <p>Connect the TC002 with a USB data cable and choose the device "Zkswe" in the browser dialog. The TC002 is reached by adb over WebUSB, which only Chrome and Edge on a desktop computer support.</p>
+                            <button class="btn button button-dark" id="tc002-connect-button" type="button" disabled>Choose USB device</button>
+                            <p class="step-note" id="tc002-connect-status" role="status">Choose the version and the board first.</p>
+                            <details class="driver-help" id="tc002-driver-help">
+                                <summary>No device found or the connection is refused?</summary>
+                                <ul>
+                                    <li>Windows normally installs the needed WinUSB driver by itself. Only if the browser reports that it may not open the device ("Zkswe", USB ID 18D1 D002), install WinUSB once with <a href="https://zadig.akeo.ie/" target="_blank" rel="noopener">Zadig</a>: Options → List All Devices, choose "Zkswe", driver WinUSB, Replace Driver. Then plug the device in again.</li>
+                                    <li>Close a running adb server on this computer with <code>adb kill-server</code>, and other tools which use adb (e.g. Android Studio). They hold the adb interface.</li>
+                                    <li>Use Chrome or Edge. Other browsers have no WebUSB.</li>
+                                    <li>Use a USB cable that transfers data. Many cables only charge.</li>
+                                    <li>The stock firmware drops USB about 2.5 s after the device was switched on. A device with Pixelix brings USB back by itself after a few seconds; for a stock device use the rescue (step 08).</li>
+                                </ul>
+                            </details>
+                        </div>
+                        <span class="step-state" id="tc002-connect-state">WAITING</span>
+                    </article>
+
+                    <article class="step" id="step-tc002-state">
+                        <div class="step-number">04</div>
+                        <div class="step-body">
+                            <h2>Device state</h2>
+                            <p id="tc002-state-intro">Shown after the device was connected.</p>
+                            <dl class="tc002-state-list" id="tc002-state-list" hidden></dl>
+                            <p class="step-note" id="tc002-last-job" hidden></p>
+                            <div class="tc002-actions">
+                                <button class="btn button button-dark" id="tc002-refresh-button" type="button" disabled>Refresh</button>
+                                <button class="btn button button-dark" id="tc002-log-button" type="button" disabled>Show job log</button>
+                            </div>
+                            <pre class="tc002-log" id="tc002-log" hidden></pre>
+                        </div>
+                        <span class="step-state" id="tc002-state-state">WAITING</span>
+                    </article>
+
+                    <article class="step" id="step-tc002-backup">
+                        <div class="step-number">05</div>
+                        <div class="step-body">
+                            <h2>Back up the Ulanzi firmware</h2>
+                            <p>Reads res, the partition with the Ulanzi app, and downloads it to this computer as two files: <code>tc002-res-&lt;mac&gt;-&lt;date&gt;.bin</code> and <code>.json</code>. Keep both, they are the only way back to the Ulanzi app. Install makes a backup as well.</p>
+                            <button class="btn button button-dark" id="tc002-backup-button" type="button" disabled>Back up</button>
+                        </div>
+                        <span class="step-state" id="tc002-backup-state">WAITING</span>
+                    </article>
+
+                    <article class="step" id="step-tc002-install">
+                        <div class="step-number">06</div>
+                        <div class="step-body">
+                            <h2>Install Pixelix</h2>
+                            <p>Backs up res first (download), then installs Pixelix of the chosen version, rewrites res and restarts the device. Keep the device powered and connected until the page reports the end; closing the page does not stop the installation on the device.</p>
+                            <button class="btn button button-accent" id="tc002-install-button" type="button" disabled>Back up and install</button>
+                        </div>
+                        <span class="step-state" id="tc002-install-state">WAITING</span>
+                    </article>
+
+                    <article class="step" id="step-tc002-restore">
+                        <div class="step-number">07</div>
+                        <div class="step-body">
+                            <h2>Restore the Ulanzi firmware</h2>
+                            <p>Writes a backup back to res and restarts the device into the Ulanzi app. Select the <code>.bin</code> file and its <code>.json</code> file together. A <code>.bin</code> file alone can be restored after a confirmation, but then it cannot be checked for the MAC and the original firmware.</p>
+                            <label class="form-label" for="tc002-restore-files">Backup files</label>
+                            <input class="form-control" id="tc002-restore-files" type="file" accept=".bin,.json" multiple disabled />
+                            <div class="form-check keep-settings">
+                                <input class="form-check-input" id="tc002-wipe-data" type="checkbox" />
+                                <label class="form-check-label" for="tc002-wipe-data">Also remove Pixelix and its settings (/data/pixelix)</label>
+                            </div>
+                            <button class="btn button button-dark" id="tc002-restore-button" type="button" disabled>Restore</button>
+                            <div class="alert alert-warning tc002-confirm" id="tc002-restore-confirm" role="alert" hidden>
+                                <p id="tc002-restore-confirm-text"></p>
+                                <button class="btn button button-accent" id="tc002-restore-force-button" type="button">Restore anyway</button>
+                            </div>
+                        </div>
+                        <span class="step-state" id="tc002-restore-state">WAITING</span>
+                    </article>
+
+                    <article class="step" id="step-tc002-rescue">
+                        <div class="step-number">08</div>
+                        <div class="step-body">
+                            <h2>Rescue a device, which drops USB</h2>
+                            <p>A TC002 with the stock firmware, or one which lost Pixelix (e.g. after a reset), disconnects from the computer about 2.5 s after it was switched on. Within this window the page sends one command, which reconnects USB a few seconds later for good. Then the device can be backed up, installed or restored as usual.</p>
+                            <ol class="tc002-rescue-steps">
+                                <li>Once: allow the browser to use the TC002. Click "Grant access", switch the device off and on and choose "Zkswe" as soon as it is listed (it disappears again after about 2.5 s; if it is gone, repeat).</li>
+                                <li>Click "Start rescue", then switch the TC002 off and on again. Keep the USB cable connected and this page in the foreground.</li>
+                                <li>If it does not work at once, start the rescue again: hitting the window may need a second attempt.</li>
+                            </ol>
+                            <div class="tc002-actions">
+                                <button class="btn button button-dark" id="tc002-grant-button" type="button" disabled>Grant access</button>
+                                <button class="btn button button-accent" id="tc002-rescue-button" type="button" disabled>Start rescue</button>
+                                <button class="btn button button-dark" id="tc002-rescue-cancel-button" type="button" hidden>Cancel</button>
+                            </div>
+                            <p class="step-note" id="tc002-rescue-status" role="status"></p>
+                        </div>
+                        <span class="step-state" id="tc002-rescue-state">WAITING</span>
+                    </article>
+
+                    <article class="step" id="step-tc002-job" hidden>
+                        <div class="step-number">JOB</div>
+                        <div class="step-body">
+                            <h2 id="tc002-job-title">Job</h2>
+                            <p class="step-note" id="tc002-job-step" role="status"></p>
+                            <div class="progress-wrap" id="tc002-progress-wrap">
+                                <progress id="tc002-progress" max="100"></progress>
+                                <span id="tc002-progress-label"></span>
+                            </div>
+                            <div class="tc002-offer" id="tc002-backup-offer" hidden>
+                                <p>The backup was read. Download both files, one after the other, and keep them together: the <code>.bin</code> file is the image, the <code>.json</code> file holds the MAC and the checksum, which the restore checks. The job continues only after both downloads were started.</p>
+                                <p class="step-note">Files: <span id="tc002-backup-names"></span><br />SHA-256: <code class="tc002-sha" id="tc002-backup-sha"></code></p>
+                                <div class="tc002-actions">
+                                    <button class="btn button button-accent" id="tc002-download-bin-button" type="button">Download backup (.bin)</button>
+                                    <button class="btn button button-accent" id="tc002-download-json-button" type="button">Download backup info (.json)</button>
+                                </div>
+                            </div>
+                            <div class="alert tc002-report" id="tc002-report" role="alert" hidden>
+                                <p class="tc002-report-title" id="tc002-report-title"></p>
+                                <ul id="tc002-report-lines"></ul>
+                            </div>
+                        </div>
+                        <span class="step-state" id="tc002-job-state">RUNNING</span>
+                    </article>
+                </div>
             </section>
 
             <details class="terminal-panel" id="terminal-panel">
@@ -169,7 +293,7 @@
                 <ol id="status-list" aria-live="polite" aria-relevant="additions"></ol>
             </section>
 
-            <aside class="fallback" aria-label="Alternative Wi-Fi setup">
+            <aside class="fallback" id="wifi-fallback" aria-label="Alternative Wi-Fi setup">
                 <span class="fallback-mark" aria-hidden="true">i</span>
                 <p><strong>USB Wi-Fi setup unavailable?</strong> After flashing, join the Pixelix access point and configure the network in its captive portal.</p>
             </aside>

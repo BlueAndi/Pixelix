@@ -3,7 +3,8 @@
 title System Context
 
 ' PIXELIX is not a complete system on its own. It interacts with neighbour
-' systems over physical and logical interfaces.
+' systems over physical and logical interfaces. PIXELIX stands for the firmware
+' on any target: an ESP32 board, the Ulanzi TC002 or the native simulator.
 
 skinparam nodesep 60
 skinparam ranksep 55
@@ -22,7 +23,7 @@ component "PIXELIX" <<Subsystem>> as pixelix
 ' --- Neighbour systems which PIXELIX uses ---
 
 component "MQTT Broker" as mqttBroker
-component "WiFi Access Point" as wifiAp
+component "Network\n(WiFi access point,\nhost network)" as wifiAp
 component "Internet Service\n(e.g. OpenMeteo, Volumio)" as internetService
 
 ' --- Interfaces provided by PIXELIX ---
@@ -35,7 +36,7 @@ interface "WebSocket" as iWebSocket
 ' --- Interfaces required by PIXELIX ---
 
 interface "MQTT" as iMqtt
-interface "IEEE 802.11" as iWifi
+interface "IEEE 802.11 / IP" as iWifi
 interface "HTTP / HTTPS" as iHttp
 
 pixelix -up- iLocalHmi

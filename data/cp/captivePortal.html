@@ -105,8 +105,10 @@
             </div>
         </footer>
 
-        <!-- Bootstrap JS bundle -->
-        <script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.8/js/bootstrap.bundle.min.js" onerror="this.onerror=null;this.src='/js/bootstrap.bundle.min.js';"></script>
+        <!-- Bootstrap JS bundle, always the local copy: the captive portal runs in
+             access point mode without internet access. A script element whose
+             CDN request failed can not be redirected to another source. -->
+        <script src="/js/bootstrap.bundle.min.js"></script>
 
         <script>
             async function store() {
@@ -131,11 +133,15 @@
             }
 
             document.addEventListener("DOMContentLoaded", () => {
-                document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach((el) => {
-                    new bootstrap.Tooltip(el);
-                });
+                /* The buttons first, so they work even if Bootstrap is not available. */
                 document.getElementById("btnStore").addEventListener("click", store);
                 document.getElementById("btnRestart").addEventListener("click", restart);
+
+                if ("undefined" !== typeof bootstrap) {
+                    document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach((el) => {
+                        new bootstrap.Tooltip(el);
+                    });
+                }
             });
         </script>
     </body>

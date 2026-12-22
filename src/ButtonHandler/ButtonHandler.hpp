@@ -46,6 +46,12 @@
 #include <Queue.hpp>
 #include <SimpleTimer.hpp>
 
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+
+#include <functional>
+
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
+
 /******************************************************************************
  * Compiler Switches
  *****************************************************************************/
@@ -70,6 +76,16 @@ class ButtonHandler : public IButtonObserver, private ButtonCtrl, private Button
 {
 public:
 
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+
+    /**
+     * Intercepts a button press, before it is handled. It returns true, if it
+     * consumed the press, e.g. because it stopped an alarm.
+     */
+    typedef std::function<bool()> PressInterceptor;
+
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
+
     /**
      * Construct the button handler.
      */
@@ -81,6 +97,11 @@ public:
         m_lastButtonInfo(),
         m_triggerCnt{ 0U },
         m_timer()
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+        ,
+        m_pressInterceptor(),
+        m_isSwallowing(false)
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
     {
         (void)m_stateQueue.create(STATE_QUEUE_LENGTH);
     }
@@ -94,6 +115,22 @@ public:
         m_stateQueue.destroy();
     }
 
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+
+    /**
+     * Register a press interceptor. A press, which it consumes, and every
+     * button state change after it are discarded until all buttons are
+     * released, so neither the release nor a long press triggers an action.
+     *
+     * @param[in] interceptor   The press interceptor, called in the process context.
+     */
+    void registerPressInterceptor(PressInterceptor interceptor)
+    {
+        m_pressInterceptor = interceptor;
+    }
+
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
+
     /**
      * The button handler shall be processed periodically.
      */
@@ -105,8 +142,14 @@ public:
         /* A new button state change received? */
         if (true == m_stateQueue.receive(&info, 0U))
         {
+            bool isSwallowed = false;
+
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+            isSwallowed = swallow(info);
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
+
             /* Button id shall be valid. */
-            if (BUTTON_ID_CNT > info.buttonId)
+            if ((BUTTON_ID_CNT > info.buttonId) && (false == isSwallowed))
             {
                 bool skipButtonInfo = false;
 
@@ -225,6 +268,63 @@ private:
     ButtonInfo        m_lastButtonInfo[BUTTON_ID_CNT]; /**< Last handled button info */
     uint8_t           m_triggerCnt[BUTTON_ID_CNT];     /**< Number of counted button triggers (pressed -> released) */
     SimpleTimer       m_timer[BUTTON_ID_CNT];          /**< Timer used to detect different pulse variants. */
+
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+
+    PressInterceptor m_pressInterceptor; /**< Intercepts a button press, may be empty. */
+    bool             m_isSwallowing;     /**< Are the button state changes discarded until all buttons are released? */
+
+    /**
+     * Discard the button state change, if a press was consumed by the press
+     * interceptor, until all buttons are released.
+     *
+     * @param[in] info  The received button state change.
+     *
+     * @return If the state change is discarded, it returns true otherwise false.
+     */
+    bool swallow(const ButtonInfo& info)
+    {
+        const bool isValid     = (BUTTON_ID_CNT > info.buttonId) && (BUTTON_STATE_NC != info.state);
+        bool       isSwallowed = false;
+
+        if ((true == isValid) &&
+            (false == m_isSwallowing) &&
+            (BUTTON_STATE_PRESSED == info.state) &&
+            (nullptr != m_pressInterceptor))
+        {
+            m_isSwallowing = m_pressInterceptor();
+        }
+
+        if ((true == isValid) && (true == m_isSwallowing))
+        {
+            uint8_t buttonIdx               = 0U;
+            bool    isAnyPressed            = false;
+
+            m_lastButtonInfo[info.buttonId] = info;
+
+            /* No pulse may be counted and no action may follow the swallowed changes. */
+            while (BUTTON_ID_CNT > buttonIdx)
+            {
+                m_triggerCnt[buttonIdx] = 0U;
+                m_timer[buttonIdx].stop();
+
+                if (BUTTON_STATE_PRESSED == m_lastButtonInfo[buttonIdx].state)
+                {
+                    isAnyPressed = true;
+                }
+
+                ++buttonIdx;
+            }
+
+            /* The state change itself is discarded in any case, even the last release. */
+            m_isSwallowing = isAnyPressed;
+            isSwallowed    = true;
+        }
+
+        return isSwallowed;
+    }
+
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
 
     /**
      * The observed button will notify about changes.

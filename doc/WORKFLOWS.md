@@ -7,7 +7,8 @@ the source of truth; this document describes their current behavior.
 Workflows default to read-only repository contents access, except the backfill
 workflow, which requires write access to update a release. Jobs that need
 additional permissions declare them explicitly: change detection reads pull
-requests, size reports read Actions data, release deployment writes contents,
+requests, size reports read Actions data, release deployment and the TC002
+release upload write contents,
 and Pages deployment uses Pages and OIDC permissions.
 
 | Workflow | Trigger | Purpose |
@@ -31,7 +32,10 @@ in parallel, but applicable later work waits for the preceding gate:
    Manual dispatch bypasses filtering and enables all applicable jobs; a
    published release also bypasses filtering in Main CI.
 2. **Check:** `check` runs PlatformIO static analysis for nine representative
-   environments and fails on medium or high defects. `check_format` runs
+   environments and fails on medium or high defects. `check_tc002` checks the
+   TC002 specific libraries of the Ulanzi TC002 environment with
+   `scripts/check_clangtidy.py`, which passes the Zig target headers to
+   clang-tidy and also fails if a file can't be parsed. `check_format` runs
    clang-format on C/C++ files under `src`, `lib` and `include`, excluding
    bundled imgui and libwebp. `check_python` runs full Pylint on tracked Python
    files, except the two context-dependent skill templates. `openapi_lint`
@@ -42,9 +46,21 @@ in parallel, but applicable later work waits for the preceding gate:
 3. **Build:** `build` compiles firmware and builds filesystem images for 16
    environments. It uploads per-environment size metrics; `size_report`
    compares them with available previous runs and writes a workflow summary.
-   In parallel, `build_native` builds the Linux native application, bundles its
-   non-system runtime libraries and uploads a short-lived artifact.
-   `build_gate` waits for both builds and the size report.
+   In parallel, `build_tc002` cross compiles the Ulanzi TC002 environment with
+   Zig, verifies its `program`, `supervisor`, `libpixelix-boot.so` and
+   `data.tar` outputs, builds the static squashfs tools with
+   `scripts/build_tc002_tools.py` and uploads all of them as the 7-day
+   artifact `tc002-<commit>`. It has no filesystem image and no size metrics.
+   Only in Main CI and only on a published release, `release_tc002` packages
+   this artifact with `scripts/package_tc002_release.py` and uploads
+   `pixelix-<version>-ulanzi-tc002.zip` to the release with
+   `gh release upload --clobber`; it is the only job with write access to the
+   repository contents. It fires only when a person publishes a release (or
+   a draft later), because a release which the Release Pipeline publishes with
+   `GITHUB_TOKEN` does not start Main CI; on release events `build_tc002`
+   does not restore the cached build folder. `build_native` builds the Linux
+   native application, bundles its non-system runtime libraries and uploads a
+   short-lived artifact. `build_gate` waits for these builds and the size report.
 4. **Test:** `test` runs the PlatformIO `test` environment. In parallel,
    `native_api_test` downloads the native artifact, exercises the captive
    portal and web server, and uses Schemathesis to check selected positive
@@ -68,6 +84,8 @@ the workflow definitions. A single change can enable several categories.
 | --- | --- | --- |
 | `firmware` | Firmware sources, headers, configuration, web data, partition tables, `platformio.ini` and selected build scripts | `build`, then `size_report` |
 | `static` | Sources, headers, configuration and `platformio.ini` | `check` |
+| `tc002` | The `firmware` paths except partition tables, plus `scripts/toolchain_zig.py` and `scripts/*tc002*` | `build_tc002` |
+| `tc002_static` | The `static` paths, plus the configure, Zig, TC002 and `check_clangtidy.py` scripts | `check_tc002` |
 | `format` | Sources, headers and `.clang-format` | `check_format` |
 | `python` | Python files and `.pylintrc` | `check_python` |
 | `openapi` | `doc/OpenAPI` | `openapi_lint` |
@@ -95,8 +113,11 @@ not infer dependencies from arbitrary file contents.
   group. Push and manual runs are not cancelled by that rule.
 - PlatformIO packages and pip downloads are cached using the PlatformIO
   version, cache epoch and configuration hash. Firmware build folders are
-  restored per environment and saved on push runs. The native build tries
-  the runner's SDL3 package first; otherwise it builds and caches SDL3.
+  restored per environment and saved on push runs; this includes the TC002
+  build folder, which is not restored on release events. The TC002 squashfs
+  tools and their verified source tarballs are cached by the hash of their build script and the Zig toolchain script.
+  The native build tries the runner's SDL3 package first; otherwise it
+  builds and caches SDL3.
 - Size reports use current metrics artifacts and attempt to retrieve previous
   successful run artifacts. Feature pull requests can compare both the source
   and target branch; missing or unavailable baseline artifacts do not prevent
@@ -122,12 +143,24 @@ full staged Main CI checks and tests itself.
   verified on their respective operating systems. Release source comes from
   the requested tag; native packaging tools are checked out from the workflow
   run's commit.
+- `build_tc002` cross compiles the Ulanzi TC002 environment from the tag with
+  Zig, builds the squashfs tools from their pinned sources (no cache, like the
+  firmware) and packages them with `scripts/package_tc002_release.py`, taken
+  from the workflow run's commit, as `pixelix-<version>-ulanzi-tc002.zip`. The
+  version is the tag without a leading `v`. The package contains
+  `manifest.json` (`board`, `kind: tc002-adb`, `version` and name, SHA-256
+  and size per file), `program`, `supervisor`, `data.tar`,
+  `libpixelix-boot.so`, `mksquashfs`, `unsquashfs` and `licenses/` with the
+  license texts and source references of the squashfs tools. Re-releasing a
+  tag from before the TC002 support fails in `build_tc002`, because the tag
+  has no TC002 environment, and so blocks `deploy`.
 - `size_report` starts after the firmware build and compares available metrics
   with a previous successful release run. It is **not** a dependency of
   `deploy`: a report failure does not itself block publishing assets.
-- `deploy` requires successful firmware and native builds, downloads their
-  artifacts, creates the combined USB archive and publishes it together with
-  the native archives to the selected GitHub release.
+- `deploy` requires successful firmware, native and TC002 builds, downloads
+  their artifacts, creates the combined USB archive and publishes it together
+  with the native archives and the TC002 package to the selected GitHub
+  release.
 - After deployment, `publish_installer` calls the Pages workflow with the
   release tag as `source_ref`. It does not pass `release_tag`, so Pages uses
   its default-release selection rather than necessarily selecting this tag.
@@ -149,8 +182,14 @@ no stable release exists.
 
 The workflow builds the installer with Node.js, lists up to 200 non-draft
 releases, downloads available USB package archives, and assembles the site.
-Releases without the archive are skipped. It fails if the assembled site
-exceeds 800 MB, copies the Home Assistant blueprints into the site, then
+If a release has the asset `pixelix-<version>-ulanzi-tc002.zip`, it is
+extracted next to the USB flash packages; the assembly verifies its files
+against its manifest and adds it as target with `kind: tc002-adb` to the
+release's target list, with its files below `firmware/<tag>/ulanzi-tc002/`.
+TC002 packages are only downloaded if the assembly script of `source_ref`
+supports them, so an older `source_ref` still publishes its ESP32 targets.
+Releases with neither the archive nor the TC002 package are skipped. It
+fails if the assembled site exceeds 800 MB, copies the Home Assistant blueprints into the site, then
 uploads and deploys a Pages artifact. Deployments share a concurrency group
 and are serialized.
 

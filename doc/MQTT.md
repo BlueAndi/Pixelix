@@ -7,7 +7,7 @@
 ## MQTT <!-- omit in toc -->
 
 - [MQTT](#mqtt)
-- [Overview Mindmap](#overview-mindmap)
+- [Topic Model](#topic-model)
 - [MQTT Topics](#mqtt-topics)
   - [Birth and last will](#birth-and-last-will)
   - [Plugin topic path](#plugin-topic-path)
@@ -52,13 +52,13 @@ Examples:
 
 MQTT is available in the native environment too, which runs Pixelix on the host. Note, the host has no TLS stack, therefore only a plain broker can be reached. Enabling "use TLS" there will let every connection attempt fail with a corresponding warning in the log.
 
-## Overview Mindmap
+## Topic Model
 
-![topic-handling-mindmap](../doc/architecture/svg/topic_handling_mindmap.svg)
+![topic-model](../doc/architecture/svg/topic_model.svg)
 
 ## MQTT Topics
 
-![mqtt-topic-mindmap](../doc/architecture/svg/mqtt_mindmap.svg)
+![mqtt-topics](../doc/architecture/svg/mqtt_topics.svg)
 
 ### Birth and last will
 

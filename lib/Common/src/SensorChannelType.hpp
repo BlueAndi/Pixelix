@@ -125,7 +125,7 @@ public:
      *
      * @return Sensor channel type
      */
-    virtual Type getType() const     = 0;
+    Type getType() const override    = 0;
 
     /**
      * Get data value.
@@ -209,7 +209,7 @@ public:
      *
      * @return Sensor channel type
      */
-    virtual Type getType() const         = 0;
+    Type getType() const override        = 0;
 
     /**
      * Get data value.
@@ -281,7 +281,7 @@ public:
      *
      * @return Sensor channel type
      */
-    virtual Type getType() const        = 0;
+    Type getType() const override       = 0;
 
     /**
      * Get data value.

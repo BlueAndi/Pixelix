@@ -226,8 +226,18 @@ bool FileMgrService::isUploadAccepted(const String& topic, const String& srcFile
 
     if (true == topic.equals(TOPIC_UPLOAD))
     {
+        /* The client chooses the filename. Accept only a plain filename,
+         * otherwise the file could be written outside of the working directory.
+         */
+        if ((true == srcFilename.isEmpty()) ||
+            (0 <= srcFilename.indexOf('/')) ||
+            (0 <= srcFilename.indexOf('\\')) ||
+            (0 <= srcFilename.indexOf("..")))
+        {
+            LOG_WARNING("File \"%s\" rejected, invalid filename.", srcFilename.c_str());
+        }
         /* Accept only files with the right file extension. */
-        if (false == BitmapWidget::isImageTypeSupported(srcFilename))
+        else if (false == BitmapWidget::isImageTypeSupported(srcFilename))
         {
             LOG_WARNING("File \"%s\" not supported.", srcFilename.c_str());
         }
@@ -270,10 +280,20 @@ bool FileMgrService::removeTopic(const String& topic, const JsonObjectConst& val
         {
             const String fileName = FileUtil::getFileName(jsonFileName.as<const char*>());
 
+            /* The file name is split by '/' only. A remaining '\' is a path
+             * separator on some hosts, therefore such a name could escape the
+             * working directory and is rejected like in the upload.
+             */
+            if ((true == fileName.isEmpty()) ||
+                (0 <= fileName.indexOf('\\')) ||
+                (0 <= fileName.indexOf("..")))
+            {
+                LOG_WARNING("File \"%s\" rejected, invalid filename.", fileName.c_str());
+            }
             /* Accept only supported image files. Otherwise any other file in the
              * working directory, e.g. a plugin configuration, could be removed.
              */
-            if (false == BitmapWidget::isImageTypeSupported(fileName))
+            else if (false == BitmapWidget::isImageTypeSupported(fileName))
             {
                 LOG_WARNING("File \"%s\" not supported.", fileName.c_str());
             }

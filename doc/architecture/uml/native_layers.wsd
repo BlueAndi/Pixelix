@@ -1,0 +1,90 @@
+@startuml native_layers
+
+title Native Simulator: Static View
+
+' Package and component diagram (UML 2.5.1, 12.2 and 11.6). The common layers
+' are collapsed packages. A realization is a dashed line with a hollow
+' triangle, usage a dependency with the <<use>> keyword. The library of a
+' component is given in brackets.
+
+skinparam nodesep 25
+skinparam ranksep 45
+
+package "Application" as app {
+    component "StateMachine, DisplayMgr,\nPluginMgr, Web, Generated" as appContent
+}
+package "Services" as services {
+    component "Services of the\nfeature profile" as servicesContent
+}
+package "Plugins" as plugins {
+    component "Plugins of the\nfeature profile" as pluginsContent
+}
+package "Graphics" as gfx {
+    component "YAGfx, YAWidgets,\nViews, FadeEffects" as gfxContent
+}
+package "General" as general {
+    component "Utilities, Os,\nCommon, Logging" as generalContent
+}
+
+app ..> services : <<use>>
+app ..> plugins : <<use>>
+plugins ..> services : <<use>>
+plugins ..> gfx : <<use>>
+app ..> gfx : <<use>>
+services ..> general : <<use>>
+
+package "HalInterface" as halIf {
+    interface "IBoard" as iBoard
+    interface "IDisplayDrv" as iDisplayDrv
+    interface "IButtonDrv" as iButtonDrv
+    interface "IBuzzerDrv" as iBuzzerDrv
+    interface "ISystemDrv" as iSystemDrv
+    interface "ILedDrv" as iLedDrv
+}
+
+app ..> halIf : <<use>>
+services ..> halIf : <<use>>
+
+package "HAL native simulator" as hal {
+    component "Board, DisplayDrv, BuzzerDrv\n[HalLedMatrixNative]" as board
+    component "LedGridSim, SDLInterface\n(SDL3 + imgui window)\n[HalLedMatrixNative]" as ledGridSim
+    component "ButtonDrv, SystemDrv,\nClockDrv, WiFi (virtual)\n[HalNative]" as nativeDrivers
+    component "LedDrv\n[HalCommon]" as ledDrv
+    component "SensorSim\n[SensorsNative]" as sensorSim
+}
+
+package "Platform libraries" as platform {
+    component "ArduinoNative, AsyncTcpNative,\nAsyncUdpNative, HttpClientNative\n[*Native, HalNative]" as hostLibs
+    component "ESPAsyncWebServer" as webServer
+    component "SDL3, Dear ImGui" as sdl
+    component "Host OS:\nsockets, files, threads" as hostOs
+}
+
+board .up.|> iBoard
+board .up.|> iDisplayDrv
+board .up.|> iBuzzerDrv
+nativeDrivers .up.|> iButtonDrv
+nativeDrivers .up.|> iSystemDrv
+ledDrv .up.|> iLedDrv
+
+board ..> ledGridSim : <<use>>
+ledGridSim ..> nativeDrivers : <<use>>\nupdateButton()
+ledGridSim ..> sdl : <<use>>
+app ..> sensorSim : <<use>>
+app ..> webServer : <<use>>
+webServer ..> hostLibs : <<use>>
+hostLibs ..> hostOs : <<use>>
+nativeDrivers ..> hostOs : <<use>>
+
+note as profileNote
+    Feature profile **native** (config/configNative.ini):
+    SettingsService, MqttService, FileMgrService, TopicHandlerService,
+    RestService, MelodyService, AlarmService, TimerService, HttpService;
+    topic handlers RestApiTopicHandler, MqttApiTopicHandler
+    24 plugins: all generic plugins except the audio input plugins,
+    plus Battery with simulated sensors
+end note
+profileNote .. services
+profileNote .. plugins
+
+@enduml

@@ -178,10 +178,12 @@ public:
     bool canSend() const;
 
     /**
-     * Close the connection.
-     * In the event loop thread the connection is closed immediately and the
-     * disconnect handler is called. In any other thread the close is just
-     * requested and performed by the event loop thread afterwards.
+     * Close the connection gracefully.
+     * Data in the transmit buffer is sent first, like lwIP does on the
+     * target, otherwise e.g. the end of a webserver response is lost on a
+     * slow link. The event loop closes the connection as soon as the buffer
+     * is empty, the peer is lost or TX_FLUSH_TIMEOUT elapsed.
+     * Without pending data it behaves like abort().
      */
     void close();
 
@@ -206,8 +208,10 @@ public:
     }
 
     /**
-     * Abort the connection.
-     * It behaves like close(), see there.
+     * Abort the connection, pending transmit data is discarded.
+     * In the event loop thread the connection is closed immediately and the
+     * disconnect handler is called. In any other thread the close is just
+     * requested and performed by the event loop thread afterwards.
      *
      * @return Always -1, like the AsyncTCP counterpart.
      */
@@ -441,36 +445,40 @@ public:
 private:
 
     /** Max. size of the transmit buffer in byte. */
-    static const size_t TX_BUFFER_SIZE = 5744U;
+    static const size_t TX_BUFFER_SIZE     = 5744U;
 
     /** Max. size of a single receive in byte. */
-    static const size_t RX_BUFFER_SIZE = 1436U;
+    static const size_t RX_BUFFER_SIZE     = 1436U;
 
-    std::atomic<int>    m_socket;                   /**< Socket of the connection. Read by every thread, written by the event loop thread only, see handleDisconnect(). */
-    std::atomic<bool>   m_isCloseRequested;         /**< Is a close requested by another thread, which the event loop thread shall perform? */
-    bool                m_isNoDelay;                /**< Is the nagle algorithm disabled? */
-    bool                m_isAckPending;             /**< Shall the received data be acknowledged later? */
-    uint32_t            m_rxTimeout;                /**< Timeout for receiving data in s. */
-    uint32_t            m_lastRxTime;               /**< Timestamp of the last received data in ms. */
-    mutable std::mutex  m_txMutex;                  /**< Protects the transmit buffer and its state. Never call a handler while it is locked, otherwise the application may deadlock. */
-    char                m_txBuffer[TX_BUFFER_SIZE]; /**< Transmit buffer. Protected by m_txMutex. */
-    size_t              m_txBufferLength;           /**< Number of bytes in the transmit buffer. Protected by m_txMutex. */
-    size_t              m_pendingAck;               /**< Number of sent bytes, which are not notified to the ack handler yet. Protected by m_txMutex. */
+    /** Max. time in ms to send the pending data of a gracefully closed connection. */
+    static const uint32_t TX_FLUSH_TIMEOUT = 2000U;
 
-    AcConnectHandler    m_connectHandler;    /**< Handler for a established connection. */
-    void*               m_connectArg;        /**< User argument of the connect handler. */
-    AcConnectHandler    m_disconnectHandler; /**< Handler for a closed connection. */
-    void*               m_disconnectArg;     /**< User argument of the disconnect handler. */
-    AcAckHandler        m_ackHandler;        /**< Handler for acknowledged data. */
-    void*               m_ackArg;            /**< User argument of the ack handler. */
-    AcErrorHandler      m_errorHandler;      /**< Handler for an error. */
-    void*               m_errorArg;          /**< User argument of the error handler. */
-    AcDataHandler       m_dataHandler;       /**< Handler for received data. */
-    void*               m_dataArg;           /**< User argument of the data handler. */
-    AcTimeoutHandler    m_timeoutHandler;    /**< Handler for a timeout. */
-    void*               m_timeoutArg;        /**< User argument of the timeout handler. */
-    AcConnectHandler    m_pollHandler;       /**< Handler which is called periodically. */
-    void*               m_pollArg;           /**< User argument of the poll handler. */
+    std::atomic<int>      m_socket;                   /**< Socket of the connection. Read by every thread, written by the event loop thread only, see handleDisconnect(). */
+    std::atomic<bool>     m_isCloseRequested;         /**< Is a close requested, which the event loop thread shall perform? */
+    std::atomic<uint32_t> m_closeRequestTime;         /**< Timestamp in ms of the close request, see TX_FLUSH_TIMEOUT. */
+    bool                  m_isNoDelay;                /**< Is the nagle algorithm disabled? */
+    bool                  m_isAckPending;             /**< Shall the received data be acknowledged later? */
+    uint32_t              m_rxTimeout;                /**< Timeout for receiving data in s. */
+    uint32_t              m_lastRxTime;               /**< Timestamp of the last received data in ms. */
+    mutable std::mutex    m_txMutex;                  /**< Protects the transmit buffer and its state. Never call a handler while it is locked, otherwise the application may deadlock. */
+    char                  m_txBuffer[TX_BUFFER_SIZE]; /**< Transmit buffer. Protected by m_txMutex. */
+    size_t                m_txBufferLength;           /**< Number of bytes in the transmit buffer. Protected by m_txMutex. */
+    size_t                m_pendingAck;               /**< Number of sent bytes, which are not notified to the ack handler yet. Protected by m_txMutex. */
+
+    AcConnectHandler      m_connectHandler;    /**< Handler for a established connection. */
+    void*                 m_connectArg;        /**< User argument of the connect handler. */
+    AcConnectHandler      m_disconnectHandler; /**< Handler for a closed connection. */
+    void*                 m_disconnectArg;     /**< User argument of the disconnect handler. */
+    AcAckHandler          m_ackHandler;        /**< Handler for acknowledged data. */
+    void*                 m_ackArg;            /**< User argument of the ack handler. */
+    AcErrorHandler        m_errorHandler;      /**< Handler for an error. */
+    void*                 m_errorArg;          /**< User argument of the error handler. */
+    AcDataHandler         m_dataHandler;       /**< Handler for received data. */
+    void*                 m_dataArg;           /**< User argument of the data handler. */
+    AcTimeoutHandler      m_timeoutHandler;    /**< Handler for a timeout. */
+    void*                 m_timeoutArg;        /**< User argument of the timeout handler. */
+    AcConnectHandler      m_pollHandler;       /**< Handler which is called periodically. */
+    void*                 m_pollArg;           /**< User argument of the poll handler. */
 
     AsyncClient(const AsyncClient& client);
     AsyncClient& operator=(const AsyncClient& client);

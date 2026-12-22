@@ -87,11 +87,38 @@
 
                     <div class="tab-pane fade active show" id="update" role="tabpanel" aria-labelledby="update-tab">
                         <br />
-                        <p>To update the firmware or filesystem, activate the Pixelix Updater.</p>
-                        <div class="alert alert-warning" role="alert">
-                            <strong>Important:</strong> Updating the filesystem will erase all your configuration data. Before proceeding, make sure to create a backup of your configuration to avoid losing any settings.
+                        <div id="updaterSection">
+                            <p>To update the firmware or filesystem, activate the Pixelix Updater.</p>
+                            <div class="alert alert-warning" role="alert">
+                                <strong>Important:</strong> Updating the filesystem will erase all your configuration data. Before proceeding, make sure to create a backup of your configuration to avoid losing any settings.
+                            </div>
+                            <button class="btn btn-light" type="button" id="btnGoToUpdater" disabled>Go to PixelixUpdater</button>
                         </div>
-                        <button class="btn btn-light" type="button" id="btnGoToUpdater" disabled>Go to PixelixUpdater</button>
+                        <div class="card" id="directUpdateCard" hidden>
+                            <div class="card-header">Firmware and filesystem update</div>
+                            <div class="card-body">
+                                <p class="card-text">Upload the program to update the firmware or the filesystem archive (.tar) to update the filesystem. The file is checked, then the system restarts and applies the update.</p>
+                                <div class="alert alert-info" role="alert">
+                                    A filesystem update keeps the slot and plugin configurations. Nevertheless a backup of the configuration is recommended before.
+                                </div>
+                                <label for="firmwareFile" class="form-label">Firmware</label>
+                                <div class="input-group">
+                                    <input type="file" class="form-control" id="firmwareFile" />
+                                    <button class="btn btn-light" type="button" id="btnUploadFirmware" disabled>Upload</button>
+                                </div>
+                                <div class="progress mb-3">
+                                    <div id="progressBarFirmware" class="progress-bar progress-bar-striped progress-bar-animated" role="progressbar" style="width: 0%;" aria-label="Firmware upload progress" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">0%</div>
+                                </div>
+                                <label for="filesystemFile" class="form-label">Filesystem</label>
+                                <div class="input-group">
+                                    <input type="file" class="form-control" id="filesystemFile" accept=".tar" />
+                                    <button class="btn btn-light" type="button" id="btnUploadFilesystem" disabled>Upload</button>
+                                </div>
+                                <div class="progress">
+                                    <div id="progressBarFilesystem" class="progress-bar progress-bar-striped progress-bar-animated" role="progressbar" style="width: 0%;" aria-label="Filesystem upload progress" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">0%</div>
+                                </div>
+                            </div>
+                        </div>
                     </div>
 
                     <div class="tab-pane fade" id="backup" role="tabpanel" aria-labelledby="backup-tab">
@@ -133,7 +160,8 @@
         </footer>
 
         <!-- Bootstrap JS bundle -->
-        <script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.8/js/bootstrap.bundle.min.js" onerror="this.onerror=null;this.src='/js/bootstrap.bundle.min.js';"></script>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.8/js/bootstrap.bundle.min.js"></script>
+        <script src="/js/bootstrap-fallback.js"></script>
         <script>document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (el) { new bootstrap.Tooltip(el); });</script>
         <!-- Pixelix menu -->
         <script src="/js/app-menu.js"></script>
@@ -149,6 +177,12 @@
 
             const restClient = new pixelix.rest.Client();
             const hostname = "~HOSTNAME~";
+
+            /* The firmware and the filesystem of a target, which runs Pixelix on
+             * Linux (Ulanzi TC002), are updated directly by upload instead of the
+             * PixelixUpdater. */
+            const espType = "~ESP_TYPE~";
+            const isDirectUpdate = (espType === "tc002");
 
             /* The firmware's supported image file extensions, as dotted entries
              * (e.g. ".bmp"). Used to decide which backup entries are binary image
@@ -418,6 +452,97 @@
                 }
             }
 
+            /* Escape a text, so it can be shown in the dialog as it is. */
+            function escapeHtml(text) {
+                const elem = document.createElement("span");
+
+                elem.textContent = text;
+
+                return elem.innerHTML;
+            }
+
+            /* Upload a file as form field "file" and report the upload progress.
+             * The promise is rejected with the JSON response of the device, if
+             * available, otherwise with a message.
+             */
+            function uploadFile(url, file, onProgress) {
+                return new Promise((resolve, reject) => {
+                    const xhr = new XMLHttpRequest();
+                    const formData = new FormData();
+
+                    formData.append("file", file, file.name);
+
+                    xhr.open("POST", url);
+                    xhr.responseType = "json";
+
+                    xhr.upload.addEventListener("progress", (evt) => {
+                        if (evt.lengthComputable === true) {
+                            onProgress((evt.loaded * 100) / evt.total);
+                        }
+                    });
+
+                    xhr.onload = () => {
+                        const rsp = xhr.response;
+                        const isObject = (rsp !== null) && (typeof rsp === "object");
+
+                        if ((xhr.status === 200) && (isObject === true) && (rsp.status === "ok")) {
+                            resolve(rsp);
+                        } else if (isObject === true) {
+                            reject(rsp);
+                        } else {
+                            reject("Upload failed with HTTP status " + xhr.status + ".");
+                        }
+                    };
+
+                    xhr.onerror = () => {
+                        reject("Connection error.");
+                    };
+
+                    xhr.send(formData);
+                });
+            }
+
+            /* Upload a firmware or filesystem file. After the successful upload
+             * the system restarts to apply it and the page is reloaded. */
+            async function uploadUpdate(fileInputId, endpoint, progressBarId, title, extension) {
+                const elem = document.getElementById(fileInputId);
+
+                updateProgressBar(progressBarId, 0);
+
+                if (elem.files.length === 0) {
+                    dialog.showWarning("<p>No file selected.</p>");
+                    return;
+                }
+
+                const file = elem.files[0];
+
+                if ((typeof extension === "string") && (file.name.endsWith(extension) === false)) {
+                    dialog.showError("<p>Unknown file: " + escapeHtml(file.name) + "</p>");
+                    return;
+                }
+
+                disableUI();
+
+                try {
+                    await dialog.show(title, "<p>Please wait, the upload is in progress.</p>");
+
+                    await uploadFile(restClient.getBaseUri() + endpoint, file, (progress) => {
+                        updateProgressBar(progressBarId, progress);
+                    });
+
+                    updateProgressBar(progressBarId, 100);
+
+                    /* The modal is shown already: it must be hidden first, otherwise the
+                     * next dialog never gets its "shown" event and would wait forever. */
+                    await dialog.hide();
+                    await dialog.showCountdownAndReload("<p>Upload successful. The system restarts to apply the update.</p>", 20);
+                } catch (err) {
+                    await dialog.hide();
+                    dialog.showError("<p>Update failed: " + escapeHtml(utils.getErrorMsg(err)) + "</p>");
+                    enableUI();
+                }
+            }
+
             /* Handle popup button yes pressed. Disables the HomeAssistant automatic discovery before requesting a change of active partitions. */
             function homeAssistantPopUpYesPressed() {
                 disableUI();
@@ -499,7 +624,26 @@
                     updateProgressBar("progressBarRestore", 0);
                 });
 
+                if (isDirectUpdate === true) {
+                    document.getElementById("updaterSection").hidden = true;
+                    document.getElementById("directUpdateCard").hidden = false;
+                }
+
+                document.getElementById("firmwareFile").addEventListener("change", () => {
+                    updateProgressBar("progressBarFirmware", 0);
+                });
+
+                document.getElementById("filesystemFile").addEventListener("change", () => {
+                    updateProgressBar("progressBarFilesystem", 0);
+                });
+
                 document.getElementById("btnGoToUpdater").addEventListener("click", goToPixelixUpdaterPressed);
+                document.getElementById("btnUploadFirmware").addEventListener("click", () => {
+                    uploadUpdate("firmwareFile", "/update/firmware", "progressBarFirmware", "Firmware update");
+                });
+                document.getElementById("btnUploadFilesystem").addEventListener("click", () => {
+                    uploadUpdate("filesystemFile", "/update/filesystem", "progressBarFilesystem", "Filesystem update", ".tar");
+                });
                 document.getElementById("btnBackup").addEventListener("click", backup);
                 document.getElementById("btnRestore").addEventListener("click", restore);
                 document.getElementById("btnRestart").addEventListener("click", restart);

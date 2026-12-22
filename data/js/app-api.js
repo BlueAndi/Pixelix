@@ -236,7 +236,15 @@ dialog._show = function (title, message, isBlocking) {
         document.getElementById("dialogBody").innerHTML = message;
 
         if (waitOnClick === false) {
-            modalElement.addEventListener("shown.bs.modal", () => resolve(), { once: true });
+            /* Bootstrap's show() returns early on a modal which is already open
+             * and fires no "shown" event then. The new content is visible at
+             * once, therefore resolve without waiting for the event.
+             */
+            if (modalElement.classList.contains("show") === true) {
+                resolve();
+            } else {
+                modalElement.addEventListener("shown.bs.modal", () => resolve(), { once: true });
+            }
         } else {
             /* Blocking: resolve on any secondary button (e.g. both Yes and No). */
             modalElement.querySelectorAll(".btn-secondary").forEach((button) => {

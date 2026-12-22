@@ -43,6 +43,12 @@
 #include <stdint.h>
 #include <ArduinoJson.h>
 
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+
+#include <WString.h>
+
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
+
 /******************************************************************************
  * Compiler Switches
  *****************************************************************************/
@@ -81,6 +87,11 @@ public:
         m_displayState(DISPLAY_STATE_NONE),
         m_brightness(-1),
         m_isSignalling(false)
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+        ,
+        m_isAlarm(false),
+        m_melody()
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
     {
     }
 
@@ -151,6 +162,33 @@ public:
         return m_brightness;
     }
 
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+
+    /** Maximum length of a timer melody, the same as of the melody player (RTTTL::MAX_MELODY_LENGTH). */
+    static const size_t MAX_MELODY_LENGTH = 256U;
+
+    /**
+     * Shall the timer raise an alarm?
+     *
+     * @return If an alarm shall be raised, it will return true otherwise false.
+     */
+    bool isAlarm() const
+    {
+        return m_isAlarm;
+    }
+
+    /**
+     * Get the alarm melody of the timer.
+     *
+     * @return Melody in RTTTL format, empty for the default alarm melody.
+     */
+    const String& getMelody() const
+    {
+        return m_melody;
+    }
+
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
+
 private:
 
     bool         m_isEnabled;    /**< Is timer enabled? */
@@ -160,6 +198,13 @@ private:
     DisplayState m_displayState; /**< Display state to set. */
     int16_t      m_brightness;   /**< Brightness level ([0; 255], otherwise disabled) to set. */
     bool         m_isSignalling; /**< Is timer signalling? Used to signal just once. */
+
+#if (0 != CONFIG_MELODY_SERVICE_ENABLE)
+
+    bool   m_isAlarm; /**< Shall the timer raise an alarm? */
+    String m_melody;  /**< Alarm melody in RTTTL format, empty for the default alarm melody. */
+
+#endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
 
     /**
      * Get the day of week.

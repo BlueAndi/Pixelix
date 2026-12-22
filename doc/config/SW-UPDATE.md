@@ -20,6 +20,7 @@
     - [Common after python and esptool are installed](#common-after-python-and-esptool-are-installed)
   - [Use VSCode and PlatformIO](#use-vscode-and-platformio)
   - [Use the browser (PIXELIX Updater)](#use-the-browser-pixelix-updater)
+  - [Ulanzi TC002 (web update and rollback)](#ulanzi-tc002-web-update-and-rollback)
 - [Flash Layout Information](#flash-layout-information)
   - [esp32 / esp32-s2](#esp32--esp32-s2)
   - [esp32-s3](#esp32-s3)
@@ -207,6 +208,17 @@ Steps:
 3. Open the "Update" submenu of the web interface.
 4. Go to [PIXELIX Updater](https://github.com/BlueAndi/PixelixUpdater).
 5. Select firmware binary (```firmware.bin```) or filesystem binary (```spiffs.bin```/```littlefs.bin```) and click on the respective upload button.
+
+### Ulanzi TC002 (web update and rollback)
+
+The TC002 runs Pixelix as a Linux program, there is no `firmware.bin` or `littlefs.bin`. The first installation is done in the browser with the [PIXELIX USB installer](https://blueandi.github.io/Pixelix/) (Chrome or Edge, adb over WebUSB; it backs up the Ulanzi app first), developers can use `scripts/tc002_install.py`; both are described in [Ulanzi TC002](../boards/ulanzi-tc002/README.md). After that the update works over WiFi from the "Update" submenu of the web interface, with the files `program` and `data.tar` from the release package `pixelix-<version>-ulanzi-tc002.zip` (or from `.pio/build/ulanzi-tc002-LED-52x16` of your own build):
+
+1. Get the files: unpack the release package, or build the software yourself with `platformio run --environment ulanzi-tc002-LED-52x16`, which also creates `data.tar`, the content of the data folder.
+2. Open the "Update" submenu of the web interface.
+3. Upload `program` as firmware. Pixelix restarts and the supervisor installs it. The old program is kept as `program.prev`; if the new one fails 3 times at start, the supervisor rolls back to it and keeps the bad one as `program.failed`.
+4. Upload `data.tar` as filesystem. It is merged into the data folder: new and changed files are replaced, removed files are deleted, plugin slots and runtime files are kept.
+
+The supervisor and the bootstrap library are not part of the web update, install again with the USB installer (or `python scripts/tc002_install.py update` or `install`) for them. To go back to the Ulanzi app, restore your backup with the USB installer.
 
 ## Flash Layout Information
 

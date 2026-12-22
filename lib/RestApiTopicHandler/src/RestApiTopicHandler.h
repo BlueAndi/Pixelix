@@ -47,6 +47,7 @@
 #include <stdint.h>
 #include <ITopicHandler.h>
 #include <vector>
+#include <type_traits>
 #include <ESPAsyncWebServer.h>
 
 /******************************************************************************
@@ -166,15 +167,15 @@ private:
      */
     struct TopicMetaData
     {
-        String                   entityId;      /**< The entity id. */
-        String                   topic;         /**< The plugin topic. */
-        GetTopicFunc             getTopicFunc;  /**< Function used to get topic content. */
-        SetTopicFunc             setTopicFunc;  /**< Function used to set topic content. */
-        UploadReqFunc            uploadReqFunc; /**< Function used to check whether a file upload is allowed. */
-        AsyncCallbackWebHandler* webHandler;    /**< Webhandler callback, necessary to remove it later again. */
-        String                   uri;           /**< URI where the handler is registered. */
-        bool                     isUploadError; /**< If upload error happened, it will be true otherwise false. */
-        String                   fullPath;      /**< Full path of uploaded file. If empty, there is no file available. */
+        String                   entityId;         /**< The entity id. */
+        String                   topic;            /**< The plugin topic. */
+        GetTopicFunc             getTopicFunc;     /**< Function used to get topic content. */
+        SetTopicFunc             setTopicFunc;     /**< Function used to set topic content. */
+        UploadReqFunc            uploadReqFunc;    /**< Function used to check whether a file upload is allowed. */
+        AsyncCallbackWebHandler* webHandler;       /**< Webhandler callback, necessary to remove it later again. */
+        String                   uri;              /**< URI where the handler is registered. */
+        String                   webLoginUser;     /**< Web login user, which the authentication of the handler uses. */
+        String                   webLoginPassword; /**< Web login password, which the authentication of the handler uses. */
 
         /**
          * Initialize topic meta data.
@@ -187,11 +188,41 @@ private:
             uploadReqFunc(nullptr),
             webHandler(nullptr),
             uri(),
-            isUploadError(false),
-            fullPath()
+            webLoginUser(),
+            webLoginPassword()
         {
         }
     };
+
+    /**
+     * Size of the full path buffer of an upload in bytes, incl. the string termination.
+     */
+    static const size_t UPLOAD_FULL_PATH_SIZE = 256U;
+
+    /**
+     * State of a single file upload. It belongs to the request and is stored
+     * in its temporary object, therefore concurrent requests to the same topic
+     * don't interfere.
+     *
+     * The web server releases the temporary object with free() in the request
+     * destructor. Therefore the state must be allocated with malloc() and must
+     * be trivially destructible, which means it must not hold a String.
+     *
+     * Ownership of the request temporary object:
+     * - Multipart request: Upload state, allocated by the upload handler.
+     * - Any other request: Body buffer, allocated by the body handler.
+     * The web server calls the body handler for a chunked multipart request
+     * too, therefore the body handler must ignore a multipart request. Then
+     * both are mutually exclusive.
+     */
+    struct UploadState
+    {
+        bool isUploadError;                   /**< If upload error happened, it will be true otherwise false. */
+        char fullPath[UPLOAD_FULL_PATH_SIZE]; /**< Full path of uploaded file. If empty, there is no file available. */
+    };
+
+    /* The web server releases the upload state with free(), no destructor runs. */
+    static_assert(true == std::is_trivially_destructible<UploadState>::value, "UploadState must be trivially destructible.");
 
     /**
      * List of topic meta data.
@@ -233,6 +264,35 @@ private:
      * @param[in] topicMetaData The related topic meta data.
      */
     void uploadHandler(AsyncWebServerRequest* request, const String& filename, size_t index, uint8_t* data, size_t len, bool final, TopicMetaData* topicMetaData);
+
+    /**
+     * Start an authorized upload: check the available space, ask the plugin
+     * for the file path and create the file.
+     *
+     * @param[in]       request         HTTP request.
+     * @param[in]       filename        Name of the uploaded file.
+     * @param[in]       topicMetaData   The related topic meta data.
+     * @param[in, out]  uploadState     The upload state of the request.
+     */
+    void startUpload(AsyncWebServerRequest* request, const String& filename, TopicMetaData* topicMetaData, UploadState& uploadState);
+
+    /**
+     * Get the upload state of a request.
+     *
+     * @param[in] request   HTTP request.
+     *
+     * @return The upload state or nullptr, if the request has none.
+     */
+    static UploadState* getUploadState(AsyncWebServerRequest* request);
+
+    /**
+     * Discard the uploaded file of a request: close and remove it and mark the
+     * upload as failed. It is used if the upload failed or if the uploaded
+     * file was not consumed by the topic.
+     *
+     * @param[in] request   HTTP request.
+     */
+    static void discardUpload(AsyncWebServerRequest* request);
 
     /**
      * Body handler.

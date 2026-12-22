@@ -44,10 +44,11 @@
  * Includes
  *****************************************************************************/
 #include "Layouts.h"
-#include "./layout/IconTextViewGeneric.h"
-#include "./layout/IconTextView32x8.h"
-#include "./layout/IconTextView32x16.h"
-#include "./layout/IconTextView64x64.h"
+#include "./layout/generic/IconTextViewGeneric.h"
+#include "./layout/32x8/IconTextView32x8.h"
+#include "./layout/32x16/IconTextView32x16.h"
+#include "./layout/52x16/IconTextView52x16.h"
+#include "./layout/64x64/IconTextView64x64.h"
 
 /******************************************************************************
  * Macros
@@ -92,6 +93,20 @@ public:
  */
 template <>
 class IconTextView<LAYOUT_32X16> : public IconTextView32x16
+{
+public:
+
+    /**
+     * Destroys the view.
+     */
+    virtual ~IconTextView() = default;
+};
+
+/**
+ * View for icon and text for 52x16 display.
+ */
+template <>
+class IconTextView<LAYOUT_52X16> : public IconTextView52x16
 {
 public:
 

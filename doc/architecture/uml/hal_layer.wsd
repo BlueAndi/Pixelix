@@ -2,113 +2,79 @@
 
 title Hardware Abstraction Layer
 
-' A realization is a dashed line with a hollow triangle (UML 2.5.1, 11.6.4),
-' not a dependency with an <<implement>> keyword.
+' Component diagram (UML 2.5.1, 11.6). A realization is a dashed line with a
+' hollow triangle (11.6.4), usage is a dependency with the <<use>> keyword.
+' Every platform package realizes the same HalInterface; exactly one of them
+' is compiled into a build. The library of each component is given in
+' brackets. The driver details are in the platform family documents.
 
-skinparam nodesep 20
-skinparam ranksep 40
-
-<style>
-component {
-    .arduino {
-        BackGroundColor Lightgreen
-    }
-}
-</style>
+skinparam nodesep 25
+skinparam ranksep 50
 
 package "Application / Service" as userPckg {
-    component "Display" as display
-    component "SensorDataProvider" as sensorDataProvider
-    component "AudioService" as audioService
+    component "Display\n(DisplayMgr)" as display
+    component "ButtonHandler" as buttonHandler
+    component "Services" as services
 }
 
-package "HAL" as halPckg {
-
-    package "HalInterface" as halInterfacePckg {
-        interface "IBoard" as iBoard
-        interface "IDisplayDrv" as iDisplayDrv
-        interface "IButtonDrv" as iButtonDrv
-        interface "IBuzzerDrv" as iBuzzerDrv
-        interface "ILedDrv" as iLedDrv
-        interface "ISystemDrv" as iSystemDrv
-        interface "ISensor" as iSensor
-        component "Io" as io
-    }
-
-    package "Common ESP32 drivers" as commonDriversPckg {
-        component "ButtonDrv\n(HalEsp32)" as buttonDrv
-        component "BuzzerDrv\n(HalEsp32)" as buzzerDrv
-        component "SystemDrv\n(HalEsp32)" as systemDrv
-        component "LedDrv\n(HalCommon)" as ledDrv
-    }
-
-    package "Board and display HAL\n(selected at build time)" as displayHalPckg {
-        component "Board" as board
-        component "DisplayDrv\n(HalLedMatrix)" as ledMatrixDisplayDrv
-        component "DisplayDrv\n(HalHub75Esp32)" as hub75DisplayDrv
-        component "DisplayDrv\n(HalTftDisplay)" as tftDisplayDrv
-    }
-
-    package "Sensors" as sensorsPckg {
-        component "SensorBattery" as sensorBattery
-        component "SensorDhtX" as sensorDhtX
-        component "SensorLdr" as sensorLdr
-        component "SensorSht3X" as sensorSht3X
-    }
-
-    package "Platform libraries" as platformPckg {
-        component "NeoPixelBus" <<arduino>> as neoPixelBus
-        component "ESP32-HUB75-\nMatrixPanel-I2S-DMA" as hub75Library
-        component "TFT_eSPI" <<arduino>> as tftEsPi
-        component "TwoWire" <<arduino>> as twoWire
-        component "OneWire" as oneWire
-        component "I2S" <<arduino>> as i2s
-    }
+package "HalInterface" as halInterfacePckg {
+    interface "IBoard" as iBoard
+    interface "IDisplayDrv" as iDisplayDrv
+    interface "IButtonDrv" as iButtonDrv
+    interface "IBuzzerDrv" as iBuzzerDrv
+    interface "ILedDrv" as iLedDrv
+    interface "ISystemDrv" as iSystemDrv
 }
 
-' --- Realizations ---
+display .down.> iDisplayDrv : <<use>>
+buttonHandler .down.> iButtonDrv : <<use>>
+services .down.> iBoard : <<use>>
+services .down.> iSystemDrv : <<use>>
 
-board ..|> iBoard
+package "ESP32 families" as esp32Pckg {
+    component "Board, DisplayDrv\n[HalLedMatrix | HalHub75Esp32 |\nHalTftDisplay]" as esp32Board
+    component "ButtonDrv, BuzzerDrv,\nSystemDrv\n[HalEsp32]" as esp32Drivers
+    component "LedDrv\n[HalCommon]" as esp32LedDrv
+}
 
-buttonDrv ..|> iButtonDrv
-buzzerDrv ..|> iBuzzerDrv
-systemDrv ..|> iSystemDrv
-ledDrv ..|> iLedDrv
+package "Ulanzi TC002 (Linux)" as tc002Pckg {
+    component "Board, DisplayDrv,\nBuzzerDrv\n[HalTc002, Tc002Core]" as tc002Board
+    component "ButtonDrv\n[HalNative]" as tc002ButtonDrv
+    component "SystemDrv\n[HalTc002Net]" as tc002SystemDrv
+    component "LedDrv\n[HalCommon]" as tc002LedDrv
+}
 
-ledMatrixDisplayDrv ..|> iDisplayDrv
-hub75DisplayDrv ..|> iDisplayDrv
-tftDisplayDrv ..|> iDisplayDrv
+package "Native simulator (host)" as nativePckg {
+    component "Board, DisplayDrv,\nBuzzerDrv\n[HalLedMatrixNative]" as nativeBoard
+    component "ButtonDrv, SystemDrv\n[HalNative]" as nativeDrivers
+    component "LedDrv\n[HalCommon]" as nativeLedDrv
+}
 
-sensorBattery ..|> iSensor
-sensorDhtX ..|> iSensor
-sensorLdr ..|> iSensor
-sensorSht3X ..|> iSensor
+esp32Board .up.|> iBoard
+esp32Board .up.|> iDisplayDrv
+esp32Drivers .up.|> iButtonDrv
+esp32Drivers .up.|> iBuzzerDrv
+esp32Drivers .up.|> iSystemDrv
+esp32LedDrv .up.|> iLedDrv
 
-' --- Composition and selection ---
+tc002Board .up.|> iBoard
+tc002Board .up.|> iDisplayDrv
+tc002Board .up.|> iBuzzerDrv
+tc002ButtonDrv .up.|> iButtonDrv
+tc002SystemDrv .up.|> iSystemDrv
+tc002LedDrv .up.|> iLedDrv
 
-board *--> buttonDrv
-board *--> buzzerDrv
-board *--> systemDrv
-board *--> ledDrv
-board o--> "1" iDisplayDrv: selected driver
-
-' --- Usage ---
-
-display ..> iDisplayDrv: <<use>>
-sensorDataProvider ..> iSensor: <<use>>
-audioService ..> i2s: <<use>>
-
-ledMatrixDisplayDrv ..> neoPixelBus: <<use>>
-hub75DisplayDrv ..> hub75Library: <<use>>
-tftDisplayDrv ..> tftEsPi: <<use>>
-sensorSht3X ..> twoWire: <<use>>
-sensorDhtX ..> oneWire: <<use>>
-buttonDrv ..> io: <<use>>
-ledDrv ..> io: <<use>>
+nativeBoard .up.|> iBoard
+nativeBoard .up.|> iDisplayDrv
+nativeBoard .up.|> iBuzzerDrv
+nativeDrivers .up.|> iButtonDrv
+nativeDrivers .up.|> iSystemDrv
+nativeLedDrv .up.|> iLedDrv
 
 legend bottom
-    Exactly one DisplayDrv is compiled in. Which one is decided by the
-    board environment in platformio.ini and config/display.ini.
+    Exactly one platform package is compiled in. It is selected by the
+    environment in platformio.ini (config/board.ini, config/display.ini).
+    On the ESP32 families exactly one display driver library is compiled in.
 endlegend
 
 @enduml

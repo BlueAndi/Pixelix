@@ -14,6 +14,15 @@ entry per source file. clang-tidy is then started once per file with
 ``-p <database>`` so that the command line stays short, independent of the
 number of include paths and defines.
 
+For an environment built with the Zig toolchain (scripts/toolchain_zig.py),
+the system include directories and the libc++ defines of the Zig target are
+queried from Zig and passed to clang-tidy together with the target triple.
+
+A file, which can't be parsed (compilation error), is analyzed incompletely.
+The number of such files is always reported. For the TC002 environments they
+fail the run, for all other environments they are ignored like ``pio check``
+does. --fail-on-parse-errors and --allow-parse-errors override the default.
+
 Example:
     python scripts/check_clangtidy.py --environment esp32doit-devkit-v1-LED-32x8 --fail-on-defect=medium
 """
@@ -39,6 +48,9 @@ Example:
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
+
+# The tool is kept in one self-contained file, which can be started without further modules.
+# pylint: disable=too-many-lines
 
 ################################################################################
 # Imports
@@ -79,6 +91,23 @@ SRC_FILTER_PATTERN = re.compile(r"(\+|-)<([^>]+)>")
 
 COMPILE_ERROR_CHECK = "clang-diagnostic-error"
 
+# clang-tidy reports a file it could not parse with this line.
+PARSE_FAILURE_PREFIX = "Error while processing"
+
+# Environments, whose run fails by default if a file can't be parsed. Their check
+# source filters contain only code, which is built for them.
+FAIL_ON_PARSE_ERRORS_ENV_PREFIXES = ("ulanzi-tc002-",)
+
+# A Zig compiler is started via the Python package: "<python>" -m ziglang cc
+ZIG_COMPILER_PATTERN = re.compile(r'^\s*"?(?P<python>[^"]+?)"?\s+-m\s+ziglang\s+(cc|c\+\+)\s*$')
+
+# Begin and end of the system include search list in the verbose compiler output.
+ZIG_INCLUDE_LIST_BEGIN = "#include <...> search starts here:"
+ZIG_INCLUDE_LIST_END = "End of search list."
+
+# Define, which Zig passes to the compiler frontend: -D NAME[=VALUE]
+ZIG_DEFINE_PATTERN = re.compile(r"(?:^|\s)-D\s*(?P<define>[^\s\"]+)")
+
 # gcc maps these to internal macros clang doesn't know, clang has its own built-in versions.
 IGNORED_TOOLCHAIN_DEFINES = ("__has_include", "__has_include_next")
 
@@ -106,8 +135,9 @@ class CheckConfig:
     packages_dir: Optional[Path] = None
 
 
+# Plain data record of the compile database inputs, the attributes are not related to each other.
 @dataclass
-class BuildInfo:
+class BuildInfo:  # pylint: disable=too-many-instance-attributes
     """Compiler related information needed to create the compile database."""
 
     target: Optional[str] = None
@@ -117,6 +147,9 @@ class BuildInfo:
     cxx_defines: list[str] = field(default_factory=list)
     c_std: Optional[str] = None
     cxx_std: Optional[str] = None
+    extra_flags: list[str] = field(default_factory=list)
+    c_system_includes: list[str] = field(default_factory=list)
+    cxx_system_includes: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -554,6 +587,147 @@ def collect_toolchain_defines(cc_path: str, language: str, flags: list[str], ver
     return parse_toolchain_defines(result.stdout)
 
 
+def zig_python_of(cc_path: Optional[str]) -> Optional[str]:
+    """Get the Python interpreter of a Zig compiler command.
+
+    The Zig toolchain (scripts/toolchain_zig.py) is started via its Python
+    package, e.g. ``"C:/penv/python.exe" -m ziglang cc``.
+
+    Args:
+        cc_path: Toolchain C compiler command of the build metadata.
+
+    Returns:
+        Path to the Python interpreter or None if the compiler is no Zig compiler.
+    """
+    if not cc_path:
+        return None
+    match = ZIG_COMPILER_PATTERN.match(cc_path)
+    return match.group("python") if match else None
+
+
+def zig_target_flags(flags: list[str]) -> list[str]:
+    """Select the flags, which select the target of a Zig build.
+
+    Args:
+        flags: Compiler flags of the build.
+
+    Returns:
+        ``-target <triple>`` and ``-mcpu=`` flags.
+    """
+    result: list[str] = []
+    for index, flag in enumerate(flags):
+        if ("-target" == flag) and (index + 1 < len(flags)):
+            result.extend([flag, flags[index + 1]])
+        elif flag.startswith("-mcpu="):
+            result.append(flag)
+    return result
+
+
+def zig_target_of(flags: list[str]) -> Optional[str]:
+    """Get the target triple of a Zig build.
+
+    Args:
+        flags: Compiler flags of the build.
+
+    Returns:
+        Target triple or None.
+    """
+    target_flags = zig_target_flags(flags)
+    if "-target" in target_flags:
+        return target_flags[target_flags.index("-target") + 1]
+    return None
+
+
+def zig_clang_flags(flags: list[str]) -> list[str]:
+    """Translate the flags of a Zig build, which influence the parsing, for clang.
+
+    Zig names the CPU with underscores (``cortex_a7``), clang with dashes
+    (``cortex-a7``). Forced includes are kept, because the sources rely on them.
+
+    Args:
+        flags: Compiler flags of the build.
+
+    Returns:
+        CPU and forced include flags for clang.
+    """
+    result: list[str] = []
+    for index, flag in enumerate(flags):
+        if flag.startswith("-mcpu="):
+            result.append(flag.replace("_", "-"))
+        elif ("-include" == flag) and (index + 1 < len(flags)):
+            result.extend([flag, flags[index + 1]])
+    return result
+
+
+def extract_zig_include_dirs(verbose_output: str) -> list[str]:
+    """Extract the system include directories from the verbose compiler output.
+
+    Zig doesn't use the system headers of the host, but its own C and C++
+    library headers of the target. They are listed between
+    ``#include <...> search starts here:`` and ``End of search list.``.
+
+    Args:
+        verbose_output: Output of ``zig c++ -E -v -x c++ -``.
+
+    Returns:
+        Include directories in search order, empty if the search list is incomplete.
+    """
+    include_dirs: list[str] = []
+    in_list = False
+    for line in verbose_output.splitlines():
+        stripped = line.strip()
+        if ZIG_INCLUDE_LIST_BEGIN == stripped:
+            in_list = True
+        elif in_list and (ZIG_INCLUDE_LIST_END == stripped):
+            return include_dirs
+        elif in_list and stripped:
+            include_dirs.append(stripped)
+    return []
+
+
+def extract_zig_defines(verbose_output: str) -> list[str]:
+    """Extract the defines Zig passes to the compiler frontend.
+
+    Zig configures libc++ with defines (e.g. ``_LIBCPP_ABI_VERSION``) instead
+    of a generated ``__config_site`` header, therefore they are required to
+    parse the C++ standard library headers.
+
+    Args:
+        verbose_output: Output of ``zig c++ -E -v -x c++ -``.
+
+    Returns:
+        Defines in ``-D`` compatible form.
+    """
+    for line in verbose_output.splitlines():
+        if " -cc1 " in line:
+            return [match.group("define") for match in ZIG_DEFINE_PATTERN.finditer(line)]
+    return []
+
+
+def collect_zig_info(python_exe: str, language: str, flags: list[str], verbose: bool) -> tuple[list[str], list[str]]:
+    """Ask the Zig compiler for its system include directories and defines.
+
+    Args:
+        python_exe: Python interpreter, which has Zig installed.
+        language: ``c`` or ``c++``.
+        flags: Compiler flags of the build for this language.
+        verbose: True to print the compiler output on failure.
+
+    Returns:
+        System include directories and defines.
+    """
+    tool = "cc" if "c" == language else "c++"
+    cmd = [python_exe, "-m", "ziglang", tool] + zig_target_flags(flags) + ["-E", "-v", "-x", language, "-"]
+    result = subprocess.run(cmd, input="", capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    output = result.stdout + "\n" + result.stderr
+    include_dirs = extract_zig_include_dirs(output)
+    if (0 != result.returncode) or (not include_dirs):
+        warn(f"Failed to extract the Zig system include directories for {language}.")
+        if verbose:
+            print(output)
+    return include_dirs, extract_zig_defines(output)
+
+
 def load_build_info(metadata: dict[str, Any], config: CheckConfig, target: Optional[str], verbose: bool) -> BuildInfo:
     """Derive the compile database inputs from the PlatformIO build metadata.
 
@@ -571,14 +745,26 @@ def load_build_info(metadata: dict[str, Any], config: CheckConfig, target: Optio
     cxx_flags = as_list(metadata.get("cxx_flags"))
     cc_path = metadata.get("cc_path")
 
+    zig_python = zig_python_of(cc_path)
+
     build = BuildInfo()
-    build.target = target_triple_of(cc_path) if target is None else (target or None)
+    if target is not None:
+        build.target = target or None
+    elif zig_python:
+        build.target = zig_target_of(cxx_flags) or zig_target_of(cc_flags)
+    else:
+        build.target = target_triple_of(cc_path)
     build.includes = filter_includes(includes, config.packages_dir, config.skip_packages)
     build.defines = as_list(metadata.get("defines"))
     build.c_std = standard_flag(cc_flags)
     build.cxx_std = standard_flag(cxx_flags)
 
-    if cc_path and Path(cc_path).is_file():
+    if zig_python:
+        # Zig is clang, therefore clang-tidy knows the built-in defines of the target already.
+        build.extra_flags = zig_clang_flags(cxx_flags)
+        build.c_system_includes, build.c_defines = collect_zig_info(zig_python, "c", cc_flags, verbose)
+        build.cxx_system_includes, build.cxx_defines = collect_zig_info(zig_python, "c++", cxx_flags, verbose)
+    elif cc_path and Path(cc_path).is_file():
         build.c_defines = collect_toolchain_defines(cc_path, "c", cc_flags, verbose)
         build.cxx_defines = collect_toolchain_defines(cc_path, "c++", cxx_flags, verbose)
     else:
@@ -602,17 +788,22 @@ def compile_arguments(path: Path, build: BuildInfo) -> list[str]:
         args = ["clang", "-x", "c"]
         std = build.c_std
         lang_defines = build.c_defines
+        system_includes = build.c_system_includes
     else:
         args = ["clang++", "-x", "c++"]
         std = build.cxx_std
         lang_defines = build.cxx_defines
+        system_includes = build.cxx_system_includes
 
     if build.target:
         args.append(f"--target={build.target}")
     if std:
         args.append(std)
+    args.extend(build.extra_flags)
     args.extend(f"-D{define}" for define in build.defines + lang_defines)
     args.extend(f"-I{include}" for include in build.includes)
+    for include in system_includes:
+        args.extend(["-isystem", include])
     args.extend(["-c", str(path)])
     return args
 
@@ -694,6 +885,43 @@ def collect_defects(lines: list[str], severities: list[str], keep_compile_errors
         seen.add(defect)
         defects.append(defect)
     return defects
+
+
+def find_parse_errors(lines: list[str]) -> list[str]:
+    """Find the output lines, which show that a file could not be parsed.
+
+    A file with compilation errors is analyzed incompletely or not at all,
+    therefore its result is no evidence.
+
+    Args:
+        lines: clang-tidy output lines.
+
+    Returns:
+        Unique compilation error and processing failure lines in order of appearance.
+    """
+    errors: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        defect = parse_defect(stripped)
+        is_compile_error = (defect is not None) and (COMPILE_ERROR_CHECK == defect.check)
+        if (is_compile_error or stripped.startswith(PARSE_FAILURE_PREFIX)) and (stripped not in errors):
+            errors.append(stripped)
+    return errors
+
+
+def fails_on_parse_errors(environment: str, override: Optional[bool]) -> bool:
+    """Decide whether files, which can't be parsed, fail the run.
+
+    Args:
+        environment: Environment name.
+        override: True or False from the command line, None for the default of the environment.
+
+    Returns:
+        True if parse errors fail the run.
+    """
+    if override is not None:
+        return override
+    return environment.startswith(FAIL_ON_PARSE_ERRORS_ENV_PREFIXES)
 
 
 def format_defect(defect: Defect, project_dir: Path) -> str:
@@ -820,6 +1048,11 @@ def parse_arguments(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument("-j", "--jobs", type=int, default=max(1, os.cpu_count() or 1), help="Parallel clang-tidy processes.")
     parser.add_argument("-v", "--verbose", action="store_true", help="Show commands and the raw tool output.")
     parser.add_argument("--dry-run", action="store_true", help="Write the compile database, but don't run clang-tidy.")
+    parse_errors = parser.add_mutually_exclusive_group()
+    parse_errors.add_argument("--fail-on-parse-errors", dest="fail_on_parse_errors", action="store_const", const=True,
+                              default=None, help="Fail if a file can't be parsed (default for the TC002 environments).")
+    parse_errors.add_argument("--allow-parse-errors", dest="fail_on_parse_errors", action="store_const", const=False,
+                              help="Don't fail if a file can't be parsed, like 'pio check' (default for other environments).")
     return parser.parse_args(argv)
 
 
@@ -909,6 +1142,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     print(f"Running clang-tidy with {args.jobs} job(s) ...")
     all_lines: list[str] = []
     tool_failed = False
+    unparsed_files: list[Path] = []
     with ThreadPoolExecutor(max_workers=args.jobs) as executor:
         runs = executor.map(lambda path: run_clang_tidy(clang_tidy, db_dir, options, path, project_dir), files)
         for index, run in enumerate(runs, start=1):
@@ -922,6 +1156,11 @@ def main(argv: Optional[list[str]] = None) -> int:
                 if not args.verbose:
                     for line in run.lines:
                         print(line)
+            parse_errors = find_parse_errors(run.lines)
+            if parse_errors:
+                unparsed_files.append(run.file)
+                if not args.verbose:
+                    print(f"Parse error in {run.file}: {parse_errors[0]}")
             all_lines.extend(run.lines)
 
     defects = collect_defects(all_lines, config.severities, keep_compile_errors=args.verbose)
@@ -931,9 +1170,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     counts = summary_counts(defects)
     print()
     print(f"Defects: high={counts['high']} medium={counts['medium']} low={counts['low']}")
+    print(f"Files with parse errors: {len(unparsed_files)}")
 
     if tool_failed:
         print("[FAILED] clang-tidy could not be executed for all files.")
+        return EXIT_ERROR
+    if unparsed_files and fails_on_parse_errors(environment, args.fail_on_parse_errors):
+        print("[FAILED] Files could not be parsed, their analysis is incomplete (see --allow-parse-errors).")
         return EXIT_ERROR
     if has_failing_defects(defects, args.fail_on_defect):
         print("[FAILED]")

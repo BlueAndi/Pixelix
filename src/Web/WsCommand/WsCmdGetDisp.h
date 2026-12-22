@@ -114,18 +114,15 @@ private:
     bool ensureFramebuffer();
 
     /**
-     * RGB data calculation states.
+     * Append a sequence of the same color to the response message.
+     * The color is send in the lower 24 bits, the repeat counter in the
+     * upper 8 bits. The sequence covers repeat + 1 pixels.
      *
-     * The RGB data is send in a "compressed" format using a repeat counter.
-     * The algorithm to calculate the format is implemented as a small state
-     * machine that creates sequences of repeated colors from the frame buffer.
+     * @param[in,out]   msg     The response message.
+     * @param[in]       color   The RGB color of the sequence.
+     * @param[in]       repeat  Number of pixels following the first one [0; 255].
      */
-    enum GetDispState
-    {
-        STATE_GETDISP_COLLECT = 0, /**< Collect sequences of same color. */
-        STATE_GETDISP_SEND,        /**< Send current color sequence.     */
-        STATE_GETDISP_FINISH       /**< Terminate state machine.         */
-    };
+    static void appendColorSequence(String& msg, uint32_t color, uint32_t repeat);
 
     WsCmdGetDisp(const WsCmdGetDisp& cmd);
     WsCmdGetDisp& operator=(const WsCmdGetDisp& cmd);

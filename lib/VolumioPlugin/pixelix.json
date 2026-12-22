@@ -1,0 +1,53 @@
+{
+    "pixelix": {
+        "type": "plugin",
+        "name": "VolumioPlugin",
+        "web": {
+            "files": [
+                "./web/VolumioPlugin.html",
+                "./web/VolumioPlugin.jpg"
+            ],
+            "layouts": [{
+                "name": "LAYOUT_GENERIC",
+                "files": [
+                    "./web/icon8x8/volumio.bmp",
+                    "./web/icon8x8/volumioPlay.bmp",
+                    "./web/icon8x8/volumioPause.bmp",
+                    "./web/icon8x8/volumioStop.bmp"
+                ]
+            }, {
+                "name": "LAYOUT_32X8",
+                "files": [
+                    "./web/icon8x8/volumio.bmp",
+                    "./web/icon8x8/volumioPlay.bmp",
+                    "./web/icon8x8/volumioPause.bmp",
+                    "./web/icon8x8/volumioStop.bmp"
+                ]
+            }, {
+                "name": "LAYOUT_32X16",
+                "files": [
+                    "./web/icon8x8/volumio.bmp",
+                    "./web/icon8x8/volumioPlay.bmp",
+                    "./web/icon8x8/volumioPause.bmp",
+                    "./web/icon8x8/volumioStop.bmp"
+                ]
+            }, {
+                "name": "LAYOUT_52X16",
+                "files": [
+                    "./web/icon16x16/volumio.bmp",
+                    "./web/icon16x16/volumioPlay.bmp",
+                    "./web/icon16x16/volumioPause.bmp",
+                    "./web/icon16x16/volumioStop.bmp"
+                ]
+            }, {
+                "name": "LAYOUT_64X64",
+                "files": [
+                    "./web/icon8x8/volumio.bmp",
+                    "./web/icon8x8/volumioPlay.bmp",
+                    "./web/icon8x8/volumioPause.bmp",
+                    "./web/icon8x8/volumioStop.bmp"
+                ]
+            }]
+        }
+    }
+}

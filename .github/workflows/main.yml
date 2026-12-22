@@ -33,6 +33,8 @@ env:
   SDL3_VERSION: "release-3.4.18"
   PYLINT_VERSION: "4.1.3"
   YAMLLINT_VERSION: "1.37.1"
+  # Ulanzi TC002, cross compiled with Zig and therefore not part of the build matrix.
+  TC002_ENVIRONMENT: "ulanzi-tc002-LED-52x16"
 
 # A workflow run is made up of one or more jobs that can run sequentially or in parallel.
 jobs:
@@ -44,6 +46,8 @@ jobs:
     outputs:
       firmware: ${{ steps.filter.outputs.firmware }}
       static: ${{ steps.filter.outputs.static }}
+      tc002: ${{ steps.filter.outputs.tc002 }}
+      tc002_static: ${{ steps.filter.outputs.tc002_static }}
       format: ${{ steps.filter.outputs.format }}
       python: ${{ steps.filter.outputs.python }}
       openapi: ${{ steps.filter.outputs.openapi }}
@@ -84,6 +88,31 @@ jobs:
               - 'include/**'
               - 'config/**'
               - 'platformio.ini'
+            # The TC002 build runs Zig and its own build scripts additionally.
+            tc002:
+              - 'src/**'
+              - 'lib/**'
+              - 'include/**'
+              - 'config/**'
+              - 'data/**'
+              - 'platformio.ini'
+              - 'scripts/configure*.py'
+              - 'scripts/get_git_rev.py'
+              - 'scripts/determine_layout.py'
+              - 'scripts/copy_startup_logo.py'
+              - 'scripts/toolchain_zig.py'
+              - 'scripts/*tc002*'
+            tc002_static:
+              - 'src/**'
+              - 'lib/**'
+              - 'include/**'
+              - 'config/**'
+              - 'platformio.ini'
+              - 'scripts/configure*.py'
+              - 'scripts/determine_layout.py'
+              - 'scripts/check_clangtidy.py'
+              - 'scripts/toolchain_zig.py'
+              - 'scripts/*tc002*'
             format:
               - 'src/**'
               - 'lib/**'
@@ -306,9 +335,140 @@ jobs:
             --branch-label "$BRANCH_LABEL" \
             --target-label "$TARGET_LABEL"
 
+  # Stage 2: cross compile the Ulanzi TC002 application with Zig. It has no
+  # LittleFS image and no ESP32 size metrics, therefore it is not part of the
+  # build matrix. The squashfs tools, which the installation on the device
+  # needs, are built here too.
+  build_tc002:
+    needs: [changes, check_gate]
+    if: needs.check_gate.result == 'success' && (needs.changes.outputs.tc002 == 'true' || github.event_name == 'workflow_dispatch' || github.event_name == 'release')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache PlatformIO core and packages
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: ${{ runner.os }}-pio-${{ env.PIO_CACHE_EPOCH }}-${{ env.PIO_VERSION }}-${{ hashFiles('platformio.ini', 'config/*.ini') }}
+          restore-keys: |
+            ${{ runner.os }}-pio-${{ env.PIO_CACHE_EPOCH }}-${{ env.PIO_VERSION }}-
+
+      - name: Install PlatformIO
+        run: pip install --disable-pip-version-check platformio==${{ env.PIO_VERSION }}
+
+      # A release is built clean, the package must not depend on an older build folder.
+      - name: Restore ${{ env.TC002_ENVIRONMENT }} build folder
+        if: github.event_name != 'release'
+        uses: actions/cache/restore@v5
+        with:
+          path: .pio/build/${{ env.TC002_ENVIRONMENT }}
+          key: ${{ runner.os }}-piobuild-${{ env.PIO_CACHE_EPOCH }}-${{ env.TC002_ENVIRONMENT }}-${{ hashFiles('platformio.ini', 'config/*.ini') }}
+          restore-keys: |
+            ${{ runner.os }}-piobuild-${{ env.PIO_CACHE_EPOCH }}-${{ env.TC002_ENVIRONMENT }}-
+
+      # The Zig toolchain (scripts/toolchain_zig.py) is installed with pip on first use.
+      - name: Compile ${{ env.TC002_ENVIRONMENT }}
+        run: platformio run --environment "${TC002_ENVIRONMENT}"
+
+      - name: Save ${{ env.TC002_ENVIRONMENT }} build folder
+        if: github.event_name == 'push'
+        uses: actions/cache/save@v5
+        with:
+          path: .pio/build/${{ env.TC002_ENVIRONMENT }}
+          key: ${{ runner.os }}-piobuild-${{ env.PIO_CACHE_EPOCH }}-${{ env.TC002_ENVIRONMENT }}-${{ hashFiles('platformio.ini', 'config/*.ini') }}
+
+      - name: Verify the ${{ env.TC002_ENVIRONMENT }} build artifacts
+        run: |
+          missing=0
+          for file in program supervisor libpixelix-boot.so data.tar; do
+            if [ ! -s ".pio/build/${TC002_ENVIRONMENT}/${file}" ]; then
+              echo "Missing or empty build artifact: ${file}"
+              missing=1
+            fi
+          done
+          exit "${missing}"
+
+      # The tools are rebuilt only if the pinned sources or the Zig version change.
+      - name: Cache the TC002 squashfs tools
+        uses: actions/cache@v5
+        with:
+          path: |
+            .pio/tc002-tools
+            .pio/tc002-tools-cache
+          key: ${{ runner.os }}-tc002-tools-${{ hashFiles('scripts/build_tc002_tools.py', 'scripts/toolchain_zig.py') }}
+
+      - name: Build the TC002 squashfs tools
+        run: python scripts/build_tc002_tools.py
+
+      - name: Upload the TC002 build
+        uses: actions/upload-artifact@v6
+        with:
+          name: tc002-${{ github.sha }}
+          path: |
+            .pio/build/${{ env.TC002_ENVIRONMENT }}/program
+            .pio/build/${{ env.TC002_ENVIRONMENT }}/supervisor
+            .pio/build/${{ env.TC002_ENVIRONMENT }}/libpixelix-boot.so
+            .pio/build/${{ env.TC002_ENVIRONMENT }}/data.tar
+            .pio/tc002-tools/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 7
+
+  # On a published release, package the TC002 build of this run and attach it to
+  # the release. An existing asset of the same name, e.g. from the Release
+  # Pipeline, is replaced. Only this job gets write access to the contents.
+  release_tc002:
+    needs: build_tc002
+    if: github.event_name == 'release' && needs.build_tc002.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      # The artifact keeps the folders below .pio, e.g. build/<environment>/program.
+      - name: Download the TC002 build
+        uses: actions/download-artifact@v7
+        with:
+          name: tc002-${{ github.sha }}
+          path: .pio
+
+      - name: Package the TC002 release
+        env:
+          TAG_NAME: ${{ github.event.release.tag_name }}
+        run: |
+          python scripts/package_tc002_release.py \
+            --tag "$TAG_NAME" \
+            --build-dir ".pio/build/${TC002_ENVIRONMENT}" \
+            --tools-dir .pio/tc002-tools \
+            --output-dir "$RUNNER_TEMP/tc002-package"
+
+      - name: Upload the TC002 release package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.event.release.tag_name }}
+        run: |
+          gh release upload "$TAG_NAME" "$RUNNER_TEMP"/tc002-package/pixelix-*-ulanzi-tc002.zip \
+            --repo "$GITHUB_REPOSITORY" --clobber
+
   build_gate:
     if: always() && !cancelled()
-    needs: [check_gate, build, build_native, size_report]
+    needs: [check_gate, build, build_tc002, build_native, size_report]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if a build failed
@@ -408,6 +568,39 @@ jobs:
       - name: Perform static checks on ${{ matrix.environment }}
         run: platformio check --environment ${{ matrix.environment }} --fail-on-defect=medium --fail-on-defect=high
 
+  # The TC002 is cross compiled with Zig. scripts/check_clangtidy.py passes the
+  # system headers, defines and target of Zig to clang-tidy and fails on a
+  # source file which can't be parsed. Its check_src_filters limit the check
+  # to the TC002 specific libraries.
+  check_tc002:
+    needs: changes
+    if: github.event_name != 'push' && (needs.changes.outputs.tc002_static == 'true' || github.event_name == 'workflow_dispatch' || github.event_name == 'release')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache PlatformIO core and packages
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: ${{ runner.os }}-pio-${{ env.PIO_CACHE_EPOCH }}-${{ env.PIO_VERSION }}-${{ hashFiles('platformio.ini', 'config/*.ini') }}
+          restore-keys: |
+            ${{ runner.os }}-pio-${{ env.PIO_CACHE_EPOCH }}-${{ env.PIO_VERSION }}-
+
+      - name: Install PlatformIO
+        run: pip install --disable-pip-version-check platformio==${{ env.PIO_VERSION }}
+
+      - name: Perform static checks on ${{ env.TC002_ENVIRONMENT }}
+        run: python scripts/check_clangtidy.py --environment "${TC002_ENVIRONMENT}" --fail-on-defect=medium --fail-on-defect=high
+
   # Stage 3: run unit tests after the build stage.
   test:
     needs: [changes, build_gate]
@@ -439,6 +632,9 @@ jobs:
 
       - name: Run tests on native environment
         run: platformio test --environment test
+
+      - name: Run tests on native environment for the 52x16 display
+        run: platformio test --environment test-52x16
 
   native_api_test:
     needs: [changes, build_gate]
@@ -571,7 +767,9 @@ jobs:
             --exclude-operation-id writeFile \
             --exclude-operation-id deleteFile \
             --exclude-operation-id setSetting \
-            --exclude-operation-id clearCoredump
+            --exclude-operation-id clearCoredump \
+            --exclude-operation-id updateFirmware \
+            --exclude-operation-id updateFilesystem
 
       - name: Stop the native application
         if: always()
@@ -663,7 +861,7 @@ jobs:
 
   check_gate:
     if: always() && !cancelled()
-    needs: [changes, check, check_format, check_python, openapi_lint, check_yaml, check_web]
+    needs: [changes, check, check_tc002, check_format, check_python, openapi_lint, check_yaml, check_web]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if a required check failed

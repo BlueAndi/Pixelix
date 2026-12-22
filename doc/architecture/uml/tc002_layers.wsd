@@ -1,0 +1,101 @@
+@startuml tc002_layers
+
+title Ulanzi TC002: Static View
+
+' Package and component diagram (UML 2.5.1, 12.2 and 11.6). The common layers
+' are collapsed packages. A realization is a dashed line with a hollow
+' triangle, usage a dependency with the <<use>> keyword. The library of a
+' component is given in brackets.
+
+skinparam nodesep 25
+skinparam ranksep 45
+
+package "Application" as app {
+    component "StateMachine, DisplayMgr,\nPluginMgr, Web, Generated" as appContent
+}
+package "Services" as services {
+    component "Services of the\nfeature profile" as servicesContent
+}
+package "Plugins" as plugins {
+    component "Plugins of the\nfeature profile" as pluginsContent
+}
+package "Graphics" as gfx {
+    component "YAGfx, YAWidgets,\nViews, FadeEffects" as gfxContent
+}
+package "General" as general {
+    component "Utilities, Os,\nCommon, Logging" as generalContent
+}
+
+app ..> services : <<use>>
+app ..> plugins : <<use>>
+plugins ..> services : <<use>>
+plugins ..> gfx : <<use>>
+app ..> gfx : <<use>>
+services ..> general : <<use>>
+
+package "HalInterface" as halIf {
+    interface "IBoard" as iBoard
+    interface "IDisplayDrv" as iDisplayDrv
+    interface "IButtonDrv" as iButtonDrv
+    interface "IBuzzerDrv" as iBuzzerDrv
+    interface "ISystemDrv" as iSystemDrv
+    interface "ILedDrv" as iLedDrv
+}
+
+app ..> halIf : <<use>>
+services ..> halIf : <<use>>
+
+package "HAL Ulanzi TC002" as hal {
+    component "Board, DisplayDrv\n(frame worker thread)\n[HalTc002]" as board
+    component "BuzzerDrv, AudiodClient\n[HalTc002]" as buzzerDrv
+    component "InputPoller, EvdevInput\n(poll thread)\n[HalTc002]" as inputPoller
+    component "ButtonDrv\n[HalNative]" as buttonDrv
+    component "LedDrv\n[HalCommon]" as ledDrv
+    component "SystemDrv, ClockDrv, WiFi,\nNetWorker, NetBringUp\n[HalTc002Net]" as net
+    component "FrameEncoder, FrameTransmitter,\nMcuSession, KnobDecoder, InputMapper,\nAudiodProtocol, DhcpClient, SntpClient,\nUploadStager, DataMerger, ...\n[Tc002Core, host testable]" as core
+}
+
+package "Platform libraries" as platform {
+    component "ArduinoNative, AsyncTcpNative,\nAsyncUdpNative, HttpClientNative\n[*Native, HalNative]" as hostLibs
+    component "ESPAsyncWebServer" as webServer
+    component "Linux 4.9 kernel interfaces:\nspidev, sysfs GPIO, ttyS1,\nevdev, sockets, wpa_ctrl" as linuxIf
+}
+
+package "Separate executables (not linked into program)" as separate {
+    component "supervisor\n[Tc002Supervisor]" as supervisor
+    component "libpixelix-boot.so\n[Tc002Boot]" as bootLib
+    component "pixelix-audiod\n[Tc002Audiod]" as audiod
+}
+
+board .up.|> iBoard
+board .up.|> iDisplayDrv
+buzzerDrv .up.|> iBuzzerDrv
+buttonDrv .up.|> iButtonDrv
+net .up.|> iSystemDrv
+ledDrv .up.|> iLedDrv
+
+board ..> core : <<use>>
+inputPoller ..> core : <<use>>
+inputPoller ..> buttonDrv : <<use>>\nupdateButton()
+buzzerDrv ..> core : <<use>>
+net ..> core : <<use>>
+core ..> linuxIf : <<use>>
+net ..> linuxIf : <<use>>
+hostLibs ..> linuxIf : <<use>>
+webServer ..> hostLibs : <<use>>
+app ..> webServer : <<use>>
+buzzerDrv ..> audiod : <<use>>\nembedded image,\nsocket pair
+supervisor ..> core : <<use>>
+
+note as profileNote
+    Feature profile **ulanziTC002** (config/configUlanziTC002.ini),
+    derived from the native profile:
+    SettingsService, MqttService, FileMgrService, TopicHandlerService,
+    RestService, MelodyService, AlarmService, TimerService, HttpService;
+    topic handlers RestApiTopicHandler, MqttApiTopicHandler
+    21 plugins: no sensor plugins, no audio input plugins
+end note
+profileNote .. services
+profileNote .. plugins
+
+@enduml

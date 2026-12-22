@@ -69,6 +69,8 @@
                     <li>If the brightness level is lower than the min. brightness soft limit, the min. soft limit will be set.</li>
                     <li>If the brightness level is greater than the max. brightness soft limit, the max. soft limit will be set.</li>
                     <li>The timer uses the local time. See its time zone in the settings.</li>
+                    <li>Each timer is saved on its own with its save button.</li>
+                    <li>On devices with a buzzer or speaker a timer can raise an alarm. It plays the melody of the timer or, if it has none, the default melody of the AlarmService. Any button press stops it.</li>
                 </ul>
                 <form id="myForm">
                 </form>
@@ -85,7 +87,8 @@
         </footer>
 
         <!-- Bootstrap JS bundle -->
-        <script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.8/js/bootstrap.bundle.min.js" onerror="this.onerror=null;this.src='/js/bootstrap.bundle.min.js';"></script>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.8/js/bootstrap.bundle.min.js"></script>
+        <script src="/js/bootstrap-fallback.js"></script>
         <script>document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function(el){new bootstrap.Tooltip(el);});</script>
         <!-- Pixelix menu -->
         <script src="/js/app-menu.js"></script>
@@ -96,7 +99,7 @@
         <script>
 
             const restClient = new pixelix.rest.Client();
-            let timerSettingsCount = 0;
+            const timerCount = 8;
 
             function enableUI() {
                 utils.enableForm("myForm", true);
@@ -193,7 +196,18 @@
                 return (percent * 255 / 100).toFixed();
             }
 
-            function createTimerSetting(id, timerSetting) {
+            function createTextInput(id, value, maxLength) {
+                const input = document.createElement("input");
+                input.type = "text";
+                input.className = "form-control";
+                input.id = id;
+                input.maxLength = maxLength;
+                input.value = value;
+                return input;
+            }
+
+            function createTimerSetting(timerId, timerSetting) {
+                const id = "timer" + timerId;
                 const days = [
                     ["Su", "sunday"],
                     ["Mo", "monday"],
@@ -254,36 +268,61 @@
                     ])
                 ]);
 
-                const row = createContainer("row", [enabledCol, hourCol, minuteCol, daysCol, displayCol, brightnessCol]);
+                const titleCol = createContainer("col-12", [
+                    createSpan("fw-bold", "Timer " + timerId)
+                ]);
+
+                const cols = [titleCol, enabledCol, hourCol, minuteCol, daysCol, displayCol, brightnessCol];
+
+                /* Only a device, which can play melodies, provides the alarm. */
+                if ("alarm" in timerSetting) {
+                    cols.push(createContainer("col", [
+                        createFormCheck([
+                            createCheckbox(id + "Alarm", timerSetting.alarm),
+                            createLabel("form-check-label", id + "Alarm", "Alarm")
+                        ])
+                    ]));
+                    cols.push(createContainer("col-12", [
+                        createFormGroup([
+                            createLabel("", id + "Melody", "Melody (RTTTL, empty for the default melody):"),
+                            createTextInput(id + "Melody", timerSetting.melody, 256)
+                        ])
+                    ]));
+                }
+
+                const saveButton = document.createElement("button");
+                saveButton.type = "button";
+                saveButton.className = "btn btn-primary mt-2";
+                saveButton.textContent = "Save";
+                saveButton.addEventListener("click", () => save(timerId));
+
+                const row = createContainer("row", cols);
 
                 const block = document.createElement("div");
                 block.className = "h-100 p-2 bg-body-tertiary border rounded-3 mt-2";
                 block.appendChild(row);
+                block.appendChild(saveButton);
 
                 document.getElementById("myForm").appendChild(block);
+            }
+
+            function getTimerUrl(timerId) {
+                return restClient.getBaseUri() + "/timerService/timer/" + timerId;
             }
 
             async function load() {
                 disableUI();
 
                 try {
-                    const rsp = await utils.makeRequest({
-                        method: "GET",
-                        url: restClient.getBaseUri() + "/timerService/timer",
-                        isJsonResponse: true
-                    });
+                    for (let timerId = 1; timerId <= timerCount; ++timerId) {
+                        const rsp = await utils.makeRequest({
+                            method: "GET",
+                            url: getTimerUrl(timerId),
+                            isJsonResponse: true
+                        });
 
-                    timerSettingsCount = rsp.data.timerSettings.length;
-
-                    for (let idx = 0; idx < timerSettingsCount; ++idx) {
-                        createTimerSetting("timer" + idx, rsp.data.timerSettings[idx]);
+                        createTimerSetting(timerId, rsp.data);
                     }
-
-                    const saveButton = document.createElement("button");
-                    saveButton.type = "submit";
-                    saveButton.className = "btn btn-primary";
-                    saveButton.textContent = "Save";
-                    document.getElementById("myForm").appendChild(saveButton);
                 } catch (rsp) {
                     alert("Failed: " + utils.getErrorMsg(rsp));
                 } finally {
@@ -291,42 +330,42 @@
                 }
             }
 
-            function getTimerSettings() {
-                const timerSettings = [];
+            function getTimerSetting(timerId) {
+                const id = "timer" + timerId;
+                const displayStateRadio = document.querySelector("input[name='" + id + "DisplayState']:checked");
+                const alarmCheckbox = document.getElementById(id + "Alarm");
+                const timerSetting = {
+                    enabled: document.getElementById(id + "Enabled").checked,
+                    displayState: displayStateRadio ? displayStateRadio.value : undefined,
+                    hour: document.getElementById(id + "Hour").value,
+                    minute: document.getElementById(id + "Minute").value,
+                    brightness: brightnessPercentToValue(document.getElementById(id + "Brightness").value),
+                    monday: document.getElementById(id + "Mo").checked,
+                    tuesday: document.getElementById(id + "Tu").checked,
+                    wednesday: document.getElementById(id + "We").checked,
+                    thursday: document.getElementById(id + "Th").checked,
+                    friday: document.getElementById(id + "Fr").checked,
+                    saturday: document.getElementById(id + "Sa").checked,
+                    sunday: document.getElementById(id + "Su").checked
+                };
 
-                for (let idx = 0; idx < timerSettingsCount; ++idx) {
-                    const displayStateRadio = document.querySelector("input[name='timer" + idx + "DisplayState']:checked");
-
-                    timerSettings.push({
-                        enabled: document.getElementById("timer" + idx + "Enabled").checked,
-                        displayState: displayStateRadio ? displayStateRadio.value : undefined,
-                        hour: document.getElementById("timer" + idx + "Hour").value,
-                        minute: document.getElementById("timer" + idx + "Minute").value,
-                        brightness: brightnessPercentToValue(document.getElementById("timer" + idx + "Brightness").value),
-                        monday: document.getElementById("timer" + idx + "Mo").checked,
-                        tuesday: document.getElementById("timer" + idx + "Tu").checked,
-                        wednesday: document.getElementById("timer" + idx + "We").checked,
-                        thursday: document.getElementById("timer" + idx + "Th").checked,
-                        friday: document.getElementById("timer" + idx + "Fr").checked,
-                        saturday: document.getElementById("timer" + idx + "Sa").checked,
-                        sunday: document.getElementById("timer" + idx + "Su").checked
-                    });
+                if (null !== alarmCheckbox) {
+                    timerSetting.alarm = alarmCheckbox.checked;
+                    timerSetting.melody = document.getElementById(id + "Melody").value;
                 }
 
-                return timerSettings;
+                return timerSetting;
             }
 
-            async function save() {
+            async function save(timerId) {
                 disableUI();
 
                 try {
                     await utils.makeRequest({
                         method: "POST",
-                        url: restClient.getBaseUri() + "/timerService/timer",
+                        url: getTimerUrl(timerId),
                         isJsonResponse: true,
-                        parameter: {
-                            timerSettings: getTimerSettings()
-                        }
+                        parameter: getTimerSetting(timerId)
                     });
                     alert("Ok.");
                 } catch (rsp) {
@@ -343,7 +382,6 @@
 
                 document.getElementById("myForm").addEventListener("submit", (event) => {
                     event.preventDefault();
-                    save();
                 });
 
                 load();

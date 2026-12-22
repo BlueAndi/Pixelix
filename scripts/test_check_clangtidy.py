@@ -26,6 +26,7 @@
 # Imports
 ################################################################################
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -264,6 +265,164 @@ def test_toolchain_probe_flags() -> None:
 
 
 ################################################################################
+# Tests: Zig toolchain
+################################################################################
+
+# Excerpt of "python -m ziglang c++ -target arm-linux-musleabihf -mcpu=cortex_a7 -E -v -x c++ -" (Zig 0.17.1, Windows).
+ZIG_CC1_LINE = (
+    r' "C:/Users/u/.platformio/penv/Lib/site-packages/ziglang/zig.exe" -cc1 -triple'
+    r" armv7-unknown-linux5.10.0-musleabihf -O0 -E -nostdsysteminc -nobuiltininc -isystem"
+    r' "C:\\Users\\u\\zig\\lib\\libcxx\\include" -isystem "C:\\Users\\u\\zig\\lib\\include" -D'
+    r" _LIBCPP_ABI_VERSION=1 -D _LIBCPP_ABI_NAMESPACE=__1 -D _LIBCPP_HAS_MONOTONIC_CLOCK -D"
+    r" _LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_NONE -fdeprecated-macro -fno-signed-char -target-cpu"
+    r' cortex-a7 -o - -x c++ "C:\\Users\\u\\AppData\\Local\\zig\\tmp\\stdin.cpp"'
+)
+
+ZIG_VERBOSE_OUTPUT = "\n".join([
+    r"clang version 22.1.8",
+    r"Target: armv7a-unknown-linux5.10.0-musleabihf",
+    r"Thread model: posix",
+    r"InstalledDir: C:/Users/u/.platformio/penv/Lib/site-packages/ziglang",
+    r" (in-process)",
+    ZIG_CC1_LINE,
+    r"clang -cc1 version 22.1.8 based upon LLVM 22.1.8 default target x86_64-windows-gnu",
+    r'#include "..." search starts here:',
+    r"#include <...> search starts here:",
+    r" C:\Users\u\zig\lib\libcxx\include",
+    r" C:\Users\u\zig\lib\include",
+    r" C:\Users\u\zig\lib\libc\include\arm-linux-musl",
+    r" C:\Users\u\zig\lib\libc\include\any-linux-any",
+    r"End of search list.",
+    r'# 1 "C:\\Users\\u\\AppData\\Local\\zig\\tmp\\stdin.cpp"',
+    r'# 1 "<built-in>" 1',
+    "",
+])
+
+
+def test_extract_zig_include_dirs() -> None:
+    """The system include directories are taken from the search list of the verbose output."""
+    expected = [
+        r"C:\Users\u\zig\lib\libcxx\include",
+        r"C:\Users\u\zig\lib\include",
+        r"C:\Users\u\zig\lib\libc\include\arm-linux-musl",
+        r"C:\Users\u\zig\lib\libc\include\any-linux-any",
+    ]
+    assert expected == cct.extract_zig_include_dirs(ZIG_VERBOSE_OUTPUT)
+
+
+@pytest.mark.parametrize("output", ["", "clang version 22.1.8\n", "#include <...> search starts here:\n C:/inc\n"])
+def test_extract_zig_include_dirs_without_complete_search_list(output: str) -> None:
+    """Without a complete search list no include directory is returned."""
+    assert not cct.extract_zig_include_dirs(output)
+
+
+def test_extract_zig_defines() -> None:
+    """The defines Zig passes to the compiler (libc++ configuration) are taken from the -cc1 command."""
+    expected = [
+        "_LIBCPP_ABI_VERSION=1",
+        "_LIBCPP_ABI_NAMESPACE=__1",
+        "_LIBCPP_HAS_MONOTONIC_CLOCK",
+        "_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_NONE",
+    ]
+    assert expected == cct.extract_zig_defines(ZIG_VERBOSE_OUTPUT)
+    assert not cct.extract_zig_defines("clang version 22.1.8\n")
+
+
+@pytest.mark.parametrize("cc_path,python", [
+    (r'"C:\pio\penv\Scripts\python.exe" -m ziglang cc', r"C:\pio\penv\Scripts\python.exe"),
+    ("/home/u/.platformio/penv/bin/python -m ziglang c++", "/home/u/.platformio/penv/bin/python"),
+    (r"C:\pkgs\toolchain-xtensa-esp32\bin\xtensa-esp32-elf-gcc.exe", None),
+    ("gcc", None),
+    (None, None),
+])
+def test_zig_python_of(cc_path: str, python: str) -> None:
+    """A Zig compiler is detected by its 'python -m ziglang' command."""
+    assert python == cct.zig_python_of(cc_path)
+
+
+def test_zig_target_flags() -> None:
+    """The target selecting flags of the build are passed to Zig, other flags are not."""
+    flags = ["-std=c++17", "-target", "arm-linux-musleabihf", "-mcpu=cortex_a7", "-pthread", "-include", "x.h"]
+    assert ["-target", "arm-linux-musleabihf", "-mcpu=cortex_a7"] == cct.zig_target_flags(flags)
+    assert "arm-linux-musleabihf" == cct.zig_target_of(flags)
+    assert cct.zig_target_of(["-std=c++17"]) is None
+
+
+def test_zig_clang_flags() -> None:
+    """The CPU is translated to the clang name and forced includes are kept."""
+    flags = ["-std=c++17", "-target", "arm-linux-musleabihf", "-mcpu=cortex_a7", "-pthread", "-include", r"lib\A\src\HostCompat.h"]
+    assert ["-mcpu=cortex-a7", "-include", r"lib\A\src\HostCompat.h"] == cct.zig_clang_flags(flags)
+    assert not cct.zig_clang_flags(["-std=c++17", "-Os"])
+
+
+def test_compile_arguments_with_system_includes(tmp_path: Path) -> None:
+    """Language specific system includes and extra flags are added for a Zig build."""
+    build = cct.BuildInfo(
+        target="arm-linux-musleabihf",
+        includes=["inc"],
+        cxx_std="-std=c++17",
+        extra_flags=["-mcpu=cortex-a7"],
+        c_system_includes=["zig/libc"],
+        cxx_system_includes=["zig/libcxx", "zig/libc"],
+    )
+    cpp_args = cct.compile_arguments(tmp_path / "a.cpp", build)
+    assert ["clang++", "-x", "c++", "--target=arm-linux-musleabihf", "-std=c++17", "-mcpu=cortex-a7", "-Iinc",
+            "-isystem", "zig/libcxx", "-isystem", "zig/libc", "-c", str(tmp_path / "a.cpp")] == cpp_args
+    c_args = cct.compile_arguments(tmp_path / "a.c", build)
+    assert ["-isystem", "zig/libc", "-c", str(tmp_path / "a.c")] == c_args[-4:]
+
+
+def test_load_build_info_of_zig_build(monkeypatch: pytest.MonkeyPatch) -> None:
+    """For a Zig build the target, the Zig include directories and defines are used."""
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess:
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr=ZIG_VERBOSE_OUTPUT)
+
+    monkeypatch.setattr(cct.subprocess, "run", fake_run)
+    metadata = {
+        "includes": {"build": ["inc"]},
+        "defines": ["NATIVE"],
+        "cc_flags": ["-target", "arm-linux-musleabihf", "-mcpu=cortex_a7"],
+        "cxx_flags": ["-std=c++17", "-target", "arm-linux-musleabihf", "-mcpu=cortex_a7", "-include", "x.h"],
+        "cc_path": '"C:/penv/python.exe" -m ziglang cc',
+    }
+    build = cct.load_build_info(metadata, cct.CheckConfig(), None, False)
+    assert "arm-linux-musleabihf" == build.target
+    assert ["-mcpu=cortex-a7", "-include", "x.h"] == build.extra_flags
+    assert 4 == len(build.cxx_system_includes)
+    assert "_LIBCPP_ABI_VERSION=1" in build.cxx_defines
+    assert [["C:/penv/python.exe", "-m", "ziglang", "cc", "-target", "arm-linux-musleabihf", "-mcpu=cortex_a7",
+             "-E", "-v", "-x", "c", "-"],
+            ["C:/penv/python.exe", "-m", "ziglang", "c++", "-target", "arm-linux-musleabihf", "-mcpu=cortex_a7",
+             "-E", "-v", "-x", "c++", "-"]] == calls
+
+
+def test_load_build_info_of_gcc_build_is_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A gcc cross toolchain build keeps the toolchain defines and gets no Zig specific flags."""
+    cc_path = tmp_path / "xtensa-esp32-elf-gcc.exe"
+    cc_path.write_text("", encoding="utf-8")
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess:
+        return subprocess.CompletedProcess(cmd, 0, stdout="#define __XTENSA__ 1\n", stderr="")
+
+    monkeypatch.setattr(cct.subprocess, "run", fake_run)
+    metadata = {
+        "includes": {"build": ["inc"]},
+        "cc_flags": ["-mlongcalls"],
+        "cxx_flags": ["-std=gnu++17", "-mlongcalls", "-include", "x.h"],
+        "cc_path": str(cc_path),
+    }
+    build = cct.load_build_info(metadata, cct.CheckConfig(), None, False)
+    assert "xtensa-esp32-elf" == build.target
+    assert ["__XTENSA__=1"] == build.cxx_defines
+    assert not build.extra_flags
+    assert not build.c_system_includes
+    assert not build.cxx_system_includes
+
+
+################################################################################
 # Tests: defects
 ################################################################################
 
@@ -346,3 +505,38 @@ def test_summary_counts() -> None:
         cct.Defect("f", 3, 1, "warning", "medium", "m", "c"),
     ]
     assert {"high": 1, "medium": 2, "low": 0} == cct.summary_counts(defects)
+
+
+def test_find_parse_errors() -> None:
+    """Compilation errors and files clang-tidy could not process are found, each only once."""
+    lines = [
+        "/a.cpp:4:1: error: 'stdint.h' file not found [clang-diagnostic-error]",
+        "/a.cpp:2:1: warning: w [c2]",
+        "/a.cpp:3:1: error: e [performance-x,-warnings-as-errors]",
+        "/a.cpp:4:1: error: 'stdint.h' file not found [clang-diagnostic-error]",
+        "Error while processing /a.cpp.",
+        "1 warning generated.",
+    ]
+    assert [lines[0], lines[4]] == cct.find_parse_errors(lines)
+    assert not cct.find_parse_errors(["/a.cpp:2:1: warning: w [c2]", "1 warning generated."])
+
+
+@pytest.mark.parametrize("argv,environment,fails", [
+    ([], "ulanzi-tc001-LED-32x8", False),
+    ([], "native", False),
+    ([], "ulanzi-tc002-LED-52x16", True),
+    (["--fail-on-parse-errors"], "ulanzi-tc001-LED-32x8", True),
+    (["--allow-parse-errors"], "ulanzi-tc002-LED-52x16", False),
+    (["--allow-parse-errors"], "ulanzi-tc001-LED-32x8", False),
+    (["--fail-on-parse-errors"], "ulanzi-tc002-LED-52x16", True),
+])
+def test_fails_on_parse_errors(argv: list[str], environment: str, fails: bool) -> None:
+    """Parse errors fail the TC002 environment by default only, both options override the default."""
+    args = cct.parse_arguments(argv)
+    assert fails is cct.fails_on_parse_errors(environment, args.fail_on_parse_errors)
+
+
+def test_parse_error_options_are_exclusive() -> None:
+    """Failing on and allowing parse errors at the same time is rejected."""
+    with pytest.raises(SystemExit):
+        cct.parse_arguments(["--fail-on-parse-errors", "--allow-parse-errors"])

@@ -45,6 +45,15 @@
  * Compile Switches
  *****************************************************************************/
 
+/**
+ * If 1, the virtual wifi of this library is compiled (default). A target with
+ * a real network sets it to 0 and provides its own implementation of the
+ * WiFiClass and the global WiFi object.
+ */
+#ifndef CONFIG_HAL_NATIVE_NET_STUB
+#define CONFIG_HAL_NATIVE_NET_STUB 1
+#endif /* CONFIG_HAL_NATIVE_NET_STUB */
+
 /******************************************************************************
  * Includes
  *****************************************************************************/

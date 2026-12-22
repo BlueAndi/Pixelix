@@ -230,6 +230,19 @@ public:
      */
     virtual bool mergeConfiguration(JsonObject& jsonMerged, const JsonObjectConst& jsonSource) = 0;
 
+    /**
+     * Can the view show the time and the date together at the same time?
+     *
+     * If not, the plugin shows them alternately. The default is false.
+     * The answer may change when the font type changes.
+     *
+     * @return If time and date fit together on the display, it will return true otherwise false.
+     */
+    virtual bool canShowDateAndTimeTogether() const
+    {
+        return false;
+    }
+
 protected:
 
     /**

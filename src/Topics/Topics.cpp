@@ -51,6 +51,8 @@
 #if (0 != CONFIG_MELODY_SERVICE_ENABLE)
 
 #include <MelodyService.h>
+#include <AlarmService.h>
+#include <TimerService.h>
 
 #endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */
 
@@ -246,11 +248,29 @@ void Topics::begin()
 #if (0 != CONFIG_MELODY_SERVICE_ENABLE)
 
     /* Connect the notification to the melody service. The system message plugin
-     * itself has no audio knowledge.
+     * itself has no audio knowledge. A running alarm is not interrupted, the
+     * notification melody is dropped then, but the notification is shown.
      */
     SysMsg::getInstance().registerMelodyHandler(
         [](const String& melody, uint8_t volume) {
-            (void)MelodyService::getInstance().playMelody(melody, volume);
+            if (false == AlarmService::getInstance().isAlarmActive())
+            {
+                (void)MelodyService::getInstance().playMelody(melody, volume);
+            }
+        });
+
+    /* A timer with alarm raises it through the alarm service, the timer service
+     * itself does not depend on it. A timer melody, which can not be played,
+     * shall not keep the alarm silent: the default melody rings instead.
+     */
+    TimerService::getInstance().registerAlarmHandler(
+        [](const String& melody) {
+            AlarmService& alarmService = AlarmService::getInstance();
+
+            if ((false == alarmService.raiseAlarm(melody)) && (false == melody.isEmpty()))
+            {
+                (void)alarmService.raiseAlarm(String());
+            }
         });
 
 #endif /* (0 != CONFIG_MELODY_SERVICE_ENABLE) */

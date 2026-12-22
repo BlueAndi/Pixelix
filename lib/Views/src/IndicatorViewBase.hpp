@@ -44,7 +44,7 @@
  * Includes
  *****************************************************************************/
 #include "Layouts.h"
-#include "./layout/IndicatorViewGeneric.h"
+#include "./layout/generic/IndicatorViewGeneric.h"
 
 /******************************************************************************
  * Macros
