@@ -20,6 +20,19 @@ A code point which is missing in a font is drawn as the font's `U+FFFD` glyph (o
 - License: MIT, see `bdf/matrix-fonts/LICENSE`. The BDF files are additionally marked `CC-BY`.
 
 The attribution is repeated in every generated header and in `doc/USED-LIBRARIES.md`.
+Every generated header contains the verbatim text of the committed `LICENSE` file of its source (the `files` entry with the path `LICENSE`).
+
+## Configuration
+
+`tools/fonts.json` describes the sources and the fonts:
+
+- Source: `url` (download base, used by `fetch_font_sources.py`), `repository` (page which is shown as source in the generated header, optional, defaults to `url`), `commit`, `copyright`, `files` (with SHA-256). One of the files must have the path `LICENSE`.
+- Font: `name`, `source`, `bdf`, `output`, `exclude` (code point ranges which are left out) and optionally `alias`.
+
+`alias` maps a code point without glyph to a code point with a glyph, e.g. `"0xA0": "0x20"` draws the no-break space like a space.
+The generator writes every alias as a range of one code point which points to the glyph of the target, so no glyph is duplicated.
+An alias for a code point which has a glyph, or to a target without glyph, is an error.
+The configured aliases map the space-like characters `U+00A0`, `U+2000-U+200A`, `U+202F` and `U+205F` to the space glyphs the BDF files contain (`U+0020`, `U+2002`, `U+2003`, `U+2009`).
 
 ## Folder layout
 

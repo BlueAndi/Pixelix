@@ -2,6 +2,7 @@
   "sources": {
     "matrix-fonts": {
       "url": "https://raw.githubusercontent.com/trip5/Matrix-Fonts",
+      "repository": "https://github.com/trip5/Matrix-Fonts",
       "commit": "24dd4e0b14515368f093392ec1d8ef1c78c3956b",
       "copyright": "Copyright (c) 2026 Trip5",
       "license": "MIT (https://github.com/trip5/Matrix-Fonts), the BDF files are marked CC-BY",
@@ -34,7 +35,20 @@
         "0x1100-0x11FF",
         "0x3000-0x9FFF",
         "0xAC00-0xD7AF"
-      ]
+      ],
+      "alias": {
+        "0xA0": "0x20",
+        "0x2000": "0x2002",
+        "0x2001": "0x2003",
+        "0x2004": "0x2009",
+        "0x2005": "0x2009",
+        "0x2006": "0x2009",
+        "0x2007": "0x20",
+        "0x2008": "0x20",
+        "0x200A": "0x2009",
+        "0x202F": "0x2009",
+        "0x205F": "0x20"
+      }
     },
     {
       "name": "MatrixLight8",
@@ -45,7 +59,20 @@
         "0x1100-0x11FF",
         "0x3000-0x9FFF",
         "0xAC00-0xD7AF"
-      ]
+      ],
+      "alias": {
+        "0xA0": "0x20",
+        "0x2000": "0x2002",
+        "0x2001": "0x2003",
+        "0x2004": "0x2009",
+        "0x2005": "0x2009",
+        "0x2006": "0x2009",
+        "0x2007": "0x20",
+        "0x2008": "0x20",
+        "0x200A": "0x2009",
+        "0x202F": "0x2009",
+        "0x205F": "0x20"
+      }
     }
   ]
 }

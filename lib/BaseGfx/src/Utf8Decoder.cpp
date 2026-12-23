@@ -52,6 +52,7 @@
  *****************************************************************************/
 
 static bool decodeSequence(const char* str, size_t idx, uint32_t& codepoint, size_t& length);
+static bool isInvisible(uint32_t codepoint);
 
 /******************************************************************************
  * Local Variables
@@ -104,9 +105,13 @@ extern bool Utf8Decoder::next(const char* str, size_t& idx, uint32_t& codepoint)
                     length    = 1U;
                 }
 
-                idx     += length;
-                isFound  = true;
-                isDone   = true;
+                idx += length;
+
+                if (false == isInvisible(codepoint))
+                {
+                    isFound = true;
+                    isDone  = true;
+                }
             }
         }
     }
@@ -117,6 +122,22 @@ extern bool Utf8Decoder::next(const char* str, size_t& idx, uint32_t& codepoint)
 /******************************************************************************
  * Local Functions
  *****************************************************************************/
+
+/**
+ * Is the code point invisible and without width, which means it shall be skipped?
+ *
+ * These are DEL and the C1 controls, the zero width characters and direction
+ * marks, the word joiner, the variation selectors and the byte order mark.
+ *
+ * @param[in] codepoint Unicode code point.
+ *
+ * @return True if the code point shall be skipped, otherwise false.
+ */
+static bool isInvisible(uint32_t codepoint)
+{
+    return (((codepoint >= 0x007FU) && (codepoint <= 0x009FU)) || ((codepoint >= 0x200BU) && (codepoint <= 0x200FU)) ||
+            (0x2060U == codepoint) || ((codepoint >= 0xFE00U) && (codepoint <= 0xFE0FU)) || (0xFEFFU == codepoint));
+}
 
 /**
  * Decode and validate one single-byte or multi-byte sequence.

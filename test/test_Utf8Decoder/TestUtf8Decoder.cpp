@@ -69,6 +69,9 @@ static void testTruncatedMultiByteAtEnd();
 static void testControlCharactersAreSkipped();
 static void testNewlineIsKept();
 static void testNullString();
+static void testInvisibleCharactersAreSkipped();
+static void testLeadingByteOrderMarkIsSkipped();
+static void testNeighboursOfInvisibleRangesAreKept();
 
 static void expectNext(const char* str, size_t expectedIdx, uint32_t expectedCodepoint, size_t& idx);
 
@@ -121,6 +124,9 @@ extern int main(int argc, char** argv)
     RUN_TEST(testControlCharactersAreSkipped);
     RUN_TEST(testNewlineIsKept);
     RUN_TEST(testNullString);
+    RUN_TEST(testInvisibleCharactersAreSkipped);
+    RUN_TEST(testLeadingByteOrderMarkIsSkipped);
+    RUN_TEST(testNeighboursOfInvisibleRangesAreKept);
 
     return UNITY_END();
 }
@@ -402,4 +408,84 @@ static void testNullString()
     uint32_t codepoint = 0U;
 
     TEST_ASSERT_FALSE(Utf8Decoder::next(nullptr, idx, codepoint));
+}
+
+/**
+ * Invisible characters (DEL, C1 controls, zero width characters, word joiner,
+ * variation selectors, BOM) are skipped like control characters.
+ */
+static void testInvisibleCharactersAreSkipped()
+{
+    /* U+007F, U+0080, U+009F, U+200B, U+200F, U+2060, U+FE00, U+FE0F, U+FEFF */
+    const char* str       = "a\x7F"
+                            "\xC2\x80"
+                            "\xC2\x9F"
+                            "\xE2\x80\x8B"
+                            "\xE2\x80\x8F"
+                            "\xE2\x81\xA0"
+                            "\xEF\xB8\x80"
+                            "\xEF\xB8\x8F"
+                            "\xEF\xBB\xBF"
+                            "b";
+    size_t      idx       = 0U;
+    uint32_t    codepoint = 0U;
+
+    expectNext(str, 1U, 'a', idx);
+    expectNext(str, 25U, 'b', idx);
+    TEST_ASSERT_FALSE(Utf8Decoder::next(str, idx, codepoint));
+
+    /* Middle of the zero width group: U+200C, U+200D, U+200E. */
+    idx = 0U;
+    TEST_ASSERT_FALSE(Utf8Decoder::next("\xE2\x80\x8C"
+                                        "\xE2\x80\x8D"
+                                        "\xE2\x80\x8E",
+        idx,
+        codepoint));
+}
+
+/**
+ * A leading byte order mark is skipped.
+ */
+static void testLeadingByteOrderMarkIsSkipped()
+{
+    const char* str = "\xEF\xBB\xBF"
+                      "ab";
+    size_t      idx = 0U;
+
+    expectNext(str, 4U, 'a', idx);
+    expectNext(str, 5U, 'b', idx);
+}
+
+/**
+ * The characters next to the skipped groups are decoded.
+ */
+static void testNeighboursOfInvisibleRangesAreKept()
+{
+    size_t idx = 0U;
+
+    expectNext("\x7E", 1U, 0x7EU, idx);
+
+    idx = 0U;
+    expectNext("\xC2\xA0", 2U, 0xA0U, idx);
+
+    idx = 0U;
+    expectNext("\xE2\x80\x8A", 3U, 0x200AU, idx);
+
+    idx = 0U;
+    expectNext("\xE2\x80\x90", 3U, 0x2010U, idx);
+
+    idx = 0U;
+    expectNext("\xE2\x81\x9F", 3U, 0x205FU, idx);
+
+    idx = 0U;
+    expectNext("\xE2\x81\xA1", 3U, 0x2061U, idx);
+
+    idx = 0U;
+    expectNext("\xEF\xB7\xBF", 3U, 0xFDFFU, idx);
+
+    idx = 0U;
+    expectNext("\xEF\xB8\x90", 3U, 0xFE10U, idx);
+
+    idx = 0U;
+    expectNext("\xEF\xBB\xBE", 3U, 0xFEFEU, idx);
 }

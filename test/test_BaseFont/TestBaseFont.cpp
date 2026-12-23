@@ -36,6 +36,8 @@
 #include <unity.h>
 #include <YAFont.h>
 #include <Util.h>
+#include <MatrixLight6.h>
+#include <MatrixLight8.h>
 
 /******************************************************************************
  * Compiler Switches
@@ -58,6 +60,8 @@ static void testLookupSingleRange();
 static void testMissingCodepointUsesFallback();
 static void testNewlineHasNoGlyph();
 static void testNoFont();
+static void testGeneratedFontsMapEveryRange();
+static void verifyFontRanges(const UnicodeFont& unicodeFont);
 
 /******************************************************************************
  * Local Variables
@@ -130,6 +134,7 @@ extern int main(int argc, char** argv)
     RUN_TEST(testMissingCodepointUsesFallback);
     RUN_TEST(testNewlineHasNoGlyph);
     RUN_TEST(testNoFont);
+    RUN_TEST(testGeneratedFontsMapEveryRange);
 
     return UNITY_END();
 }
@@ -208,4 +213,60 @@ static void testNoFont()
     YAFont font(nullptr);
 
     TEST_ASSERT_NULL(font.getGlyph(0x20U));
+}
+
+/**
+ * Walk all ranges of the generated fonts.
+ */
+static void testGeneratedFontsMapEveryRange()
+{
+    verifyFontRanges(MatrixLight6);
+    verifyFontRanges(MatrixLight8);
+}
+
+/**
+ * Every code point of every range resolves to its glyph, every code point in
+ * a gap between two ranges and above the last range resolves to the fallback glyph.
+ *
+ * @param[in] unicodeFont Generated font.
+ */
+static void verifyFontRanges(const UnicodeFont& unicodeFont)
+{
+    YAFont          font(&unicodeFont);
+    const GFXglyph* fallback = &unicodeFont.glyph[unicodeFont.fallbackGlyphIndex];
+
+    TEST_ASSERT_TRUE(unicodeFont.rangeCount > 0U);
+
+    for (uint16_t rangeIdx = 0U; rangeIdx < unicodeFont.rangeCount; ++rangeIdx)
+    {
+        const FontRange& range = unicodeFont.ranges[rangeIdx];
+
+        for (uint32_t offset = 0U; offset < range.count; ++offset)
+        {
+            TEST_ASSERT_EQUAL_PTR(&unicodeFont.glyph[range.glyphIndex + offset], font.getGlyph(range.firstCodepoint + offset));
+        }
+
+        /* Ranges are sorted ascending and don't overlap. */
+        if ((rangeIdx + 1U) < unicodeFont.rangeCount)
+        {
+            const uint32_t end  = range.firstCodepoint + range.count;
+            const uint32_t next = unicodeFont.ranges[rangeIdx + 1U].firstCodepoint;
+
+            TEST_ASSERT_TRUE(end <= next);
+
+            for (uint32_t codepoint = end; codepoint < next; ++codepoint)
+            {
+                TEST_ASSERT_EQUAL_PTR(fallback, font.getGlyph(codepoint));
+            }
+        }
+    }
+
+    {
+        const FontRange& last = unicodeFont.ranges[unicodeFont.rangeCount - 1U];
+        const uint32_t   end  = last.firstCodepoint + last.count;
+
+        TEST_ASSERT_EQUAL_PTR(fallback, font.getGlyph(end));
+        TEST_ASSERT_EQUAL_PTR(fallback, font.getGlyph(end + 1U));
+        TEST_ASSERT_EQUAL_PTR(fallback, font.getGlyph(0x10FFFFU));
+    }
 }

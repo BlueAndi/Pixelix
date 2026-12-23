@@ -57,6 +57,10 @@
 /**
  * Glyph of a bitmap font. Corresponds to the glyph structure of
  * Adafruit_GFX (1.1 and later).
+ *
+ * The layout and the name are the same as in Adafruit_GFX and TFT_eSPI. A
+ * translation unit which includes this header and TFT_eSPI with LOAD_GFXFF
+ * would define the type twice. Today no environment defines LOAD_GFXFF.
  */
 typedef struct
 {

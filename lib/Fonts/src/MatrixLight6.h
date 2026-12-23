@@ -2,20 +2,34 @@
  *
  * Do not edit. Regenerate with: python lib/Fonts/tools/bdf_to_unicode_font.py
  *
- * Source:    https://raw.githubusercontent.com/trip5/Matrix-Fonts
+ * Source:    https://github.com/trip5/Matrix-Fonts
  * Commit:    24dd4e0b14515368f093392ec1d8ef1c78c3956b
  * Copyright: Copyright (c) 2026 Trip5
- * License:   MIT (https://github.com/trip5/Matrix-Fonts), the BDF files are marked CC-BY
+ * The BDF files carry the comment "CC-BY".
+ *
+ * The license of the source, verbatim:
+ *
+ * MIT License
+ *
+ * Copyright (c) 2026 Trip5
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of the font data and associated documentation files, to deal in it without
- * restriction, subject to the license of the source above. The above copyright
- * notice and the license shall be included in all copies or substantial
- * portions of it.
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
  *
- * THE FONT DATA IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
  * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
  */
 
 /*******************************************************************************
@@ -1573,6 +1587,7 @@ static const GFXglyph MatrixLight6Glyphs[] PROGMEM = {
 /* {first code point, count, index of the first glyph} */
 static const FontRange MatrixLight6Ranges[] PROGMEM = {
     { 0x20, 95, 0 },
+    { 0xA0, 1, 0 },
     { 0xA1, 223, 95 },
     { 0x401, 1, 318 },
     { 0x404, 1, 319 },
@@ -1585,11 +1600,21 @@ static const FontRange MatrixLight6Ranges[] PROGMEM = {
     { 0x45E, 1, 391 },
     { 0x490, 2, 392 },
     { 0x1E9E, 1, 394 },
+    { 0x2000, 1, 395 },
+    { 0x2001, 1, 396 },
     { 0x2002, 2, 395 },
+    { 0x2004, 1, 397 },
+    { 0x2005, 1, 397 },
+    { 0x2006, 1, 397 },
+    { 0x2007, 1, 0 },
+    { 0x2008, 1, 0 },
     { 0x2009, 1, 397 },
+    { 0x200A, 1, 397 },
     { 0x2010, 1, 398 },
     { 0x2013, 3, 399 },
     { 0x2022, 1, 402 },
+    { 0x202F, 1, 397 },
+    { 0x205F, 1, 0 },
     { 0x20A1, 2, 403 },
     { 0x20A6, 1, 405 },
     { 0x20A9, 6, 406 },
@@ -1610,7 +1635,7 @@ const UnicodeFont MatrixLight6 PROGMEM = {
     MatrixLight6Bitmaps,
     MatrixLight6Glyphs,
     MatrixLight6Ranges,
-    32,  /* rangeCount */
+    43,  /* rangeCount */
     439, /* fallbackGlyphIndex */
     6,   /* yAdvance */
 };

@@ -61,6 +61,7 @@ static void     testGfxText();
 static void     testDrawTextWithMissingGlyph();
 static void     testBoundingBoxSkipsControlCharacters();
 static void     testBoundingBoxMultiLineMultiByte();
+static void     testBoundingBoxInvisibleAndSpaceLikeCharacters();
 static void     testDegreeSignIsDrawn();
 
 static uint16_t getTextWidth(const YAGfxText& gfxText, const char* text);
@@ -104,6 +105,7 @@ extern int main(int argc, char** argv)
     RUN_TEST(testDrawTextWithMissingGlyph);
     RUN_TEST(testBoundingBoxSkipsControlCharacters);
     RUN_TEST(testBoundingBoxMultiLineMultiByte);
+    RUN_TEST(testBoundingBoxInvisibleAndSpaceLikeCharacters);
     RUN_TEST(testDegreeSignIsDrawn);
 
     return UNITY_END();
@@ -227,6 +229,30 @@ static void testBoundingBoxMultiLineMultiByte()
 
     TEST_ASSERT_EQUAL_UINT16(1U * gfxText.getFont().getHeight(), getTextHeight(gfxText, "\xC3\x84"));
     TEST_ASSERT_EQUAL_UINT16(2U * gfxText.getFont().getHeight(), getTextHeight(gfxText, "\xC3\x84\nB"));
+}
+
+/**
+ * A no-break space has the width of a space, a byte order mark has no width.
+ */
+static void testBoundingBoxInvisibleAndSpaceLikeCharacters()
+{
+    const Fonts::FontType fontTypes[] = { Fonts::FONT_TYPE_DEFAULT, Fonts::FONT_TYPE_LARGE };
+
+    for (const Fonts::FontType fontType : fontTypes)
+    {
+        YAGfxText gfxText;
+
+        gfxText.setFont(Fonts::getFontByType(fontType));
+
+        TEST_ASSERT_EQUAL_UINT16(getTextWidth(gfxText, "a b"), getTextWidth(gfxText, "a\xC2\xA0"
+                                                                                     "b"));
+        TEST_ASSERT_EQUAL_UINT16(getTextWidth(gfxText, "ab"), getTextWidth(gfxText, "\xEF\xBB\xBF"
+                                                                                    "ab"));
+        TEST_ASSERT_EQUAL_UINT16(getTextWidth(gfxText, "ab"), getTextWidth(gfxText, "a\xE2\x80\x8B"
+                                                                                    "b"));
+        TEST_ASSERT_NOT_EQUAL_UINT16(getTextWidth(gfxText, "ab"), getTextWidth(gfxText, "a\xC2\xA0"
+                                                                                        "b"));
+    }
 }
 
 /**

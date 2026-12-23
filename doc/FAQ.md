@@ -39,6 +39,15 @@ inside a keyword.
 
 Text is sent as UTF-8. Characters which are missing in the font are shown as `�`.
 
+Supported characters:
+
+- Both fonts: ASCII, Latin-1, Latin Extended-A, Cyrillic, general punctuation, `€`, `℃` and `℉`.
+- The large font additionally: Latin Extended-B, IPA extensions, Greek and Vietnamese.
+- Not supported: CJK and emoji, they are shown as `�`.
+- Invisible characters (control characters, zero width characters, byte order mark) are skipped, space-like characters such as the no-break space are drawn as a space.
+
+Texts which were stored by an older version and contain a character keyword like `{0x8E}` are not converted. The keyword is ignored, the rest of the text is unchanged. Write the character directly instead.
+
 ### The display shows an error code such as "E4". What does it mean?
 
 | Error code | Description |

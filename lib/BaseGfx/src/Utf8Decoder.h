@@ -68,6 +68,8 @@ static const uint32_t REPLACEMENT_CHARACTER = 0xFFFDU;
  * Decode the next code point of a NUL terminated UTF-8 string.
  *
  * Control characters below U+0020 are skipped, except the line feed.
+ * Invisible characters without width are skipped as well: U+007F-U+009F,
+ * U+200B-U+200F, U+2060, U+FE00-U+FE0F and U+FEFF (byte order mark).
  * An invalid sequence (bad lead byte, truncated, bad continuation byte,
  * overlong form, surrogate, value above U+10FFFF) yields the replacement
  * character and advances by exactly one byte.

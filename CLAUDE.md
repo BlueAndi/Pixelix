@@ -96,7 +96,7 @@ The USB installer in `usb-installer/` is built with `npm ci` followed by `npm ru
   - `data/js/app-menu.js` (assembled from `scripts/menu_base.js` and generated sub-menus)
   - `data/configuration/*.bmp` (icons copied by layout from `doc/images/configuration/icon8x8/` or `icon16x16/`, see `scripts/copy_configuration_icons.py`)
   - `data/images/LogoStartup.gif` (copied by display size from `doc/images/startup/<WxH>/`, see `scripts/copy_startup_logo.py`)
-- Fonts: `lib/Fonts/src/*.h` are generated from the BDF files in `lib/Fonts/bdf/` by `lib/Fonts/tools/bdf_to_unicode_font.py`; never edit them, see [lib/Fonts/README.md](lib/Fonts/README.md).
+- Fonts: `lib/Fonts/src/MatrixLight*.h` are generated from the BDF files in `lib/Fonts/bdf/` by `lib/Fonts/tools/bdf_to_unicode_font.py`; never edit them, see [lib/Fonts/README.md](lib/Fonts/README.md).
 - Top-level app pages and shared frontend sources under `data/` are maintained directly. See [doc/WEB-CONVENTIONS.md](doc/WEB-CONVENTIONS.md).
 - `scripts/app-tag-editor.js` has a committed compressed copy at `data/js/app-tag-editor.js.gz`. After changing the source, regenerate it from the repository root and run its consistency test:
 

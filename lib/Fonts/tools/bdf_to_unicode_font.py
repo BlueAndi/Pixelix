@@ -27,6 +27,7 @@
 ###############################################################################
 import argparse
 from collections.abc import Iterator
+import dataclasses
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
@@ -70,6 +71,8 @@ class SourceConfig:
     copyright: str
     license: str
     files: list[SourceFile] = field(default_factory=list)
+    repository: str = ""
+    license_text: str = ""
 
 
 @dataclass
@@ -81,6 +84,7 @@ class FontConfig:
     bdf: str
     output: str
     exclude: list[tuple[int, int]] = field(default_factory=list)
+    alias: dict[int, int] = field(default_factory=dict)
 
 
 @dataclass
@@ -146,6 +150,29 @@ def _parse_exclude(text: str) -> tuple[int, int]:
     return (first, last)
 
 
+def _parse_alias(aliases: dict[str, str]) -> dict[int, int]:
+    """Parse the alias map of a font, e.g. {"0xA0": "0x20"}.
+
+    Args:
+        aliases: Alias code point as text to target code point as text.
+
+    Returns:
+        Alias code point to target code point.
+
+    Raises:
+        ValueError: A code point is not a hexadecimal number.
+    """
+    result: dict[int, int] = {}
+
+    for key, value in aliases.items():
+        try:
+            result[int(key, 16)] = int(value, 16)
+        except ValueError as exc:
+            raise ValueError(f"Invalid alias '{key}': '{value}', expected e.g. '0xA0': '0x20'.") from exc
+
+    return result
+
+
 def load_config(path: Path) -> FontsConfig:
     """Load the font configuration.
 
@@ -156,7 +183,7 @@ def load_config(path: Path) -> FontsConfig:
         The configuration.
 
     Raises:
-        ValueError: The configuration contains an invalid exclude range.
+        ValueError: The configuration contains an invalid exclude range or alias.
     """
     data = json.loads(path.read_text(encoding="utf-8"))
     sources: dict[str, SourceConfig] = {}
@@ -169,6 +196,7 @@ def load_config(path: Path) -> FontsConfig:
             copyright=source["copyright"],
             license=source["license"],
             files=[SourceFile(item["path"], item["target"], item["sha256"]) for item in source["files"]],
+            repository=source.get("repository", source["url"]),
         )
 
     for font in data["fonts"]:
@@ -179,6 +207,7 @@ def load_config(path: Path) -> FontsConfig:
                 bdf=font["bdf"],
                 output=font["output"],
                 exclude=[_parse_exclude(item) for item in font.get("exclude", [])],
+                alias=_parse_alias(font.get("alias", {})),
             )
         )
 
@@ -269,14 +298,20 @@ def select_codepoints(font: BdfFont, excludes: list[tuple[int, int]]) -> list[in
     )
 
 
-def build_ranges(codepoints: list[int]) -> list[tuple[int, int, int]]:
+def build_ranges(codepoints: list[int], aliases: dict[int, int] | None = None) -> list[tuple[int, int, int]]:
     """Group sorted code points to ranges of consecutive code points.
+
+    Every alias becomes a range of its own with one code point, which refers to the glyph of its target.
 
     Args:
         codepoints: Sorted code points without duplicates.
+        aliases: Alias code point to target code point, the target must be in codepoints, the alias must not.
 
     Returns:
-        List of (first code point, count, index of the first glyph).
+        Sorted list of (first code point, count, index of the first glyph).
+
+    Raises:
+        ValueError: An alias has a glyph already or its target has no glyph.
     """
     ranges: list[tuple[int, int, int]] = []
 
@@ -287,7 +322,16 @@ def build_ranges(codepoints: list[int]) -> list[tuple[int, int, int]]:
         else:
             ranges.append((codepoint, 1, index))
 
-    return ranges
+    for alias, target in (aliases or {}).items():
+        if alias in codepoints:
+            raise ValueError(f"Alias U+{alias:04X} has a glyph already.")
+
+        if target not in codepoints:
+            raise ValueError(f"Alias U+{alias:04X}: target U+{target:04X} has no glyph.")
+
+        ranges.append((alias, 1, codepoints.index(target)))
+
+    return sorted(ranges)
 
 
 def pack_bitmap(glyph: BdfGlyph) -> bytes:
@@ -377,31 +421,50 @@ def _license_block(name: str, source: SourceConfig) -> str:
 
     Args:
         name: Font name.
+        source: Upstream of the BDF file, including the verbatim text of its license.
+
+    Returns:
+        The comment, which contains the attribution and the license text.
+    """
+    license_lines = [f" * {line}".rstrip() for line in _comment_text(source.license_text.strip()).splitlines()]
+    lines = [
+        f"/* {_comment_text(name)}: Unicode bitmap font, generated from a BDF file.",
+        " *",
+        f" * Do not edit. Regenerate with: {_REGENERATE_COMMAND}",
+        " *",
+        f" * Source:    {_comment_text(source.repository)}",
+        f" * Commit:    {_comment_text(source.commit)}",
+        f" * Copyright: {_comment_text(source.copyright)}",
+        ' * The BDF files carry the comment "CC-BY".',
+        " *",
+        " * The license of the source, verbatim:",
+        " *",
+        *license_lines,
+        " */",
+        "",
+    ]
+
+    return "\n".join(lines)
+
+
+def read_license(root: Path, source: SourceConfig) -> str:
+    """Read the committed license file of a source.
+
+    Args:
+        root: Folder, which the paths in the configuration are relative to.
         source: Upstream of the BDF file.
 
     Returns:
-        The comment, which contains the attribution.
+        Content of the file, whose path in the upstream is LICENSE.
+
+    Raises:
+        ValueError: The source has no LICENSE file.
     """
-    return f"""/* {_comment_text(name)}: Unicode bitmap font, generated from a BDF file.
- *
- * Do not edit. Regenerate with: {_REGENERATE_COMMAND}
- *
- * Source:    {_comment_text(source.url)}
- * Commit:    {_comment_text(source.commit)}
- * Copyright: {_comment_text(source.copyright)}
- * License:   {_comment_text(source.license)}
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of the font data and associated documentation files, to deal in it without
- * restriction, subject to the license of the source above. The above copyright
- * notice and the license shall be included in all copies or substantial
- * portions of it.
- *
- * THE FONT DATA IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
- */
-"""
+    for item in source.files:
+        if item.path == "LICENSE":
+            return (root / item.target).read_text(encoding="utf-8")
+
+    raise ValueError("The source has no file with the path 'LICENSE'.")
 
 
 def _render_tables(font: BdfFont, codepoints: list[int]) -> tuple[list[str], list[str], int]:
@@ -445,20 +508,23 @@ def _render_tables(font: BdfFont, codepoints: list[int]) -> tuple[list[str], lis
     return (bitmap_lines, glyph_lines, offset)
 
 
-def render_header(font: BdfFont, codepoints: list[int], name: str, source: SourceConfig) -> str:
+def render_header(
+    font: BdfFont, codepoints: list[int], name: str, source: SourceConfig, *, aliases: dict[int, int] | None = None
+) -> str:
     """Render the C++ header of a font.
 
     Args:
         font: The BDF font.
         codepoints: Sorted code points which shall be part of the font.
         name: C++ name of the font.
-        source: Upstream of the BDF file.
+        source: Upstream of the BDF file, including the verbatim text of its license.
+        aliases: Alias code point to target code point, see build_ranges.
 
     Returns:
         The header file content.
 
     Raises:
-        ValueError: The bitmap is too large, a value does not fit or there is no fallback glyph.
+        ValueError: The bitmap is too large, a value does not fit, there is no fallback glyph or an alias is invalid.
     """
     if len(codepoints) > _MAX_GLYPHS:
         raise ValueError(f"{name}: {len(codepoints)} glyphs, maximum is {_MAX_GLYPHS}.")
@@ -478,7 +544,7 @@ def render_header(font: BdfFont, codepoints: list[int], name: str, source: Sourc
     if bitmap_size > _MAX_BITMAP_SIZE:
         raise ValueError(f"{name}: bitmap has {bitmap_size} bytes, maximum is {_MAX_BITMAP_SIZE}.")
 
-    ranges = build_ranges(codepoints)
+    ranges = build_ranges(codepoints, aliases)
     range_lines = [f"    {{ 0x{first:X}, {count}, {index} }}," for first, count, index in ranges]
     guard = f"{name.upper()}_H"
 
@@ -577,7 +643,9 @@ def generate_font(root: Path, config: FontsConfig, font_config: FontConfig) -> s
 
     font = parse_bdf(root / font_config.bdf)
     codepoints = select_codepoints(font, font_config.exclude)
-    text = render_header(font, codepoints, font_config.name, config.sources[font_config.source])
+    source = config.sources[font_config.source]
+    source = dataclasses.replace(source, license_text=read_license(root, source))
+    text = render_header(font, codepoints, font_config.name, source, aliases=font_config.alias)
     output = root / font_config.output
 
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -585,7 +653,7 @@ def generate_font(root: Path, config: FontsConfig, font_config: FontConfig) -> s
 
     bitmap_size = sum(len(pack_bitmap(font.glyphs[cp])) for cp in codepoints)
     glyph_size = len(codepoints) * 8
-    range_size = len(build_ranges(codepoints)) * 8
+    range_size = len(build_ranges(codepoints, font_config.alias)) * 8
 
     return f"{font_config.name}: bitmap {bitmap_size} bytes, glyphs {glyph_size} bytes ({len(codepoints)}), ranges {range_size} bytes"
 
