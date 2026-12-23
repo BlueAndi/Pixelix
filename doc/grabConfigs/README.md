@@ -11,6 +11,7 @@
   - [Grodans Paradis AB outdoor temperature](#grodans-paradis-ab-outdoor-temperature)
 - [GrabViaRestPlugin examples](#grabviarestplugin-examples)
   - [Bitcoin price in US$](#bitcoin-price-in-us)
+  - [Nano price in US$](#nano-price-in-us)
   - [Github repository stargazers](#github-repository-stargazers)
   - [GitHub Copilot usage](#github-copilot-usage)
   - [NINA - Warnings](#nina---warnings)
@@ -143,6 +144,57 @@ No additional manipulation of the value shall take place.
 Example result: ```96145.315 $/BTC```
 
 Find the complete plugin configuration in [bitcoin.json](./rest/bitcoin.json).
+
+### Nano price in US$
+
+The Nano (XNO) price is retrieved from https://api.coingecko.com/api/v3/simple/price?ids=nano&vs_currencies=usd, which returns a JSON object. No API key is needed. Coinbase does not list Nano, so CoinGecko is used here.
+
+```json
+{
+    "nano": {
+        "usd": 0.220607
+    }
+}
+```
+
+The filter is used to identify the value of interest.
+
+```json
+    "filter": {
+        "nano": {
+            "usd": true
+        }
+    }
+```
+
+No icon is chosen to use the whole display just for the text.
+
+```json
+{
+    "iconFileName": ""
+}
+```
+
+The format specifies how the rate will be shown. The price is below one dollar, therefore three decimal places are shown.
+
+```json
+{
+    "format": "%.3f $/XNO"
+}
+```
+
+No additional manipulation of the value shall take place.
+
+```json
+{
+    "multiplier": 1,
+    "offset": 0
+}
+```
+
+Example result: ```0.221 $/XNO```
+
+Find the complete plugin configuration in [nano.json](./rest/nano.json).
 
 ### Github repository stargazers
 

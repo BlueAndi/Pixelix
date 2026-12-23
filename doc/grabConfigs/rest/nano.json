@@ -1,0 +1,13 @@
+{
+    "method": "GET",
+    "url": "https://api.coingecko.com/api/v3/simple/price?ids=nano&vs_currencies=usd",
+    "filter": {
+        "nano": {
+            "usd": true
+        }
+    },
+    "iconFileName": "",
+    "format": "%.3f $/XNO",
+    "multiplier": 1,
+    "offset": 0
+}
