@@ -224,6 +224,8 @@ void TlsServerContext::release()
  */
 static void copyPem(const uint8_t* pem, size_t length, std::vector<uint8_t>& buffer)
 {
+    /* Reserve first, so no unzeroized copy of the key is left after a reallocation. */
+    buffer.reserve(length + 1U);
     buffer.assign(pem, pem + length);
 
     if (0U != buffer.back())

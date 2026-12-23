@@ -130,7 +130,8 @@ TlsResult TlsSession::handshake()
         }
         else
         {
-            result = mapError(ret);
+            m_wantsWrite = false;
+            result       = mapError(ret);
         }
     }
 
@@ -155,9 +156,9 @@ TlsResult TlsSession::read(uint8_t* buffer, size_t size, size_t& received)
 
             if (0 < ret)
             {
-                received     = static_cast<size_t>(ret);
-                m_wantsWrite = false;
-                result       = TLS_RESULT_OK;
+                /* A pending write is not affected by a read, therefore m_wantsWrite stays as it is. */
+                received = static_cast<size_t>(ret);
+                result   = TLS_RESULT_OK;
             }
             else if (0 == ret)
             {
@@ -198,7 +199,8 @@ TlsResult TlsSession::write(const uint8_t* buffer, size_t size, size_t& written)
             }
             else
             {
-                result = mapError(ret);
+                m_wantsWrite = false;
+                result       = mapError(ret);
             }
         }
     }
@@ -288,8 +290,6 @@ int TlsSession::receiveCallback(void* ctx, unsigned char* buf, size_t len)
 TlsResult TlsSession::mapError(int ret)
 {
     TlsResult result = TLS_RESULT_ERROR;
-
-    m_wantsWrite     = false;
 
     if (MBEDTLS_ERR_SSL_WANT_READ == ret)
     {

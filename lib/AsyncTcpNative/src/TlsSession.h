@@ -199,7 +199,8 @@ private:
     static int receiveCallback(void* ctx, unsigned char* buf, size_t len);
 
     /**
-     * Map a mbedTLS result code to the session result and update the write state.
+     * Map a mbedTLS result code to the session result. A WANT_WRITE sets the write state,
+     * clearing it is up to the caller, because a read must not clear a pending write.
      *
      * @param[in] ret   The mbedTLS result code of a negative value.
      *

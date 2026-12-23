@@ -72,7 +72,8 @@ enum ClientMode
     CLIENT_MODE_HANDSHAKE_ONLY = 0, /**< Handshake, then wait until the server is done. */
     CLIENT_MODE_ECHO,               /**< Handshake, send data and expect it back. */
     CLIENT_MODE_CLOSE_NOTIFY,       /**< Handshake, then send close_notify. */
-    CLIENT_MODE_PLAIN               /**< No handshake, send plain text. */
+    CLIENT_MODE_PLAIN,              /**< No handshake, send plain text. */
+    CLIENT_MODE_STALL               /**< Handshake, don't read until drain is set, then read until done. */
 };
 
 /** Result of the test client. */
@@ -82,6 +83,7 @@ struct ClientResult
     std::atomic<int>  version;      /**< Negotiated TLS version number. */
     std::atomic<bool> isEchoOk;     /**< Echoed data equals the sent data. */
     std::atomic<bool> isDone;       /**< The server side finished, the client may leave. */
+    std::atomic<bool> drain;        /**< The stalled client shall read now. */
 
     /**
      * Constructs the result.
@@ -90,7 +92,8 @@ struct ClientResult
         handshakeRet(-1),
         version(0),
         isEchoOk(false),
-        isDone(false)
+        isDone(false),
+        drain(false)
     {
     }
 };
@@ -105,6 +108,7 @@ static void testEchoRoundTrip(void);
 static void testPeerCloseNotify(void);
 static void testPlainBytesFailHandshake(void);
 static void testInitFailsOnGarbagePem(void);
+static void testWantsWriteSurvivesRead(void);
 
 /******************************************************************************
  * Local Variables
@@ -155,6 +159,7 @@ extern int main(int argc, char** argv)
     RUN_TEST(testPeerCloseNotify);
     RUN_TEST(testPlainBytesFailHandshake);
     RUN_TEST(testInitFailsOnGarbagePem);
+    RUN_TEST(testWantsWriteSurvivesRead);
 
     return UNITY_END();
 }
@@ -267,6 +272,28 @@ static void clientAfterHandshake(mbedtls_ssl_context& ssl, ClientMode mode, Clie
     else if (CLIENT_MODE_CLOSE_NOTIFY == mode)
     {
         (void)mbedtls_ssl_close_notify(&ssl);
+    }
+    else if (CLIENT_MODE_STALL == mode)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(TEST_TIMEOUT);
+        int        ret      = 0;
+
+        while ((false == result.drain) && (std::chrono::steady_clock::now() < deadline))
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+
+        while ((0 <= ret) && (false == result.isDone) && (std::chrono::steady_clock::now() < deadline))
+        {
+            unsigned char buffer[2048U];
+
+            ret = mbedtls_ssl_read(&ssl, buffer, sizeof(buffer));
+
+            if (MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET == ret)
+            {
+                ret = 0;
+            }
+        }
     }
     else
     {
@@ -717,4 +744,62 @@ static void testInitFailsOnGarbagePem(void)
     TEST_ASSERT_FALSE(context.isReady());
     TEST_ASSERT_FALSE(context.init(reinterpret_cast<const uint8_t*>(garbage), strlen(garbage), reinterpret_cast<const uint8_t*>(garbage), strlen(garbage), nullptr));
     TEST_ASSERT_FALSE(context.isReady());
+}
+
+/**
+ * Test that a read doesn't drop a pending write from wantsWrite().
+ */
+static void testWantsWriteSurvivesRead(void)
+{
+    TlsServerContext     context;
+    TlsSession           session;
+    Loopback             loopback(CLIENT_MODE_STALL, false);
+    std::vector<uint8_t> chunk(4096U, 0x5AU);
+    size_t               written  = 0U;
+    size_t               total    = 0U;
+    TlsResult            result   = TLS_RESULT_OK;
+    const auto           deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(TEST_TIMEOUT);
+    int                  sndBuf   = 4096;
+
+    (void)setsockopt(loopback.getSocket(), SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&sndBuf), sizeof(sndBuf));
+
+    initContext(context);
+    TEST_ASSERT_TRUE(session.init(context, static_cast<int>(loopback.getSocket())));
+    TEST_ASSERT_EQUAL(TLS_RESULT_OK, driveHandshake(session));
+
+    /* The client doesn't read, therefore the socket becomes full. */
+    while ((TLS_RESULT_OK == result) && (total < (512U * 1024U * 1024U)) && (std::chrono::steady_clock::now() < deadline))
+    {
+        result  = session.write(chunk.data(), chunk.size(), written);
+        total  += written;
+    }
+
+    TEST_ASSERT_EQUAL(TLS_RESULT_WANT_IO, result);
+    TEST_ASSERT_TRUE(session.wantsWrite());
+
+    /* The peer sends nothing, a read must not touch the pending write. */
+    {
+        uint8_t buffer[16U];
+        size_t  received = 0U;
+
+        TEST_ASSERT_EQUAL(TLS_RESULT_WANT_IO, session.read(buffer, sizeof(buffer), received));
+        TEST_ASSERT_TRUE(session.wantsWrite());
+    }
+
+    /* Let the client drain, the same write completes. */
+    loopback.getResult().drain = true;
+    result                     = TLS_RESULT_WANT_IO;
+
+    while ((TLS_RESULT_WANT_IO == result) && (std::chrono::steady_clock::now() < deadline))
+    {
+        result = session.write(chunk.data(), chunk.size(), written);
+
+        if (TLS_RESULT_WANT_IO == result)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+
+    TEST_ASSERT_EQUAL(TLS_RESULT_OK, result);
+    TEST_ASSERT_FALSE(session.wantsWrite());
 }
