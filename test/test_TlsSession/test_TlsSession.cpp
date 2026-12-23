@@ -315,6 +315,20 @@ static void setBlocking(SocketCompat::Socket sock)
 #else  /* _WIN32 */
     (void)fcntl(sock, F_SETFL, fcntl(sock, F_GETFL, 0) & ~O_NONBLOCK);
 #endif /* _WIN32 */
+
+    /* Bound every blocking receive, so a client can never hang the test. */
+#ifdef _WIN32
+    const DWORD timeout = static_cast<DWORD>(TEST_TIMEOUT);
+
+    (void)setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+#else  /* _WIN32 */
+    struct timeval timeout;
+
+    timeout.tv_sec  = static_cast<time_t>(TEST_TIMEOUT / 1000U);
+    timeout.tv_usec = 0;
+
+    (void)setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+#endif /* _WIN32 */
 }
 
 /**
@@ -482,6 +496,10 @@ public:
     ~Loopback()
     {
         m_result.isDone = true;
+
+        /* Close the server side first, so a blocked client receive returns. */
+        SocketCompat::closeSocket(m_serverSock);
+        m_serverSock = SocketCompat::INVALID_SOCKET_HANDLE;
 
         if (true == m_client.joinable())
         {
