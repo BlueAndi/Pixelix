@@ -59,6 +59,9 @@ static void testRedirectUrlIpv6(void);
 static void testRedirectUrlEmptyHost(void);
 static void testEncodePath(void);
 static void testEncodeQueryComponent(void);
+static void testRedirectUrlRejectsInvalidHost(void);
+static void testRedirectUrlWithoutLeadingSlash(void);
+static void testRedirectStatusCode(void);
 
 /******************************************************************************
  * Local Variables
@@ -99,6 +102,9 @@ extern int main(int argc, char** argv)
     RUN_TEST(testRedirectUrlEmptyHost);
     RUN_TEST(testEncodePath);
     RUN_TEST(testEncodeQueryComponent);
+    RUN_TEST(testRedirectUrlRejectsInvalidHost);
+    RUN_TEST(testRedirectUrlWithoutLeadingSlash);
+    RUN_TEST(testRedirectStatusCode);
 
     return UNITY_END();
 }
@@ -180,4 +186,43 @@ static void testEncodeQueryComponent(void)
 {
     TEST_ASSERT_EQUAL_STRING("x1", HttpsRedirect::encodeQueryComponent("x1").c_str());
     TEST_ASSERT_EQUAL_STRING("a%26b%3Dc%2F%25%C3%A4", HttpsRedirect::encodeQueryComponent("a&b=c/%\xC3\xA4").c_str());
+}
+
+/**
+ * A host header, which would change the meaning of the URL or the header,
+ * results in no URL.
+ */
+static void testRedirectUrlRejectsInvalidHost(void)
+{
+    TEST_ASSERT_EQUAL_STRING("", HttpsRedirect::buildUrl("evil\r\nSet-Cookie: x=1", 443U, "/").c_str());
+    TEST_ASSERT_EQUAL_STRING("", HttpsRedirect::buildUrl("evil\n", 443U, "/").c_str());
+    TEST_ASSERT_EQUAL_STRING("", HttpsRedirect::buildUrl("user@evil.com", 443U, "/").c_str());
+    TEST_ASSERT_EQUAL_STRING("", HttpsRedirect::buildUrl("evil.com/path", 443U, "/").c_str());
+    TEST_ASSERT_EQUAL_STRING("", HttpsRedirect::buildUrl("evil.com\\path", 443U, "/").c_str());
+    TEST_ASSERT_EQUAL_STRING("", HttpsRedirect::buildUrl("[::1", 443U, "/").c_str());
+    TEST_ASSERT_EQUAL_STRING("", HttpsRedirect::buildUrl("caf\xC3\xA9.local", 443U, "/").c_str());
+    TEST_ASSERT_EQUAL_STRING("", HttpsRedirect::buildUrl("my host", 443U, "/").c_str());
+    TEST_ASSERT_EQUAL_STRING("", HttpsRedirect::buildUrl(":8080", 443U, "/").c_str());
+    TEST_ASSERT_EQUAL_STRING("https://[::1]:8443/", HttpsRedirect::buildUrl("[::1]:8080", 8443U, "/").c_str());
+}
+
+/**
+ * A path without leading slash is replaced by the root path.
+ */
+static void testRedirectUrlWithoutLeadingSlash(void)
+{
+    TEST_ASSERT_EQUAL_STRING("https://pixelix/", HttpsRedirect::buildUrl("pixelix", 443U, "").c_str());
+    TEST_ASSERT_EQUAL_STRING("https://pixelix/", HttpsRedirect::buildUrl("pixelix", 443U, "display.html").c_str());
+    /* A path with double slash stays a path on the same host. */
+    TEST_ASSERT_EQUAL_STRING("https://pixelix//evil.com/", HttpsRedirect::buildUrl("pixelix", 443U, "//evil.com/").c_str());
+}
+
+/**
+ * A GET or HEAD request is redirected with 301, every other method with 308,
+ * which keeps the method and the body.
+ */
+static void testRedirectStatusCode(void)
+{
+    TEST_ASSERT_EQUAL_UINT16(301U, HttpsRedirect::getStatusCode(true));
+    TEST_ASSERT_EQUAL_UINT16(308U, HttpsRedirect::getStatusCode(false));
 }

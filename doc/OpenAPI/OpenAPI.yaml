@@ -2248,6 +2248,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Fs"
+        "403":
+          description: Access denied, the path is protected (e.g. the TLS directory /tls)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "500":
           $ref: "#/components/responses/InternalServerError"
       security:
@@ -2293,6 +2299,12 @@ paths:
             text/*:
               schema:
                 type: string
+        "403":
+          description: Access denied, the path is protected (e.g. the TLS directory /tls)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "404":
           description: File not found
           content:
@@ -2321,6 +2333,12 @@ paths:
                 $ref: "#/components/schemas/Ok"
         "400":
           description: Upload aborted, e.g. invalid path (not absolute or directory traversal) or the file could not be created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Access denied, the path is protected (e.g. the TLS directory /tls)
           content:
             application/json:
               schema:
@@ -2360,6 +2378,12 @@ paths:
                 $ref: "#/components/schemas/Ok"
         "400":
           description: Invalid path (directory traversal) or wildcard in the directory part
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Access denied, the path is protected (e.g. the TLS directory /tls)
           content:
             application/json:
               schema:

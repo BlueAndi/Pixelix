@@ -77,6 +77,14 @@
 namespace fs
 {
 
+#ifdef _WIN32
+/** The host is Windows, which has additional path rules, see isSafePath(). */
+static const bool IS_WINDOWS_HOST = true;
+#else
+/** The host is not Windows, see isSafePath(). */
+static const bool IS_WINDOWS_HOST = false;
+#endif
+
 enum SeekMode
 {
     SeekSet = 0,
@@ -98,6 +106,22 @@ enum SeekMode
  * @return File open mode, which opens the file in binary mode.
  */
 std::string toBinaryMode(const char* mode);
+
+/**
+ * Is the path safe to be mapped below the root path of the filesystem?
+ *
+ * The target paths come from remote requests (URL, REST API) too. The host
+ * operating system resolves the parent directory, therefore such a path could
+ * leave the root path. Rejected is the path component "..". On a Windows host
+ * also backslashes, colons (drive or stream) and components with a trailing
+ * dot or space (except "."), because Windows removes or resolves them.
+ *
+ * @param[in] path          Path, as the target would use it. May be nullptr.
+ * @param[in] isWindowsHost Apply the additional rules of a Windows host.
+ *
+ * @return If safe, it will return true otherwise false.
+ */
+bool isSafePath(const char* path, bool isWindowsHost);
 
 class File
 {
@@ -329,20 +353,25 @@ private:
      *
      * @param[in] path  Path of the file, like the target uses it.
      *
-     * @return Path on the host
+     * @return Path on the host. Empty if the path is not safe, see isSafePath().
      */
     std::string toHostPath(const std::string& path) const
     {
-        std::string hostPath = m_rootPath;
+        std::string hostPath;
 
-        /* Avoid a double separator, because the target paths start with one. */
-        if ((false == path.empty()) &&
-            ('/' != path[0]))
+        if (true == isSafePath(path.c_str(), IS_WINDOWS_HOST))
         {
-            hostPath += "/";
-        }
+            hostPath = m_rootPath;
 
-        hostPath += path;
+            /* Avoid a double separator, because the target paths start with one. */
+            if ((false == path.empty()) &&
+                ('/' != path[0]))
+            {
+                hostPath += "/";
+            }
+
+            hostPath += path;
+        }
 
         return hostPath;
     }
@@ -566,9 +595,12 @@ private:
     /**
      * Build the full path by considering the root path.
      *
+     * A path, which is not safe (see isSafePath()), results in an empty
+     * path. Every operation on it fails, like on a missing file.
+     *
      * @param[in] path  Path, as the target would use it. May be nullptr.
      *
-     * @return Full path
+     * @return Full path or an empty path
      */
     std::string buildPath(const char* path) const
     {
@@ -577,6 +609,11 @@ private:
         if (nullptr == path)
         {
             /* Guard: invalid path. */
+        }
+        else if (false == isSafePath(path, IS_WINDOWS_HOST))
+        {
+            /* The path would leave the root path. */
+            fullPath.clear();
         }
         else
         {

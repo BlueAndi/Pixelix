@@ -16,6 +16,8 @@
     }, {
         "name": "HalInterface"
     }, {
+        "name": "Utilities"
+    }, {
         "name": "YAGfx"
     }],
     "frameworks": "*",

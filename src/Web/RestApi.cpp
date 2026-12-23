@@ -56,6 +56,7 @@
 #include <SettingsService.h>
 #include <FileUtil.h>
 #include <MemUtil.h>
+#include <ProtectedPath.h>
 #include <PsramJsonDocument.hpp>
 #include <esp_core_dump.h>
 #include <esp_partition.h>
@@ -137,11 +138,17 @@ static void                         handleHomeAssistantAutomaticDiscoveryStatus(
 static void                         handleCoredump(AsyncWebServerRequest* request);
 static void                         handleCoredumpDownload(AsyncWebServerRequest* request);
 static bool                         isPathSafe(const String& path);
-static void                         markUploadAborted(AsyncWebServerRequest* request);
+static void                         markUploadAborted(AsyncWebServerRequest* request, uint8_t reason);
 
 /******************************************************************************
  * Local Variables
  *****************************************************************************/
+
+/** Upload abort reason: the upload failed. */
+static const uint8_t UPLOAD_ABORT_FAILED    = 1U;
+
+/** Upload abort reason: the path is protected, see ProtectedPath. */
+static const uint8_t UPLOAD_ABORT_FORBIDDEN = 2U;
 
 /**
  * Web login user, which the authentication of the routes uses. The upload
@@ -1381,8 +1388,13 @@ static void getFiles(File& dir, JsonArray& files, uint32_t& preCount, uint32_t& 
 
     while ((true == fd) && (0U < count))
     {
+        /* A protected path is hidden, it is neither listed nor counted. */
+        if (true == ProtectedPath::isProtected(fd.path()))
+        {
+            /* Skipped. */
+        }
         /* Skip the first number of files. */
-        if (0U < preCount)
+        else if (0U < preCount)
         {
             /* One file/directory skipped. */
             --preCount;
@@ -1463,6 +1475,11 @@ static void handleFilesystem(AsyncWebServerRequest* request)
         RestUtil::prepareRspErrorHttpMethodNotSupported(jsonDoc);
         httpStatusCode = HttpStatus::STATUS_CODE_NOT_FOUND;
     }
+    else if (true == ProtectedPath::isProtected(request->arg("dir").c_str()))
+    {
+        RestUtil::prepareRspError(jsonDoc, "Access denied.");
+        httpStatusCode = HttpStatus::STATUS_CODE_FORBIDDEN;
+    }
     else
     {
         const String&  path              = request->arg("dir");
@@ -1530,6 +1547,12 @@ static void handleFileGet(AsyncWebServerRequest* request)
         RestUtil::prepareRspErrorHttpMethodNotSupported(jsonDoc);
 
         RestUtil::sendJsonRsp(request, jsonDoc, HttpStatus::STATUS_CODE_NOT_FOUND);
+    }
+    else if (true == ProtectedPath::isProtected(request->arg("path").c_str()))
+    {
+        RestUtil::prepareRspError(jsonDoc, "Access denied.");
+
+        RestUtil::sendJsonRsp(request, jsonDoc, HttpStatus::STATUS_CODE_FORBIDDEN);
     }
     else
     {
@@ -1616,8 +1639,16 @@ static void handleFilePost(AsyncWebServerRequest* request)
     /* The upload handler marks an aborted upload in the temporary object. */
     else if (nullptr != request->_tempObject)
     {
-        RestUtil::prepareRspError(jsonDoc, "Upload aborted.");
-        httpStatusCode = HttpStatus::STATUS_CODE_BAD_REQUEST;
+        if (UPLOAD_ABORT_FORBIDDEN == *static_cast<const uint8_t*>(request->_tempObject))
+        {
+            RestUtil::prepareRspError(jsonDoc, "Access denied.");
+            httpStatusCode = HttpStatus::STATUS_CODE_FORBIDDEN;
+        }
+        else
+        {
+            RestUtil::prepareRspError(jsonDoc, "Upload aborted.");
+            httpStatusCode = HttpStatus::STATUS_CODE_BAD_REQUEST;
+        }
     }
     else
     {
@@ -1670,6 +1701,12 @@ static void uploadHandler(AsyncWebServerRequest* request, const String& filename
             LOG_WARNING("Upload of %s rejected, invalid path.", filename.c_str());
             isError = true;
         }
+        /* The private key of the web server must never be replaced remotely. */
+        else if (true == ProtectedPath::isProtected(filename.c_str()))
+        {
+            LOG_WARNING("Upload of %s rejected, protected path.", filename.c_str());
+            markUploadAborted(request, UPLOAD_ABORT_FORBIDDEN);
+        }
         /* Create directories if not exist. */
         else if (false == FileUtil::createDirectories(filename))
         {
@@ -1692,7 +1729,7 @@ static void uploadHandler(AsyncWebServerRequest* request, const String& filename
         if (true == isError)
         {
             LOG_INFO("File %s upload aborted.", filename.c_str());
-            markUploadAborted(request);
+            markUploadAborted(request, UPLOAD_ABORT_FAILED);
         }
     }
 
@@ -1707,7 +1744,7 @@ static void uploadHandler(AsyncWebServerRequest* request, const String& filename
             request->_tempFile.close();
             (void)FILESYSTEM.remove(filename);
 
-            markUploadAborted(request);
+            markUploadAborted(request, UPLOAD_ABORT_FAILED);
         }
         else if (true == final)
         {
@@ -1729,8 +1766,9 @@ static void uploadHandler(AsyncWebServerRequest* request, const String& filename
  * allocated, the request is aborted, otherwise it would be answered as success.
  *
  * @param[in] request   HTTP request
+ * @param[in] reason    Abort reason, see UPLOAD_ABORT_FAILED and UPLOAD_ABORT_FORBIDDEN.
  */
-static void markUploadAborted(AsyncWebServerRequest* request)
+static void markUploadAborted(AsyncWebServerRequest* request, uint8_t reason)
 {
     if (nullptr == request->_tempObject)
     {
@@ -1741,6 +1779,10 @@ static void markUploadAborted(AsyncWebServerRequest* request)
         {
             LOG_ERROR("Out of memory for the upload abort mark, request aborted.");
             request->abort();
+        }
+        else
+        {
+            *static_cast<uint8_t*>(request->_tempObject) = reason;
         }
     }
 }
@@ -1784,8 +1826,12 @@ static void handleFileDelete(AsyncWebServerRequest* request)
         {
             RestUtil::prepareRspError(jsonDoc, "Invalid path: directory traversal not allowed.");
             httpStatusCode = HttpStatus::STATUS_CODE_BAD_REQUEST;
-
-            RestUtil::sendJsonRsp(request, jsonDoc, httpStatusCode);
+        }
+        else if ((true == ProtectedPath::isProtected(path.c_str())) ||
+                 (true == ProtectedPath::isProtected(dir.c_str())))
+        {
+            RestUtil::prepareRspError(jsonDoc, "Access denied.");
+            httpStatusCode = HttpStatus::STATUS_CODE_FORBIDDEN;
         }
         else
         {
@@ -1865,7 +1911,9 @@ static void handleFileDelete(AsyncWebServerRequest* request)
 
                             file.close();
 
-                            if (true == match)
+                            /* A protected file is never removed by a wildcard. */
+                            if ((true == match) &&
+                                (false == ProtectedPath::isProtected(fullPath.c_str())))
                             {
                                 LOG_DEBUG("Remove file \"%s\".", fullPath.c_str());
 

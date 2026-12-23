@@ -39,6 +39,7 @@
 #include "Version.h"
 #include "DisplayMgr.h"
 #include "RestApi.h"
+#include "HttpStatus.h"
 #include "PluginList.h"
 #include "Services.h"
 #include "WiFiUtil.h"
@@ -91,6 +92,7 @@ struct HtmlPageRoute
 
 static String tmplPageProcessor(const String& var);
 static void   htmlPage(AsyncWebServerRequest* request);
+static void   pageFile(AsyncWebServerRequest* request);
 static bool   isNotSourceMapRequest(AsyncWebServerRequest* request);
 
 namespace tmpl
@@ -257,21 +259,7 @@ void Pages::init(AsyncWebServer& srv)
 
         (void)srv.on(uri.c_str(),
                      HTTP_GET,
-                     [](AsyncWebServerRequest* request) {
-                         if (nullptr == request)
-                         {
-                             return;
-                         }
-
-                         if (0U != request->url().endsWith(".html"))
-                         {
-                             request->send(FILESYSTEM, request->url(), "text/html", false, tmplPageProcessor);
-                         }
-                         else
-                         {
-                             request->send(FILESYSTEM, request->url());
-                         }
-                     })
+                     pageFile)
             .setAuthentication(webLoginUser.c_str(), webLoginPassword.c_str());
 
         ++idx;
@@ -286,21 +274,7 @@ void Pages::init(AsyncWebServer& srv)
 
         (void)srv.on(uri.c_str(),
                      HTTP_GET,
-                     [](AsyncWebServerRequest* request) {
-                         if (nullptr == request)
-                         {
-                             return;
-                         }
-
-                         if (0U != request->url().endsWith(".html"))
-                         {
-                             request->send(FILESYSTEM, request->url(), "text/html", false, tmplPageProcessor);
-                         }
-                         else
-                         {
-                             request->send(FILESYSTEM, request->url());
-                         }
-                     })
+                     pageFile)
             .setAuthentication(webLoginUser.c_str(), webLoginPassword.c_str());
 
         ++idx;
@@ -316,7 +290,18 @@ void Pages::error(AsyncWebServerRequest* request)
 
     LOG_INFO("Invalid web request: %s", request->url().c_str());
 
-    request->send(FILESYSTEM, "/error.html", "text/html", false, tmplPageProcessor);
+    AsyncWebServerResponse* response = request->beginResponse(FILESYSTEM, "/error.html", "text/html", false, tmplPageProcessor);
+
+    if (nullptr == response)
+    {
+        request->send(HttpStatus::STATUS_CODE_NOT_FOUND, "text/plain", "Not Found");
+    }
+    else
+    {
+        /* The error page is shown, but the status tells the client that the page doesn't exist. */
+        response->setCode(HttpStatus::STATUS_CODE_NOT_FOUND);
+        request->send(response);
+    }
 }
 
 /******************************************************************************
@@ -369,6 +354,39 @@ static void htmlPage(AsyncWebServerRequest* request)
     }
 
     request->send(FILESYSTEM, request->url(), "text/html", false, tmplPageProcessor);
+}
+
+/**
+ * File of a plugin or service page. A HTML file is sent with the template page
+ * processor applied. A missing file (or a path, which the filesystem rejects)
+ * is answered with the error page.
+ *
+ * @param[in] request   HTTP request
+ */
+static void pageFile(AsyncWebServerRequest* request)
+{
+    if (nullptr != request)
+    {
+        AsyncWebServerResponse* response = nullptr;
+
+        if (true == request->url().endsWith(".html"))
+        {
+            response = request->beginResponse(FILESYSTEM, request->url(), "text/html", false, tmplPageProcessor);
+        }
+        else
+        {
+            response = request->beginResponse(FILESYSTEM, request->url(), String());
+        }
+
+        if (nullptr == response)
+        {
+            Pages::error(request);
+        }
+        else
+        {
+            request->send(response);
+        }
+    }
 }
 
 /**

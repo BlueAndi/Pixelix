@@ -42,6 +42,7 @@
 
 #include <Logging.h>
 #include <Util.h>
+#include <ProtectedPath.h>
 #include <SettingsService.h>
 #include <PsramJsonDocument.hpp>
 #include <Json.hpp>
@@ -536,6 +537,11 @@ void RestApiTopicHandler::startUpload(AsyncWebServerRequest* request, const Stri
         else if (UPLOAD_FULL_PATH_SIZE <= fullPath.length())
         {
             LOG_WARNING("Upload of %s aborted. Path too long.", filename.c_str());
+        }
+        /* The plugin derives the path from the client filename, it must never reach a protected path. */
+        else if (true == ProtectedPath::isProtected(fullPath.c_str()))
+        {
+            LOG_WARNING("Upload of %s aborted. Protected path.", filename.c_str());
         }
         else
         {

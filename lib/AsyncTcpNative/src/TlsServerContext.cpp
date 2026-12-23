@@ -171,6 +171,12 @@ int TlsServerContext::setup(const uint8_t* cert, size_t certLen, const uint8_t* 
         ret                      = mbedtls_pk_parse_key(&m_key, key, keyLen, reinterpret_cast<const unsigned char*>(password), passwordLen, mbedtls_ctr_drbg_random, &m_drbg);
     }
 
+    /* A certificate of another key would let every handshake fail. */
+    if (0 == ret)
+    {
+        ret = mbedtls_pk_check_pair(&m_cert.pk, &m_key, mbedtls_ctr_drbg_random, &m_drbg);
+    }
+
     if (0 == ret)
     {
         ret = mbedtls_ssl_config_defaults(&m_config, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);

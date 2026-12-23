@@ -181,6 +181,8 @@ def test_supervisor_sources_exclude_arduino_units() -> None:
     for core in core_units + ("MemWatchPolicy.cpp", "UploadStager.cpp") + job_units:
         assert core in names
     assert "LinuxFileOps.cpp" in names
+    assert "ProtectedPath.cpp" in names
+    assert "FileUtil.cpp" not in names
     assert "NetConfigText.cpp" not in names
     assert "Board.cpp" not in names
     assert "DisplayDrv.cpp" not in names
@@ -198,6 +200,7 @@ def test_supervisor_dependencies_contain_only_used_hal_headers() -> None:
 
     assert any(path.endswith("lib/HalTc002/src/LinuxFileOps.h") for path in paths)
     assert any(path.endswith("lib/HalTc002/src/LinuxFileOps.cpp") for path in paths)
+    assert any(path.endswith("lib/Utilities/src/ProtectedPath.h") for path in paths)
     assert not any(path.endswith("lib/HalTc002/src/Board.h") for path in paths)
 
 

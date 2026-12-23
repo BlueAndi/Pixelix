@@ -72,7 +72,8 @@ available at https://localhost:8443 and http://localhost:8080 redirects to it.
 At the first start a self-signed certificate is generated and stored in
 `data/tls/` (below the working directory of the application, for a build from
 source `.pio/build/<environment>/fs/data/tls/`); the browser warns about it once.
-Delete the folder to get a new certificate.
+The REST API does not give access to this folder, delete it in the filesystem of
+the host to get a new certificate.
 
 For development boards, the release asset
 `Pixelix-<version>-usb-flash-packages.zip` contains the firmware images. They

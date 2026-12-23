@@ -39,6 +39,7 @@
 #include "FileSystem.h"
 
 #include <Logging.h>
+#include <ProtectedPath.h>
 #include <MqttService.h>
 #include <mbedtls/base64.h>
 #include <Json.hpp>
@@ -413,6 +414,11 @@ void MqttApiTopicHandler::write(const String& deviceId, const String& entityId, 
                 (false == uploadReqFunc(topic, jsonFileName.as<String>(), dstFullPath)))
             {
                 LOG_WARNING("Upload not supported  by %s.", entityId.c_str());
+            }
+            /* The plugin derives the path from the client filename, it must never reach a protected path. */
+            else if (true == ProtectedPath::isProtected(dstFullPath.c_str()))
+            {
+                LOG_WARNING("Upload to %s rejected, protected path.", dstFullPath.c_str());
             }
             else
             {

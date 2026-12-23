@@ -113,6 +113,7 @@ static void testEchoRoundTrip(void);
 static void testPeerCloseNotify(void);
 static void testPlainBytesFailHandshake(void);
 static void testInitFailsOnGarbagePem(void);
+static void testInitFailsOnMismatchedPair(void);
 static void testWantsWriteSurvivesRead(void);
 static void testFlushSendsPendingOutput(void);
 static void testWriteAfterPendingOutput(void);
@@ -166,6 +167,7 @@ extern int main(int argc, char** argv)
     RUN_TEST(testPeerCloseNotify);
     RUN_TEST(testPlainBytesFailHandshake);
     RUN_TEST(testInitFailsOnGarbagePem);
+    RUN_TEST(testInitFailsOnMismatchedPair);
     RUN_TEST(testWantsWriteSurvivesRead);
     RUN_TEST(testFlushSendsPendingOutput);
     RUN_TEST(testWriteAfterPendingOutput);
@@ -783,6 +785,29 @@ static void testInitFailsOnGarbagePem(void)
     TEST_ASSERT_FALSE(context.isReady());
     TEST_ASSERT_FALSE(context.init(reinterpret_cast<const uint8_t*>(garbage), strlen(garbage), reinterpret_cast<const uint8_t*>(garbage), strlen(garbage), nullptr));
     TEST_ASSERT_FALSE(context.isReady());
+}
+
+/**
+ * Test that the context rejects a certificate, whose public key doesn't
+ * belong to the private key.
+ */
+static void testInitFailsOnMismatchedPair(void)
+{
+    TlsServerContext context;
+    String           certPemA;
+    String           keyPemA;
+    String           certPemB;
+    String           keyPemB;
+
+    TEST_ASSERT_TRUE(TlsCertGenerator::generate("pixelix-a", certPemA, keyPemA));
+    TEST_ASSERT_TRUE(TlsCertGenerator::generate("pixelix-b", certPemB, keyPemB));
+
+    TEST_ASSERT_FALSE(context.init(reinterpret_cast<const uint8_t*>(certPemA.c_str()), certPemA.length(), reinterpret_cast<const uint8_t*>(keyPemB.c_str()), keyPemB.length(), nullptr));
+    TEST_ASSERT_FALSE(context.isReady());
+
+    /* The matching pair is still accepted. */
+    TEST_ASSERT_TRUE(context.init(reinterpret_cast<const uint8_t*>(certPemB.c_str()), certPemB.length(), reinterpret_cast<const uint8_t*>(keyPemB.c_str()), keyPemB.length(), nullptr));
+    TEST_ASSERT_TRUE(context.isReady());
 }
 
 /**

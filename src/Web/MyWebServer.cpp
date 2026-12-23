@@ -68,6 +68,7 @@ static AsyncWebServer& getPageServer();
 
 #if (0 != CONFIG_WEB_HTTPS)
 static void redirectToHttps(AsyncWebServerRequest* request);
+static void answerHttpsUnavailable(AsyncWebServerRequest* request);
 #endif /* (0 != CONFIG_WEB_HTTPS) */
 
 /******************************************************************************
@@ -183,6 +184,17 @@ void MyWebServer::begin()
     {
         gHttpsServer.onSslFileRequest(WebTlsCredentials::loadFile, nullptr);
         gHttpsServer.beginSecure(WebConfig::TLS_CERT_FILE, WebConfig::TLS_KEY_FILE, nullptr);
+
+        /* A redirect to a HTTPS server, which doesn't listen (e.g. port in use),
+         * would make the web interface unreachable. The web pages are registered
+         * on the HTTPS server, therefore the HTTP server can only tell it. A
+         * restart tries it again.
+         */
+        if (LISTEN != gHttpsServer.state())
+        {
+            LOG_ERROR("HTTPS server not listening on port %u, HTTP answers 503.", WebConfig::WEBSERVER_HTTPS_PORT);
+            gHttpServer.onNotFound(answerHttpsUnavailable);
+        }
     }
 #endif /* (0 != CONFIG_WEB_HTTPS) */
 
@@ -364,7 +376,9 @@ static void redirectToHttps(AsyncWebServerRequest* request)
         }
         else
         {
-            AsyncWebServerResponse* response = request->beginResponse(HttpStatus::STATUS_CODE_MOVED_PERMANENTLY);
+            /* Keep the method and the body of a request, which is not GET or HEAD. */
+            bool                    isGetOrHead = (HTTP_GET == request->method()) || (HTTP_HEAD == request->method());
+            AsyncWebServerResponse* response    = request->beginResponse(HttpsRedirect::getStatusCode(isGetOrHead));
 
             if (nullptr == response)
             {
@@ -376,6 +390,20 @@ static void redirectToHttps(AsyncWebServerRequest* request)
                 request->send(response);
             }
         }
+    }
+}
+
+/**
+ * Answer a request with 503, because the HTTPS server, which serves the web
+ * pages, is not available.
+ *
+ * @param[in] request   Web request
+ */
+static void answerHttpsUnavailable(AsyncWebServerRequest* request)
+{
+    if (nullptr != request)
+    {
+        request->send(HttpStatus::STATUS_CODE_SERVICE_UNAVAILABLE, "text/plain", "HTTPS unavailable, see log.");
     }
 }
 

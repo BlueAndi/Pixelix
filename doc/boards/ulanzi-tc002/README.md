@@ -56,11 +56,14 @@ See also [SW-UPDATE.md](../../config/SW-UPDATE.md). The web update does not repl
 Pixelix serves the web interface, the REST API and the websocket over HTTPS on port 443: open `https://<device-ip>/`. A request to `http://<device-ip>/` is redirected to HTTPS (path and query are kept).
 
 - At the first start Pixelix generates a self-signed certificate for its hostname (and `<hostname>.local`) and stores it with its private key in `/tls/` of the filesystem. If the hostname contains characters which a certificate does not support, `pixelix` is used instead. The browser warns about the certificate, because no known authority signed it; accept it once.
-- If the files are missing or damaged, e.g. after an interrupted write, a new certificate is generated at the next start. Delete `/tls/` to get a new one, e.g. after a change of the hostname.
-- A filesystem update (`data.tar`) keeps `/tls/`, because it only replaces the files of the archive.
+- If the files are missing, damaged (e.g. after an interrupted write) or do not belong together, a new certificate is generated at the next start.
+- `/tls/` can not be read, written, listed or deleted over the REST API, the upload of a plugin or a filesystem update, because it holds the private key. To get a new certificate, e.g. after a change of the hostname, delete it over adb (`adb shell rm -r /data/pixelix/data/tls`) and restart Pixelix.
+- A filesystem update (`data.tar`) keeps `/tls/`, because it only replaces the files of the archive. An archive with files in `tls/` is rejected.
+- If the HTTPS port can not be opened, Pixelix logs an error and port 80 answers every request with 503 instead of the redirect. The next restart tries it again.
 - If no certificate can be loaded or generated, Pixelix logs an error and serves the web interface over plain HTTP on port 80, without redirect.
 - In the Wi-Fi access point mode (captive portal) the web interface stays plain HTTP, because the captive portal detection of the clients does not work over HTTPS.
 - mDNS announces `_http._tcp` on port 80, `_https._tcp` on port 443 and `_pixelix._tcp` on port 443.
+- A `GET` or `HEAD` request to port 80 is redirected with 301, every other method with 308, which keeps the method and the body.
 
 ### Go back to the Ulanzi app (restore)
 

@@ -86,6 +86,7 @@ public:
     /**
      * Initialize the context with a certificate and its private key.
      * If the context was already initialized, it is initialized again.
+     * The certificate must belong to the private key, otherwise it fails.
      *
      * The PEM strings need a terminating zero, which is part of the length
      * (mbedTLS rule). If it is missing, it is appended.

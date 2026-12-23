@@ -83,6 +83,18 @@ namespace HttpsRedirect
 extern String buildUrl(const String& hostHeader, uint16_t httpsPort, const String& urlWithQuery);
 
 /**
+ * Get the HTTP status code of the redirect. A GET or HEAD request is
+ * redirected with 301 (Moved Permanently). Every other method gets 308
+ * (Permanent Redirect), because a client keeps the method and the body then,
+ * while it changes a POST to a GET for 301.
+ *
+ * @param[in] isGetOrHead   Is the request method GET or HEAD?
+ *
+ * @return HTTP status code
+ */
+extern uint16_t getStatusCode(bool isGetOrHead);
+
+/**
  * Encode the path of a request for the use in a URL. Every character except
  * the unreserved ones (RFC 3986) and the slash is percent-encoded.
  *

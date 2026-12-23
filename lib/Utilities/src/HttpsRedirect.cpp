@@ -60,7 +60,13 @@ static String percentEncode(const String& text, bool isSlashKept);
  *****************************************************************************/
 
 /** Default port of HTTPS, which is omitted in the URL. */
-static const uint16_t HTTPS_DEFAULT_PORT = 443U;
+static const uint16_t HTTPS_DEFAULT_PORT             = 443U;
+
+/** HTTP status code: Moved Permanently, the client may change the method to GET. */
+static const uint16_t STATUS_CODE_MOVED_PERMANENTLY  = 301U;
+
+/** HTTP status code: Permanent Redirect, the client keeps the method and the body. */
+static const uint16_t STATUS_CODE_PERMANENT_REDIRECT = 308U;
 
 /******************************************************************************
  * Public Methods
@@ -106,6 +112,11 @@ String HttpsRedirect::buildUrl(const String& hostHeader, uint16_t httpsPort, con
     }
 
     return url;
+}
+
+uint16_t HttpsRedirect::getStatusCode(bool isGetOrHead)
+{
+    return (true == isGetOrHead) ? STATUS_CODE_MOVED_PERMANENTLY : STATUS_CODE_PERMANENT_REDIRECT;
 }
 
 String HttpsRedirect::encodePath(const String& path)
