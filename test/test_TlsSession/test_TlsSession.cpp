@@ -46,6 +46,7 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <mutex>
 #include <string.h>
 #include <thread>
 #include <vector>
@@ -79,11 +80,13 @@ enum ClientMode
 /** Result of the test client. */
 struct ClientResult
 {
-    std::atomic<int>  handshakeRet; /**< Result of the client handshake. */
-    std::atomic<int>  version;      /**< Negotiated TLS version number. */
-    std::atomic<bool> isEchoOk;     /**< Echoed data equals the sent data. */
-    std::atomic<bool> isDone;       /**< The server side finished, the client may leave. */
-    std::atomic<bool> drain;        /**< The stalled client shall read now. */
+    std::atomic<int>           handshakeRet; /**< Result of the client handshake. */
+    std::atomic<int>           version;      /**< Negotiated TLS version number. */
+    std::atomic<bool>          isEchoOk;     /**< Echoed data equals the sent data. */
+    std::atomic<bool>          isDone;       /**< The server side finished, the client may leave. */
+    std::atomic<bool>          drain;        /**< The stalled client shall read now. */
+    std::mutex                 rxMutex;      /**< Protects the received data. */
+    std::vector<unsigned char> rxData;       /**< Data received by the stalled client. */
 
     /**
      * Constructs the result.
@@ -93,7 +96,9 @@ struct ClientResult
         version(0),
         isEchoOk(false),
         isDone(false),
-        drain(false)
+        drain(false),
+        rxMutex(),
+        rxData()
     {
     }
 };
@@ -110,6 +115,7 @@ static void testPlainBytesFailHandshake(void);
 static void testInitFailsOnGarbagePem(void);
 static void testWantsWriteSurvivesRead(void);
 static void testFlushSendsPendingOutput(void);
+static void testWriteAfterPendingOutput(void);
 
 /******************************************************************************
  * Local Variables
@@ -162,6 +168,7 @@ extern int main(int argc, char** argv)
     RUN_TEST(testInitFailsOnGarbagePem);
     RUN_TEST(testWantsWriteSurvivesRead);
     RUN_TEST(testFlushSendsPendingOutput);
+    RUN_TEST(testWriteAfterPendingOutput);
 
     return UNITY_END();
 }
@@ -291,9 +298,19 @@ static void clientAfterHandshake(mbedtls_ssl_context& ssl, ClientMode mode, Clie
 
             ret = mbedtls_ssl_read(&ssl, buffer, sizeof(buffer));
 
-            if (MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET == ret)
+            if (0 < ret)
+            {
+                std::lock_guard<std::mutex> guard(result.rxMutex);
+
+                result.rxData.insert(result.rxData.end(), buffer, buffer + ret);
+            }
+            else if (MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET == ret)
             {
                 ret = 0;
+            }
+            else
+            {
+                ;
             }
         }
     }
@@ -318,11 +335,12 @@ static void setBlocking(SocketCompat::Socket sock)
     (void)fcntl(sock, F_SETFL, fcntl(sock, F_GETFL, 0) & ~O_NONBLOCK);
 #endif /* _WIN32 */
 
-    /* Bound every blocking receive, so a client can never hang the test. */
+    /* Bound every blocking receive and send, so a client can never hang the test. */
 #ifdef _WIN32
     const DWORD timeout = static_cast<DWORD>(TEST_TIMEOUT);
 
     (void)setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+    (void)setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
 #else  /* _WIN32 */
     struct timeval timeout;
 
@@ -330,6 +348,7 @@ static void setBlocking(SocketCompat::Socket sock)
     timeout.tv_usec = 0;
 
     (void)setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    (void)setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
 #endif /* _WIN32 */
 }
 
@@ -880,4 +899,121 @@ static void testFlushSendsPendingOutput(void)
 
     TEST_ASSERT_EQUAL(TLS_RESULT_OK, result);
     TEST_ASSERT_FALSE(session.wantsWrite());
+}
+
+/**
+ * Test that new data, written after pending output was sent by flush(), arrives
+ * at the peer byte-exact. This is the sequence the AsyncTCP uses for output,
+ * which a read left behind: a write alone would only send the pending output and
+ * report the new data as written, although it was never sent.
+ * The pending output is created by a write here, because it is the same state
+ * of the session and can be created deterministically.
+ */
+static void testWriteAfterPendingOutput(void)
+{
+    TlsServerContext           context;
+    TlsSession                 session;
+    Loopback                   loopback(CLIENT_MODE_STALL, false);
+    std::vector<uint8_t>       chunk(1000U);
+    std::vector<uint8_t>       newData(1000U);
+    std::vector<unsigned char> expected;
+    size_t                     written  = 0U;
+    TlsResult                  result   = TLS_RESULT_OK;
+    uint8_t                    pattern  = 0U;
+    const auto                 deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(TEST_TIMEOUT);
+    int                        sndBuf   = 4096;
+    bool                       isEqual  = false;
+
+    (void)setsockopt(loopback.getSocket(), SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&sndBuf), sizeof(sndBuf));
+
+    initContext(context);
+    TEST_ASSERT_TRUE(session.init(context, static_cast<int>(loopback.getSocket())));
+    TEST_ASSERT_EQUAL(TLS_RESULT_OK, driveHandshake(session));
+
+    /* The client doesn't read, therefore the socket becomes full. Every chunk
+     * has its own pattern, so a lost or repeated chunk is detected.
+     */
+    while ((TLS_RESULT_OK == result) && (std::chrono::steady_clock::now() < deadline))
+    {
+        ++pattern;
+
+        for (size_t idx = 0U; idx < chunk.size(); ++idx)
+        {
+            chunk[idx] = static_cast<uint8_t>(pattern + idx);
+        }
+
+        result = session.write(chunk.data(), chunk.size(), written);
+
+        if (TLS_RESULT_OK == result)
+        {
+            TEST_ASSERT_EQUAL_UINT32(chunk.size(), written);
+            expected.insert(expected.end(), chunk.begin(), chunk.end());
+        }
+    }
+
+    TEST_ASSERT_EQUAL(TLS_RESULT_WANT_IO, result);
+    TEST_ASSERT_TRUE(session.wantsWrite());
+
+    /* The record of the last chunk is pending in the session. */
+    expected.insert(expected.end(), chunk.begin(), chunk.end());
+
+    /* Let the client drain, the pending output is sent by flush(). */
+    loopback.getResult().drain = true;
+    result                     = TLS_RESULT_WANT_IO;
+
+    while ((TLS_RESULT_WANT_IO == result) && (std::chrono::steady_clock::now() < deadline))
+    {
+        result = session.flush();
+
+        if (TLS_RESULT_WANT_IO == result)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+
+    TEST_ASSERT_EQUAL(TLS_RESULT_OK, result);
+
+    /* New data after the pending output. */
+    for (size_t idx = 0U; idx < newData.size(); ++idx)
+    {
+        newData[idx] = static_cast<uint8_t>(0xFFU - (idx & 0xFFU));
+    }
+
+    result = TLS_RESULT_WANT_IO;
+
+    while ((TLS_RESULT_WANT_IO == result) && (std::chrono::steady_clock::now() < deadline))
+    {
+        result = session.write(newData.data(), newData.size(), written);
+
+        if (TLS_RESULT_WANT_IO == result)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+
+    TEST_ASSERT_EQUAL(TLS_RESULT_OK, result);
+    TEST_ASSERT_EQUAL_UINT32(newData.size(), written);
+    expected.insert(expected.end(), newData.begin(), newData.end());
+
+    /* The client receives every byte exactly once. */
+    while ((false == isEqual) && (std::chrono::steady_clock::now() < deadline))
+    {
+        {
+            std::lock_guard<std::mutex> guard(loopback.getResult().rxMutex);
+
+            isEqual = (expected.size() <= loopback.getResult().rxData.size());
+        }
+
+        if (false == isEqual)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> guard(loopback.getResult().rxMutex);
+
+        TEST_ASSERT_EQUAL_UINT32(expected.size(), loopback.getResult().rxData.size());
+        TEST_ASSERT_TRUE(expected == loopback.getResult().rxData);
+    }
 }

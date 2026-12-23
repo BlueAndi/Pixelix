@@ -1111,6 +1111,17 @@ bool AsyncClient::sendTlsLocked(bool& isPeerLost)
     }
     else
     {
+        /* Output, which a read left behind, must be sent first. Otherwise a
+         * write would just send it and report the new data as written,
+         * although it was never encrypted (see mbedtls_ssl_write()).
+         * A pending write of this client is repeated below instead.
+         */
+        if ((0U == m_tlsPendingLength) &&
+            (true == m_tls->wantsWrite()))
+        {
+            result = m_tls->flush();
+        }
+
         while ((TLS_RESULT_OK == result) &&
                (0U < m_txBufferLength))
         {

@@ -201,6 +201,7 @@ extern void tearDown(void)
     gServer.end();
 
     TEST_ASSERT_EQUAL(0, gActiveClients.load());
+    TEST_ASSERT_EQUAL_UINT32(0U, AsyncClient::getTlsSessionCount());
 }
 
 /******************************************************************************
@@ -371,7 +372,7 @@ static void startSecureServer()
 }
 
 /**
- * Set the socket to blocking mode and bound every blocking receive.
+ * Set the socket to blocking mode and bound every blocking receive and send.
  *
  * @param[in] sock  The socket.
  */
@@ -383,6 +384,7 @@ static void setBlocking(SocketCompat::Socket sock)
 
     (void)ioctlsocket(sock, FIONBIO, &mode);
     (void)setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+    (void)setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
 #else  /* _WIN32 */
     struct timeval timeout;
 
@@ -391,6 +393,7 @@ static void setBlocking(SocketCompat::Socket sock)
 
     (void)fcntl(sock, F_SETFL, fcntl(sock, F_GETFL, 0) & ~O_NONBLOCK);
     (void)setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    (void)setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
 #endif /* _WIN32 */
 }
 
