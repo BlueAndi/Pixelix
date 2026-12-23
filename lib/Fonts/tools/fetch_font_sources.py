@@ -29,10 +29,10 @@ import argparse
 from collections.abc import Callable
 import dataclasses
 import hashlib
+import http.client
 import json
 from pathlib import Path
 import sys
-import urllib.error
 import urllib.request
 
 from bdf_to_unicode_font import FontsConfig, SourceConfig, SourceFile, load_config
@@ -105,7 +105,7 @@ def fetch_sources(
         files: list[SourceFile] = []
 
         for item in source.files:
-            data = download(f"{source.url}/{source.commit}/{item.path}", _TIMEOUT)
+            data = download(f"{source.url.rstrip('/')}/{source.commit}/{item.path}", _TIMEOUT)
             checksum = hashlib.sha256(data).hexdigest()
 
             if (update_checksums is False) and (verify_sha256(data, item.sha256) is False):
@@ -163,7 +163,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         result = fetch_sources(config, args.root, args.update_checksums, download_file)
-    except (ValueError, urllib.error.URLError, TimeoutError) as error:
+    except (ValueError, OSError, http.client.HTTPException) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
 

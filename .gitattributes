@@ -1,0 +1,4 @@
+# Font sources are checksummed byte-exact and the generated headers are compared byte-exact in tests,
+# so their line endings must not depend on core.autocrlf.
+lib/Fonts/bdf/** -text
+lib/Fonts/src/MatrixLight*.h text eol=lf
