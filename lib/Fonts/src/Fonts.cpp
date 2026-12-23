@@ -36,9 +36,10 @@
 #include "Fonts.h"
 
 #include <Arduino.h>
-#include <muMatrix8ptRegular.h>
-#include <TomThumb.h>
 #include <string.h>
+
+#include "MatrixLight6.h"
+#include "MatrixLight8.h"
 
 /******************************************************************************
  * Compiler Switches
@@ -61,14 +62,14 @@
  *****************************************************************************/
 
 /**
- * 6pt font for YAGfx: TomThumb
+ * 6 pixel high Unicode font for YAGfx: MatrixLight6
  */
-static YAFont gFont6pt(&TomThumb);
+static YAFont gFont6pt(&MatrixLight6);
 
 /**
- * 8pt font for YAGfx: muHeavy8ptRegular
+ * 8 pixel high Unicode font for YAGfx: MatrixLight8
  */
-static YAFont gFont8pt(&muMatrix8ptRegular);
+static YAFont gFont8pt(&MatrixLight8);
 
 /**
  * Font type default as string.

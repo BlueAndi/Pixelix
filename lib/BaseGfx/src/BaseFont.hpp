@@ -47,7 +47,7 @@
 #include <stdint.h>
 #include "BaseGfx.hpp"
 #include "BaseGfxBrush.hpp"
-#include "gfxfont.h"
+#include "UnicodeFont.h"
 
 /******************************************************************************
  * Macros
@@ -69,10 +69,10 @@ public:
 
     /**
      * Constructs a font, without graphical representation.
-     * Note, until no GFXfont is assigned, it can not draw any character.
+     * Note, until no Unicode font is assigned, it can not draw any character.
      */
     BaseFont() :
-        m_gfxFont(nullptr)
+        m_unicodeFont(nullptr)
     {
     }
 
@@ -82,17 +82,17 @@ public:
      * @param[in] font  Font, which to copy.
      */
     BaseFont(const BaseFont& font) :
-        m_gfxFont(font.m_gfxFont)
+        m_unicodeFont(font.m_unicodeFont)
     {
     }
 
     /**
-     * Constructs a font with the given GFXfont.
+     * Constructs a font with the given Unicode font.
      *
-     * @param[in] gfxFont   GFXfont
+     * @param[in] font  Unicode font
      */
-    BaseFont(const GFXfont* gfxFont) :
-        m_gfxFont(gfxFont)
+    BaseFont(const UnicodeFont* font) :
+        m_unicodeFont(font)
     {
     }
 
@@ -114,35 +114,35 @@ public:
     {
         if (&font != this)
         {
-            m_gfxFont = font.m_gfxFont;
+            m_unicodeFont = font.m_unicodeFont;
         }
 
         return *this;
     }
 
     /**
-     * Get GFXfont.
+     * Get Unicode font.
      *
-     * @return GFXfont
+     * @return Unicode font
      */
-    const GFXfont* getGfxFont() const
+    const UnicodeFont* getUnicodeFont() const
     {
-        return m_gfxFont;
+        return m_unicodeFont;
     }
 
     /**
-     * Set GFXfont.
+     * Set Unicode font.
      *
-     * @param[in] gfxFont   GFXfont
+     * @param[in] font  Unicode font
      */
-    void setGfxFont(const GFXfont* gfxFont)
+    void setUnicodeFont(const UnicodeFont* font)
     {
-        m_gfxFont = gfxFont;
+        m_unicodeFont = font;
     }
 
     /**
      * Get font character height.
-     * If no GFXfont is set, it will return 0.
+     * If no Unicode font is set, it will return 0.
      *
      * @return Height in pixels
      */
@@ -150,35 +150,60 @@ public:
     {
         uint16_t height = 0U;
 
-        if (nullptr != m_gfxFont)
+        if (nullptr != m_unicodeFont)
         {
-            height = m_gfxFont->yAdvance;
+            height = m_unicodeFont->yAdvance;
         }
 
         return height;
     }
 
     /**
-     * Get a glyph object from the font for the choosen character.
+     * Get a glyph object from the font for the choosen Unicode code point.
+     * The code point ranges of the font are searched binary. A code point,
+     * which the font doesn't contain, results in the fallback glyph.
      *
-     * @param[in] singleChar    Character for what the glyph is requested.
+     * Line feed and carriage return have no glyph.
      *
-     * @return If glyph is found, it will be returned otherwise nullptr.
+     * @param[in] codepoint Unicode code point for what the glyph is requested.
+     *
+     * @return If a font is set, the glyph will be returned otherwise nullptr.
      */
-    const GFXglyph* getGlyph(char singleChar) const
+    const GFXglyph* getGlyph(uint32_t codepoint) const
     {
         const GFXglyph* glyph = nullptr;
-        uint8_t         uChar = static_cast<uint8_t>(singleChar);
 
-        if ((nullptr != m_gfxFont) &&
-            (m_gfxFont->first <= uChar) &&
-            (m_gfxFont->last >= uChar) &&
-            ('\n' != singleChar) &&
-            ('\r' != singleChar))
+        if ((nullptr != m_unicodeFont) &&
+            (static_cast<uint32_t>('\n') != codepoint) &&
+            (static_cast<uint32_t>('\r') != codepoint))
         {
-            uint8_t glyphIndex = uChar - m_gfxFont->first;
+            uint16_t glyphIndex = m_unicodeFont->fallbackGlyphIndex;
+            uint16_t low        = 0U;
+            uint16_t high       = m_unicodeFont->rangeCount;
+            bool     isFound    = false;
 
-            glyph              = &(m_gfxFont->glyph[glyphIndex]);
+            /* Binary search in the half-open interval [low; high). */
+            while ((low < high) && (false == isFound))
+            {
+                uint16_t         mid   = low + ((high - low) / 2U);
+                const FontRange& range = m_unicodeFont->ranges[mid];
+
+                if (range.firstCodepoint > codepoint)
+                {
+                    high = mid;
+                }
+                else if ((range.firstCodepoint + range.count) <= codepoint)
+                {
+                    low = mid + 1U;
+                }
+                else
+                {
+                    glyphIndex = range.glyphIndex + static_cast<uint16_t>(codepoint - range.firstCodepoint);
+                    isFound    = true;
+                }
+            }
+
+            glyph = &(m_unicodeFont->glyph[glyphIndex]);
         }
 
         return glyph;
@@ -187,21 +212,21 @@ public:
     /**
      * Get bounding box of single character.
      *
-     * @param[in]   singleChar  Single character
+     * @param[in]   codepoint   Unicode code point of the character
      * @param[out]  width       Width in pixel
      * @param[out]  height      Height in pixel
      *
-     * @return If character is valid, it will return true otherwise false.
+     * @return If character has a glyph, it will return true otherwise false.
      */
-    bool getCharBoundingBox(char singleChar, uint16_t& width, uint16_t& height) const
+    bool getCharBoundingBox(uint32_t codepoint, uint16_t& width, uint16_t& height) const
     {
         bool            status = false;
-        const GFXglyph* glyph  = getGlyph(singleChar);
+        const GFXglyph* glyph  = getGlyph(codepoint);
 
         if (nullptr != glyph)
         {
             width  = glyph->xAdvance;
-            height = m_gfxFont->yAdvance;
+            height = m_unicodeFont->yAdvance;
             status = true;
         }
 
@@ -220,28 +245,26 @@ public:
      * @param[in]       gfx         Graphics interface
      * @param[in,out]   cursorX     The cursor position x-coordinate.
      * @param[in,out]   cursorY     The cursor position y-coordinate.
-     * @param[in]       singleChar  Single character which to draw.
+     * @param[in]       codepoint   Unicode code point of the character which to draw.
      * @param[in]       brush       Brush to draw the character.
      */
-    void drawChar(BaseGfx<TColor>& gfx, int16_t& cursorX, int16_t& cursorY, char singleChar, const BaseGfxBrush<TColor>& brush)
+    void drawChar(BaseGfx<TColor>& gfx, int16_t& cursorX, int16_t& cursorY, uint32_t codepoint, const BaseGfxBrush<TColor>& brush)
     {
-        uint8_t uChar = static_cast<uint8_t>(singleChar);
-
-        if (nullptr == m_gfxFont)
+        if (nullptr == m_unicodeFont)
         {
             return;
         }
 
         /* Set cursor to next line? */
-        if ('\n' == singleChar)
+        if (static_cast<uint32_t>('\n') == codepoint)
         {
             /* Move cursor to begin and one row down. */
             cursorX  = 0;
-            cursorY += m_gfxFont->yAdvance;
+            cursorY += m_unicodeFont->yAdvance;
         }
         else
         {
-            const GFXglyph* glyph = getGlyph(singleChar);
+            const GFXglyph* glyph = getGlyph(codepoint);
 
             /* Is character available in the font? Note, carriage return is skipped. */
             if (nullptr != glyph)
@@ -262,7 +285,7 @@ public:
                             /* Every 8 bit, the bitmap offset must be increased. */
                             if (0U == (bitCnt & 0x07))
                             {
-                                bitmapRowBits = m_gfxFont->bitmap[bitmapOffset];
+                                bitmapRowBits = m_unicodeFont->bitmap[bitmapOffset];
                                 ++bitmapOffset;
                             }
                             ++bitCnt;
@@ -293,7 +316,7 @@ public:
 
 private:
 
-    const GFXfont* m_gfxFont; /**< Current selected graphics font, based on Adafruit GFXfont format. */
+    const UnicodeFont* m_unicodeFont; /**< Current selected Unicode font, glyphs based on Adafruit GFXglyph format. */
 };
 
 /******************************************************************************

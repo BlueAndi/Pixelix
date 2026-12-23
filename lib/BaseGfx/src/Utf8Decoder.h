@@ -25,8 +25,8 @@
     DESCRIPTION
 *******************************************************************************/
 /**
- * @file   Utf8.h
- * @brief  UTF-8 conversion
+ * @file   Utf8Decoder.h
+ * @brief  Validating UTF-8 decoder
  * @author Andreas Merkle <web@blue-andi.de>
  *
  * @addtogroup GFX
@@ -34,20 +34,18 @@
  * @{
  */
 
-#ifndef UTF8_H
-#define UTF8_H
-
-/******************************************************************************
- * Compile Switches
- *****************************************************************************/
+#ifndef UTF8_DECODER_H
+#define UTF8_DECODER_H
 
 /******************************************************************************
  * Includes
  *****************************************************************************/
-#include <WString.h>
+#include <stdint.h>
+#include <stddef.h>
 
-namespace Utf8
-{
+/******************************************************************************
+ * Compiler Switches
+ *****************************************************************************/
 
 /******************************************************************************
  * Macros
@@ -57,27 +55,43 @@ namespace Utf8
  * Types and Classes
  *****************************************************************************/
 
+/**
+ * Validating UTF-8 decoder. It never reads beyond the terminating NUL.
+ */
+namespace Utf8Decoder
+{
+
+/** Unicode replacement character, returned for every invalid sequence. */
+static const uint32_t REPLACEMENT_CHARACTER = 0xFFFDU;
+
+/**
+ * Decode the next code point of a NUL terminated UTF-8 string.
+ *
+ * Control characters below U+0020 are skipped, except the line feed.
+ * Invisible characters without width are skipped as well: U+007F-U+009F,
+ * U+200B-U+200F, U+2060, U+FE00-U+FE0F and U+FEFF (byte order mark).
+ * An invalid sequence (bad lead byte, truncated, bad continuation byte,
+ * overlong form, surrogate, value above U+10FFFF) yields the replacement
+ * character and advances by exactly one byte.
+ *
+ * @param[in]     str       NUL terminated string. May be nullptr.
+ * @param[in,out] idx       Byte index where to start. Advanced past the decoded character.
+ * @param[out]    codepoint Decoded code point. Only valid if true is returned.
+ *
+ * @return True if a code point was decoded, false if the end of the string was reached.
+ */
+extern bool next(const char* str, size_t& idx, uint32_t& codepoint);
+
+} /* namespace Utf8Decoder */
+
+/******************************************************************************
+ * Variables
+ *****************************************************************************/
+
 /******************************************************************************
  * Functions
  *****************************************************************************/
 
-/**
- * Convert UTF-8 string to internal string representation.
- *
- * The internal string representation is a single byte character encoding, which
- * is used for text rendering. It contains only characters which can be rendered
- * by the used font. All other characters are skipped.
- *
- * Note, the control characters (U+0000 - U+001F) are skipped, except line feed (U+000A).
- * The line feed is kept, because it is used for multi-line text rendering.
- *
- * @param[in]   utf8    UTF-8 string
- * @param[out]  intern  Internal string representation
- */
-extern void toIntern(const String& utf8, String& intern);
-
-} /* namespace Utf8 */
-
-#endif /* UTF8_H */
+#endif /* UTF8_DECODER_H */
 
 /** @} */

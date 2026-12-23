@@ -59,6 +59,7 @@
 
 static void testTokenizer();
 static void testTextWidget();
+static void testOldCharCodeKeywordIsSkipped();
 static void testTextChange();
 
 /******************************************************************************
@@ -96,6 +97,7 @@ extern int main(int argc, char** argv)
 
     RUN_TEST(testTokenizer);
     RUN_TEST(testTextWidget);
+    RUN_TEST(testOldCharCodeKeywordIsSkipped);
     RUN_TEST(testTextChange);
 
     return UNITY_END();
@@ -266,13 +268,13 @@ static void testTextWidget()
     TEST_ASSERT_EQUAL_UINT32(TEXT_COLOR, dynamic_cast<YAGfxSolidBrush&>(textWidget.getBrush()).getColor(0, 0));
 
     /* Check for default font */
-    TEST_ASSERT_NOT_NULL(textWidget.getFont().getGfxFont());
-    TEST_ASSERT_EQUAL_PTR(TextWidget::DEFAULT_FONT.getGfxFont(), textWidget.getFont().getGfxFont());
+    TEST_ASSERT_NOT_NULL(textWidget.getFont().getUnicodeFont());
+    TEST_ASSERT_EQUAL_PTR(TextWidget::DEFAULT_FONT.getUnicodeFont(), textWidget.getFont().getUnicodeFont());
 
     /* Font shall be used for drawing */
     textWidget.update(testGfx);
-    TEST_ASSERT_NOT_NULL(textWidget.getFont().getGfxFont());
-    TEST_ASSERT_EQUAL_PTR(TextWidget::DEFAULT_FONT.getGfxFont(), textWidget.getFont().getGfxFont());
+    TEST_ASSERT_NOT_NULL(textWidget.getFont().getUnicodeFont());
+    TEST_ASSERT_EQUAL_PTR(TextWidget::DEFAULT_FONT.getUnicodeFont(), textWidget.getFont().getUnicodeFont());
 
     /* Set text with valid format keyword and get text without format keyword back. */
     textWidget.setFormatStr("{hl}Hello World!");
@@ -306,10 +308,47 @@ static void testTextWidget()
     /* Set text with escaped format keyword and get text with format keyword back. */
     textWidget.setFormatStr("\\{#FF00FF\\}Hello World!");
     TEST_ASSERT_EQUAL_STRING("{#FF00FF}Hello World!", textWidget.getStr().c_str());
+}
 
-    /* Set text with character coe format keyword and get text without format keyword back. */
-    textWidget.setFormatStr("{0x41} Hello World!");
-    TEST_ASSERT_EQUAL_STRING("A Hello World!", textWidget.getStr().c_str());
+/**
+ * The former special character keyword "{0xCC}" no longer exists. It is an
+ * unknown keyword like any other: skipped and nothing is drawn.
+ */
+static void testOldCharCodeKeywordIsSkipped()
+{
+    YAGfxTest  gfxOld;
+    YAGfxTest  gfxRef;
+    TextWidget textWidgetOld(YAGfxTest::WIDTH, YAGfxTest::HEIGHT);
+    TextWidget textWidgetRef(YAGfxTest::WIDTH, YAGfxTest::HEIGHT);
+    uint16_t   x = 0U;
+    uint16_t   y = 0U;
+
+    textWidgetOld.setFormatStr("a{0x8E}b");
+    textWidgetRef.setFormatStr("ab");
+    TEST_ASSERT_EQUAL_STRING("ab", textWidgetOld.getStr().c_str());
+    TEST_ASSERT_EQUAL_STRING("ab", textWidgetRef.getStr().c_str());
+
+    textWidgetOld.setFormatStr("{0x41} Hello World!");
+    TEST_ASSERT_EQUAL_STRING(" Hello World!", textWidgetOld.getStr().c_str());
+
+    textWidgetOld.setFormatStr("a{0x8E}b");
+
+    /* Paint until the text is shown completely. */
+    for (x = 0U; x < 100U; ++x)
+    {
+        gfxOld.fillScreen(ColorDef::BLACK);
+        gfxRef.fillScreen(ColorDef::BLACK);
+        textWidgetOld.update(gfxOld);
+        textWidgetRef.update(gfxRef);
+    }
+
+    for (y = 0U; y < YAGfxTest::HEIGHT; ++y)
+    {
+        for (x = 0U; x < YAGfxTest::WIDTH; ++x)
+        {
+            TEST_ASSERT_EQUAL_UINT32(gfxRef.getColor(x, y), gfxOld.getColor(x, y));
+        }
+    }
 }
 
 /**

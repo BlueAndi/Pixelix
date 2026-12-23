@@ -82,7 +82,6 @@
  * - "{vt}" : Vertical alignment top
  * - "{vc}" : Vertical alignment center
  * - "{vb}" : Vertical alignment bottom
- * - "{0xCC}" : Special character hex code
  */
 class TextWidget : public Widget
 {
@@ -550,15 +549,6 @@ private:
      * @param[in] gfx   Graphics interface
      */
     void paint(YAGfx& gfx) override;
-
-    /**
-     * Walks throught the AST and integrates the special character code
-     * keywords. Thats means the token will be converted to a text token and
-     * its string will be the character code.
-     *
-     * @param[in, out] ast  The abstract syntax tree (AST)
-     */
-    void specialCharacterCodeKeywordToText(TWAbstractSyntaxTree& ast);
 
     /**
      * Get only the text from abstract syntax tree.

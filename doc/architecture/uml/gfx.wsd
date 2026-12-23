@@ -7,17 +7,17 @@ skinparam classAttributeIconSize 0
 ' A C++ template alias is a UML TemplateBinding, which is a dependency
 ' stereotyped <<bind>>, never a generalization.
 
-package "Adafruit" {
+class "GFXglyph" as gfxGlyph
+class "FontRange" as fontRange
+class "UnicodeFont" as unicodeFont
 
-    class "GFXglyph" as gfxGlyph
-    class "GFXfont" as gfxFont
+gfxGlyph <--* unicodeFont
+fontRange <--* unicodeFont
 
-    gfxGlyph <--* gfxFont
-}
-
-note top of Adafruit
-    Only a copy from the Adafruit-GFX-Library to
-    be able to use the font files without change.
+note top of gfxGlyph
+    Corresponds to the glyph structure of the
+    Adafruit-GFX-Library. The glyphs of a font
+    are addressed by Unicode code point.
     https://github.com/adafruit/Adafruit-GFX-Library/blob/master/gfxfont.h
 end note
 
@@ -120,12 +120,12 @@ note left of baseGfx
 end note
 
 class "BaseFont<TColor>" as baseFont {
-    - m_gfxFont : const GFXfont*
-    + getGfxFont() : const GFXfont*
-    + setGfxFont(gfxFont : const GFXfont*) : void
+    - m_unicodeFont : const UnicodeFont*
+    + getUnicodeFont() : const UnicodeFont*
+    + setUnicodeFont(font : const UnicodeFont*) : void
     + getHeigth() : uint16_t
-    + getCharBoundingBox(singleChar : char, width : uint16_t&, height : uint16_t) : bool {query}
-    + drawChar(gfx : BaseGfx<TColor>&, cursorX : int16_t&, cursorY : int16_t&, singleChar : char, color : const TColor&) : void
+    + getCharBoundingBox(codepoint : uint32_t, width : uint16_t&, height : uint16_t) : bool {query}
+    + drawChar(gfx : BaseGfx<TColor>&, cursorX : int16_t&, cursorY : int16_t&, codepoint : uint32_t, color : const TColor&) : void
 }
 
 class "BaseGfxText<TColor>" as baseGfxText {
@@ -145,11 +145,11 @@ class "BaseGfxText<TColor>" as baseGfxText {
     + getFont() : BaseFont<TColor>& {query}
     + setFont(font : BaseFont<TColor>&) : void
     + getTextBoundingBox(width : uint16_t, height : uint16_t, text : const char*, boxWidth : uint16_t&, boxHeight : uint16_t&) : bool
-    + drawChar(gfx : BaseGfx<TColor>&, singleChar : char) : void
+    + drawChar(gfx : BaseGfx<TColor>&, codepoint : uint32_t) : void
     + drawText(gfx : BaseGfx<TColor>&, text : const char*) : void
 }
 
-gfxFont <-- baseFont
+unicodeFont <-- baseFont
 baseFont <-- baseGfxText
 
 baseFont ......> baseGfx: <<use>>

@@ -35,7 +35,6 @@
  *****************************************************************************/
 #include "TextWidget.h"
 #include "TWTokenizer.h"
-#include "Utf8.h"
 
 #include <Fonts.h>
 #include <Util.h>
@@ -164,12 +163,9 @@ TextWidget::TextWidget(const String& str, const Color& color) :
     m_vAlignPosY(0)
 {
     TWTokenizer tokenizer;
-    String      formatStrIntern; /* Internal character encoding. */
-
-    Utf8::toIntern(m_formatStrNewUtf8, formatStrIntern);
 
     /* Build AST for the new format string. */
-    if (false == tokenizer.parse(m_astNew, formatStrIntern))
+    if (false == tokenizer.parse(m_astNew, m_formatStrNewUtf8))
     {
         m_formatStrNewUtf8.clear();
         m_prepareNewText = false;
@@ -252,11 +248,8 @@ void TextWidget::setFormatStr(const String& formatStrUtf8)
     {
         TWTokenizer          tokenizer;
         TWAbstractSyntaxTree ast;
-        String               formatStrIntern; /* Internal character encoding. */
 
-        Utf8::toIntern(formatStrUtf8, formatStrIntern);
-
-        if (false == tokenizer.parse(ast, formatStrIntern))
+        if (false == tokenizer.parse(ast, formatStrUtf8))
         {
             LOG_WARNING("Text format is invalid at pos %u", tokenizer.getErrorIndex());
         }
@@ -265,11 +258,6 @@ void TextWidget::setFormatStr(const String& formatStrUtf8)
             m_formatStrNewUtf8 = formatStrUtf8;
             m_prepareNewText   = true;
             m_astNew           = std::move(ast);
-
-            /* Convert special character codes here to avoid that they need
-             * later always special handling.
-             */
-            specialCharacterCodeKeywordToText(m_astNew);
         }
     }
 }
@@ -589,34 +577,6 @@ void TextWidget::paint(YAGfx& gfx)
 
     /* Handle fade effect. */
     handleFadeEffect();
-}
-
-void TextWidget::specialCharacterCodeKeywordToText(TWAbstractSyntaxTree& ast)
-{
-    uint32_t astLength = ast.length();
-    uint32_t idx;
-
-    for (idx = 0U; idx < astLength; ++idx)
-    {
-        TWToken& token = ast[idx];
-
-        if (TWToken::TYPE_KEYWORD == token.getType())
-        {
-            if (true == isKeywordEqual("{0x*}", token.getStr().c_str()))
-            {
-                size_t  length      = token.getStr().length();
-                String  charCodeStr = token.getStr().substring(1U, length - 1U); /* {0x*} */
-                uint8_t charCode    = 0U;
-                bool    convStatus  = Util::strToUInt8(charCodeStr, charCode);
-
-                if (true == convStatus)
-                {
-                    token.setType(TWToken::TYPE_TEXT);
-                    token.setStr(String(static_cast<char>(charCode)));
-                }
-            }
-        }
-    }
 }
 
 void TextWidget::getText(String& text, const TWAbstractSyntaxTree& ast) const

@@ -36,7 +36,7 @@
 #include <unity.h>
 #include <YAGfxText.h>
 #include <YAGfxBrush.h>
-#include <TomThumb.h>
+#include <Fonts.h>
 #include <Util.h>
 
 #include "../common/YAGfxTest.hpp"
@@ -57,7 +57,16 @@
  * Prototypes
  *****************************************************************************/
 
-static void testGfxText();
+static void     testGfxText();
+static void     testDrawTextWithMissingGlyph();
+static void     testBoundingBoxSkipsControlCharacters();
+static void     testBoundingBoxMultiLineMultiByte();
+static void     testBoundingBoxInvisibleAndSpaceLikeCharacters();
+static void     testDegreeSignIsDrawn();
+
+static uint16_t getTextWidth(const YAGfxText& gfxText, const char* text);
+static uint16_t getTextHeight(const YAGfxText& gfxText, const char* text);
+static void     verifyTextIsDrawn(Fonts::FontType fontType, const char* text);
 
 /******************************************************************************
  * Local Variables
@@ -93,6 +102,11 @@ extern int main(int argc, char** argv)
     UNITY_BEGIN();
 
     RUN_TEST(testGfxText);
+    RUN_TEST(testDrawTextWithMissingGlyph);
+    RUN_TEST(testBoundingBoxSkipsControlCharacters);
+    RUN_TEST(testBoundingBoxMultiLineMultiByte);
+    RUN_TEST(testBoundingBoxInvisibleAndSpaceLikeCharacters);
+    RUN_TEST(testDegreeSignIsDrawn);
 
     return UNITY_END();
 }
@@ -155,10 +169,10 @@ static void testGfxText()
     TEST_ASSERT_TRUE(testGfx.verify(0, 0, YAGfxTest::WIDTH, YAGfxTest::HEIGHT, 0U));
 
     /* Select font and draw again. The character shall be shown. */
-    testGfxText.setFont(&TomThumb);
+    testGfxText.setFont(Fonts::getFontByType(Fonts::FONT_TYPE_DEFAULT));
     testGfxText.setTextWrap(false);
     TEST_ASSERT_TRUE(testGfxText.getTextBoundingBox(testGfx.getWidth(), "Test", boundingBoxWidth, boundingBoxHeight));
-    TEST_ASSERT_LESS_OR_EQUAL_UINT16(TomThumb.yAdvance, boundingBoxHeight);
+    TEST_ASSERT_LESS_OR_EQUAL_UINT16(testGfxText.getFont().getHeight(), boundingBoxHeight);
 
     /* Check text wrap around. */
     testGfx.fillScreen(ColorDef::BLACK);
@@ -167,9 +181,154 @@ static void testGfxText()
 
     testGfxText.setTextWrap(false);
     TEST_ASSERT_TRUE(testGfxText.getTextBoundingBox(glyph->xAdvance, "AA", boundingBoxWidth, boundingBoxHeight));
-    TEST_ASSERT_EQUAL_UINT16(1U * TomThumb.yAdvance, boundingBoxHeight);
+    TEST_ASSERT_EQUAL_UINT16(1U * testGfxText.getFont().getHeight(), boundingBoxHeight);
 
     testGfxText.setTextWrap(true);
     TEST_ASSERT_TRUE(testGfxText.getTextBoundingBox(glyph->xAdvance, "AA", boundingBoxWidth, boundingBoxHeight));
-    TEST_ASSERT_EQUAL_UINT16(2U * TomThumb.yAdvance, boundingBoxHeight);
+    TEST_ASSERT_EQUAL_UINT16(2U * testGfxText.getFont().getHeight(), boundingBoxHeight);
+}
+
+/**
+ * A character which is missing in the font is drawn with the width of the
+ * replacement character and the rest of the text continues.
+ */
+static void testDrawTextWithMissingGlyph()
+{
+    YAGfxText gfxText;
+
+    gfxText.setFont(Fonts::getFontByType(Fonts::FONT_TYPE_DEFAULT));
+
+    TEST_ASSERT_NOT_EQUAL_UINT16(0U, getTextWidth(gfxText, "\xEF\xBF\xBD"));
+    TEST_ASSERT_EQUAL_UINT16(getTextWidth(gfxText, "a") + getTextWidth(gfxText, "\xEF\xBF\xBD") + getTextWidth(gfxText, "b"),
+        getTextWidth(gfxText, "a\xE4\xBD\xA0"
+                              "b"));
+}
+
+/**
+ * Control characters are skipped and have no width.
+ */
+static void testBoundingBoxSkipsControlCharacters()
+{
+    YAGfxText gfxText;
+
+    gfxText.setFont(Fonts::getFontByType(Fonts::FONT_TYPE_DEFAULT));
+
+    TEST_ASSERT_EQUAL_UINT16(getTextWidth(gfxText, "ab"), getTextWidth(gfxText, "a\tb"));
+    TEST_ASSERT_EQUAL_UINT16(getTextWidth(gfxText, "ab"), getTextWidth(gfxText, "a\rb"));
+}
+
+/**
+ * A multi-line text which starts with a multi-byte character has the height
+ * of all its lines.
+ */
+static void testBoundingBoxMultiLineMultiByte()
+{
+    YAGfxText gfxText;
+
+    gfxText.setFont(Fonts::getFontByType(Fonts::FONT_TYPE_DEFAULT));
+
+    TEST_ASSERT_EQUAL_UINT16(1U * gfxText.getFont().getHeight(), getTextHeight(gfxText, "\xC3\x84"));
+    TEST_ASSERT_EQUAL_UINT16(2U * gfxText.getFont().getHeight(), getTextHeight(gfxText, "\xC3\x84\nB"));
+}
+
+/**
+ * A no-break space has the width of a space, a byte order mark has no width.
+ */
+static void testBoundingBoxInvisibleAndSpaceLikeCharacters()
+{
+    const Fonts::FontType fontTypes[] = { Fonts::FONT_TYPE_DEFAULT, Fonts::FONT_TYPE_LARGE };
+
+    for (const Fonts::FontType fontType : fontTypes)
+    {
+        YAGfxText gfxText;
+
+        gfxText.setFont(Fonts::getFontByType(fontType));
+
+        TEST_ASSERT_EQUAL_UINT16(getTextWidth(gfxText, "a b"), getTextWidth(gfxText, "a\xC2\xA0"
+                                                                                     "b"));
+        TEST_ASSERT_EQUAL_UINT16(getTextWidth(gfxText, "ab"), getTextWidth(gfxText, "\xEF\xBB\xBF"
+                                                                                    "ab"));
+        TEST_ASSERT_EQUAL_UINT16(getTextWidth(gfxText, "ab"), getTextWidth(gfxText, "a\xE2\x80\x8B"
+                                                                                    "b"));
+        TEST_ASSERT_NOT_EQUAL_UINT16(getTextWidth(gfxText, "ab"), getTextWidth(gfxText, "a\xC2\xA0"
+                                                                                        "b"));
+    }
+}
+
+/**
+ * The degree sign is drawn with the default and the large font.
+ */
+static void testDegreeSignIsDrawn()
+{
+    const Fonts::FontType fontTypes[] = { Fonts::FONT_TYPE_DEFAULT, Fonts::FONT_TYPE_LARGE };
+
+    for (const Fonts::FontType fontType : fontTypes)
+    {
+        const YAFont&   font     = Fonts::getFontByType(fontType);
+        const GFXglyph* degree   = font.getGlyph(0xB0U);
+        const GFXglyph* fallback = font.getGlyph(0xFFFDU);
+
+        /* The font shall have its own degree sign and not draw the replacement character. */
+        TEST_ASSERT_NOT_NULL(degree);
+        TEST_ASSERT_NOT_NULL(fallback);
+        TEST_ASSERT_NOT_EQUAL(fallback, degree);
+
+        verifyTextIsDrawn(fontType, "\xC2\xB0");
+    }
+}
+
+/**
+ * Get the width of a text in pixels.
+ *
+ * @param[in] gfxText   Text object with the font.
+ * @param[in] text      Text in UTF-8.
+ *
+ * @return Text width in pixels.
+ */
+static uint16_t getTextWidth(const YAGfxText& gfxText, const char* text)
+{
+    uint16_t width  = 0U;
+    uint16_t height = 0U;
+
+    TEST_ASSERT_TRUE(gfxText.getTextBoundingBox(YAGfxTest::WIDTH, text, width, height));
+
+    return width;
+}
+
+/**
+ * Get the height of a text in pixels.
+ *
+ * @param[in] gfxText   Text object with the font.
+ * @param[in] text      Text in UTF-8.
+ *
+ * @return Text height in pixels.
+ */
+static uint16_t getTextHeight(const YAGfxText& gfxText, const char* text)
+{
+    uint16_t width  = 0U;
+    uint16_t height = 0U;
+
+    TEST_ASSERT_TRUE(gfxText.getTextBoundingBox(YAGfxTest::WIDTH, text, width, height));
+
+    return height;
+}
+
+/**
+ * Draw a text with the given font and verify that at least one pixel is set.
+ *
+ * @param[in] fontType  Font type.
+ * @param[in] text      Text in UTF-8.
+ */
+static void verifyTextIsDrawn(Fonts::FontType fontType, const char* text)
+{
+    YAGfxTest       testGfx;
+    YAGfxText       gfxText;
+    YAGfxSolidBrush brush(ColorDef::WHITE);
+
+    gfxText.setFont(Fonts::getFontByType(fontType));
+    gfxText.setBrush(brush);
+    gfxText.setTextCursorPos(0, static_cast<int16_t>(gfxText.getFont().getHeight() - 1U));
+    gfxText.drawText(testGfx, text);
+
+    TEST_ASSERT_GREATER_THAN_UINT32(0U, testGfx.getCallCounterDrawPixel());
 }

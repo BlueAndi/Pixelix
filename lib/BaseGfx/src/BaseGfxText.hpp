@@ -48,6 +48,7 @@
 #include "BaseGfx.hpp"
 #include "BaseFont.hpp"
 #include "BaseGfxBrush.hpp"
+#include "Utf8Decoder.h"
 
 /******************************************************************************
  * Macros
@@ -72,7 +73,7 @@ public:
 
     /**
      * Constructs a base text object, without graphical font representation.
-     * Note, until no GFXfont is assigned, it can not draw any character.
+     * Note, until no Unicode font is assigned, it can not draw any character.
      */
     BaseGfxText() :
         m_cursorX(0),
@@ -296,7 +297,7 @@ public:
      * responsibility of the caller to consider this.
      *
      * @param[in]   maxLineWidth    Max. line width in pixel, necessary to consider text wrap around.
-     * @param[in]   text            Text
+     * @param[in]   text            Text in UTF-8
      * @param[out]  boxWidth        Bounding box width in pixel
      * @param[out]  boxHeight       Bounding box height in pixel
      *
@@ -307,20 +308,22 @@ public:
         bool status = false;
 
         if ((nullptr != text) &&
-            (nullptr != m_font.getGfxFont()))
+            (nullptr != m_font.getUnicodeFont()))
         {
-            size_t   idx       = 0U;
-            uint16_t lineWidth = 0U;
+            size_t   idx              = 0U;
+            uint16_t lineWidth        = 0U;
+            uint32_t codepoint        = 0U;
+            bool     isFirstCharDrawn = false;
 
-            boxWidth           = 0U;
-            boxHeight          = 0U;
+            boxWidth                  = 0U;
+            boxHeight                 = 0U;
 
-            while ('\0' != text[idx])
+            while (true == Utf8Decoder::next(text, idx, codepoint))
             {
                 uint16_t charWidth  = 0U;
                 uint16_t charHeight = 0U;
 
-                if ('\n' == text[idx])
+                if (static_cast<uint32_t>('\n') == codepoint)
                 {
                     if (boxWidth < lineWidth)
                     {
@@ -330,11 +333,13 @@ public:
                     lineWidth  = 0U;
                     boxHeight += m_font.getHeight();
                 }
-                else if (true == m_font.getCharBoundingBox(text[idx], charWidth, charHeight))
+                else if (true == m_font.getCharBoundingBox(codepoint, charWidth, charHeight))
                 {
-                    if (0U == idx)
+                    /* The height of the first line is considered with its first character. */
+                    if (false == isFirstCharDrawn)
                     {
-                        boxHeight += charHeight;
+                        boxHeight        += charHeight;
+                        isFirstCharDrawn  = true;
                     }
 
                     /* If text wrap around is enabled and the character is clipping,
@@ -360,8 +365,6 @@ public:
                 {
                     ;
                 }
-
-                ++idx;
             }
 
             if (boxWidth < lineWidth)
@@ -382,12 +385,12 @@ public:
      *
      * A newline will place the cursor on the begin of the next line.
      *
-     * @param[in] gfx           Graphics interface
-     * @param[in] singleChar    Single character which to draw
+     * @param[in] gfx       Graphics interface
+     * @param[in] codepoint Unicode code point of the character which to draw
      */
-    void drawChar(BaseGfx<TColor>& gfx, char singleChar)
+    void drawChar(BaseGfx<TColor>& gfx, uint32_t codepoint)
     {
-        if (nullptr != m_font.getGfxFont())
+        if (nullptr != m_font.getUnicodeFont())
         {
             /* If text wrap around is enabled and the character is clipping,
              * jump to the next line.
@@ -397,7 +400,7 @@ public:
                 uint16_t charBoxWidth  = 0U;
                 uint16_t charBoxHeight = 0U;
 
-                if (true == m_font.getCharBoundingBox(singleChar, charBoxWidth, charBoxHeight))
+                if (true == m_font.getCharBoundingBox(codepoint, charBoxWidth, charBoxHeight))
                 {
                     if (gfx.getWidth() < (m_cursorX + charBoxWidth))
                     {
@@ -407,7 +410,7 @@ public:
                 }
             }
 
-            m_font.drawChar(gfx, m_cursorX, m_cursorY, singleChar, *m_brush);
+            m_font.drawChar(gfx, m_cursorX, m_cursorY, codepoint, *m_brush);
         }
     }
 
@@ -415,21 +418,21 @@ public:
      * Draw a text at given cursor position.
      *
      * @param[in] gfx   Graphics interface
-     * @param[in] text  Text which to draw
+     * @param[in] text  Text in UTF-8 which to draw
      */
     void drawText(BaseGfx<TColor>& gfx, const char* text)
     {
-        size_t idx = 0U;
+        size_t   idx       = 0U;
+        uint32_t codepoint = 0U;
 
-        if (nullptr == m_font.getGfxFont())
+        if (nullptr == m_font.getUnicodeFont())
         {
             return;
         }
 
-        while ('\0' != text[idx])
+        while (true == Utf8Decoder::next(text, idx, codepoint))
         {
-            drawChar(gfx, text[idx]);
-            ++idx;
+            drawChar(gfx, codepoint);
         }
     }
 
