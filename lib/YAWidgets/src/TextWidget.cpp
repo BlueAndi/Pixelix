@@ -35,7 +35,6 @@
  *****************************************************************************/
 #include "TextWidget.h"
 #include "TWTokenizer.h"
-#include "Utf8.h"
 
 #include <Fonts.h>
 #include <Util.h>
@@ -164,12 +163,9 @@ TextWidget::TextWidget(const String& str, const Color& color) :
     m_vAlignPosY(0)
 {
     TWTokenizer tokenizer;
-    String      formatStrIntern; /* Internal character encoding. */
-
-    Utf8::toIntern(m_formatStrNewUtf8, formatStrIntern);
 
     /* Build AST for the new format string. */
-    if (false == tokenizer.parse(m_astNew, formatStrIntern))
+    if (false == tokenizer.parse(m_astNew, m_formatStrNewUtf8))
     {
         m_formatStrNewUtf8.clear();
         m_prepareNewText = false;
@@ -252,11 +248,8 @@ void TextWidget::setFormatStr(const String& formatStrUtf8)
     {
         TWTokenizer          tokenizer;
         TWAbstractSyntaxTree ast;
-        String               formatStrIntern; /* Internal character encoding. */
 
-        Utf8::toIntern(formatStrUtf8, formatStrIntern);
-
-        if (false == tokenizer.parse(ast, formatStrIntern))
+        if (false == tokenizer.parse(ast, formatStrUtf8))
         {
             LOG_WARNING("Text format is invalid at pos %u", tokenizer.getErrorIndex());
         }

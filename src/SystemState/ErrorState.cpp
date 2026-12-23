@@ -42,7 +42,7 @@
 #include <Util.h>
 #include <Display.h>
 #include <YAFont.h>
-#include <TomThumb.h>
+#include <Fonts.h>
 #include <Board.h>
 #include <WiFi.h>
 
@@ -108,7 +108,7 @@ void ErrorState::entry(StateMachine& sm)
         else
         {
             const uint8_t   BRIGHTNESS_HALF = 128U; /* 50%*/
-            YAFont          font(&TomThumb);
+            YAFont          font(Fonts::getFontByType(Fonts::FONT_TYPE_DEFAULT));
             int16_t         cursorX = 0;
             int16_t         cursorY = display.getHeight() - 1;
             YAGfxSolidBrush brush(ColorDef::RED);

@@ -266,13 +266,13 @@ static void testTextWidget()
     TEST_ASSERT_EQUAL_UINT32(TEXT_COLOR, dynamic_cast<YAGfxSolidBrush&>(textWidget.getBrush()).getColor(0, 0));
 
     /* Check for default font */
-    TEST_ASSERT_NOT_NULL(textWidget.getFont().getGfxFont());
-    TEST_ASSERT_EQUAL_PTR(TextWidget::DEFAULT_FONT.getGfxFont(), textWidget.getFont().getGfxFont());
+    TEST_ASSERT_NOT_NULL(textWidget.getFont().getUnicodeFont());
+    TEST_ASSERT_EQUAL_PTR(TextWidget::DEFAULT_FONT.getUnicodeFont(), textWidget.getFont().getUnicodeFont());
 
     /* Font shall be used for drawing */
     textWidget.update(testGfx);
-    TEST_ASSERT_NOT_NULL(textWidget.getFont().getGfxFont());
-    TEST_ASSERT_EQUAL_PTR(TextWidget::DEFAULT_FONT.getGfxFont(), textWidget.getFont().getGfxFont());
+    TEST_ASSERT_NOT_NULL(textWidget.getFont().getUnicodeFont());
+    TEST_ASSERT_EQUAL_PTR(TextWidget::DEFAULT_FONT.getUnicodeFont(), textWidget.getFont().getUnicodeFont());
 
     /* Set text with valid format keyword and get text without format keyword back. */
     textWidget.setFormatStr("{hl}Hello World!");

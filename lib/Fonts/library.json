@@ -1,7 +1,7 @@
 {
     "name": "Fonts",
     "version": "0.1.0",
-    "description": "Fonts in Adafruit format structure adapted to YAFont.",
+    "description": "Unicode bitmap fonts for YAFont, generated from BDF files.",
     "authors": [{
         "name": "Andreas Merkle",
         "email": "web@blue-andi.de",
@@ -10,10 +10,6 @@
     }],
     "license": "MIT",
     "dependencies": [{
-        "owner": "muwerk",
-        "name": "mufonts",
-        "version": "~0.2.0"
-    }, {
         "name": "YAGfx"
     }],
     "frameworks": "*",

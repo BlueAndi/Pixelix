@@ -1,6 +1,6 @@
 # Fonts
 
-Bitmap fonts for the text rendering. Besides the legacy `TomThumb` font, Pixelix uses Unicode fonts which are generated from BDF files.
+Bitmap fonts for the text rendering. Pixelix uses Unicode fonts which are generated from BDF files.
 
 ## Fonts
 
