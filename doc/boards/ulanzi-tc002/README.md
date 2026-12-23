@@ -250,7 +250,7 @@ The sources show that buttons and knob are **claimed by kernel drivers and read 
 | Effect | Releases `/dev/spidev0.0` and `/dev/ttyS1`; nothing persists, a reboot always comes up stock | stated in docs |
 | Wi-Fi after stop | `wpa_supplicant` is its own init service (disabled, oneshot, started by the app with `ctl.start`) and keeps running. The DHCP client belongs to the stock app (the vendor busybox has no `udhcpc`), so a lease stays on `wlan0` until it expires and is not renewed. A known working network script loads `aic8800_bsp.ko` and `aic8800_fdrv.ko` from `/lib/modules/4.9.84` if `wlan0` is missing, starts the supplicant if `init.svc.wpa_supplicant` is not `running`, waits for carrier and starts `udhcpc` from its own static busybox. `getprop` only works with `ANDROID_PROPERTY_WORKSPACE` in the environment. | verified in source code (script), stated in docs (lease behaviour is our inference, unverified) |
 | Shell | adb shell is root. The vendor busybox is nearly empty (only `top` and `ifconfig` resolve). `/bin` has `cat ls cp mv rm mkdir chmod chown date df ps kill ping mount sync touch ln getprop setprop logcat reboot mksh sh`, plus `wpa_supplicant hostapd dnsmasq vold test_fb` and the `zk*` stack. A full busybox exists at `/res/bin/busybox` only on a device with a third-party runtime installed. | stated in docs |
-| adb | `adbd` on TCP 5555 without authentication; also over USB (`18d1:d002`) | stated in docs |
+| adb | `adbd` on TCP 5555 without authentication (`service.adb.tcp.port=5555` in `/etc/default.prop`); also over USB (`18d1:d002`). While Pixelix runs, the supervisor disables the TCP port, see "adb over the network" below. | verified on device |
 
 ### 6. Filesystems, /tmp, tools, time
 
@@ -372,6 +372,12 @@ The "Update" submenu of the web interface of the installed Pixelix takes the upd
 An upload is limited to 4 MiB and to what fits: the free space of `/tmp` (the file stays there until the restart), `MemAvailable` less 8 MiB, and the free space of `/data` less 64 KiB (firmware) or 512 KiB (filesystem). The supervisor checks the space on `/data` again before it applies the update and skips it otherwise (see `/tmp/pixelix/supervisor.log`); it also removes part files of interrupted uploads at its start.
 
 The supervisor and the bootstrap library are not updated this way; use `update` or `install` for them.
+
+### adb over the network
+
+The stock firmware lets `adbd` listen on TCP port 5555 without authentication, and `adb shell` is root: everybody in the Wi-Fi network could take over the device. Therefore the supervisor, right after it started Pixelix, sets `service.adb.tcp.port` to `0` (like `adb usb`) and restarts `adbd` (`ctl.stop`, wait for `stopped`, `ctl.start`). adb over USB stays, so the USB installer and `scripts/tc002_install.py` keep working. The property is not persistent: after a reboot `/etc/default.prop` applies again until the supervisor disables it. In the Ulanzi fallback the supervisor does not run, so adb over the network stays available for the recovery. A restarted supervisor (property already `0`) does not restart `adbd` again.
+
+Verified on a device (2026-12-23) after a reboot: the supervisor log shows the restart of `adbd` about 4.5 s after power-on, `/proc/net/tcp` no longer lists `00000000:15B3`, `adb connect <device-ip>:5555` is refused, adb over USB works (after the USB reconnect of the supervisor) and the web interface answers.
 
 ### Recovery
 

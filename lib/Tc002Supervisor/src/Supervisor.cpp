@@ -36,6 +36,7 @@
 #include "Supervisor.h"
 #include "JobPaths.h"
 #include "LinuxFileOps.h"
+#include "Services.h"
 #include "SupervisorLog.h"
 #include "SystemOps.h"
 
@@ -242,6 +243,11 @@ void Supervisor::run()
      */
     reportAppRunning();
     startProgram();
+
+    /* After the start, so the restart of adbd does not delay Pixelix. Not reached in the
+     * Ulanzi fallback, there adb over the network stays for the recovery.
+     */
+    (void)Services::disableNetworkAdb();
 
     while (0 == gIsStopRequested)
     {

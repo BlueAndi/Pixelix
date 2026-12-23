@@ -87,6 +87,15 @@ static const size_t MAX_PROPERTY_SIZE              = 256U;
 /** Poll period while reading the output of getprop in ms. */
 static const int GETPROP_POLL_MS                   = 100;
 
+/** Init service of the adb daemon. */
+static const char* ADB_SERVICE                     = "adbd";
+
+/** Property with the TCP port of adbd (5555 in /etc/default.prop). */
+static const char* ADB_TCP_PORT_PROPERTY           = "service.adb.tcp.port";
+
+/** TCP port value, which disables adb over the network (as set by "adb usb"). */
+static const char* ADB_TCP_PORT_OFF                = "0";
+
 /******************************************************************************
  * Public Methods
  *****************************************************************************/
@@ -131,26 +140,49 @@ bool Services::startAll()
 
     for (size_t idx = 0U; idx < (sizeof(START_SERVICES) / sizeof(START_SERVICES[0U])); ++idx)
     {
-        bool isStarted = false;
-
-        for (uint32_t attempt = 0U; (attempt < START_ATTEMPTS) && (false == isStarted); ++attempt)
+        if (false == startService(START_SERVICES[idx]))
         {
-            if (0U < attempt)
-            {
-                SystemOps::sleepMs(START_RETRY_MS);
-            }
-
-            isStarted = SystemOps::setProperty("ctl.start", START_SERVICES[idx]);
-        }
-
-        if (false == isStarted)
-        {
-            SupervisorLog::write("Could not start the %s service.", START_SERVICES[idx]);
             isSuccessful = false;
         }
     }
 
     return isSuccessful;
+}
+
+bool Services::disableNetworkAdb()
+{
+    bool        isDisabled = false;
+    std::string port;
+
+    if (false == getProperty(ADB_TCP_PORT_PROPERTY, port))
+    {
+        SupervisorLog::write("Failed to read %s, adb over the network is not disabled.", ADB_TCP_PORT_PROPERTY);
+    }
+    else if (ADB_TCP_PORT_OFF == port)
+    {
+        /* Already disabled in this boot, a restart of adbd would only end the adb sessions. */
+        isDisabled = true;
+    }
+    else if (false == SystemOps::setProperty(ADB_TCP_PORT_PROPERTY, ADB_TCP_PORT_OFF))
+    {
+        SupervisorLog::write("adb over the network is not disabled.");
+    }
+    else
+    {
+        /* adbd reads the port only at its start. ctl.restart is ignored by this init,
+         * and a ctl.start before the stop completed is ignored too.
+         */
+        const bool isStopped = (true == SystemOps::setProperty("ctl.stop", ADB_SERVICE)) && (true == waitStopped(ADB_SERVICE));
+
+        /* Start in any case: without adbd the device is not reachable over USB either. */
+        if ((true == startService(ADB_SERVICE)) && (true == isStopped))
+        {
+            SupervisorLog::write("adb over the network disabled, adb over USB stays.");
+            isDisabled = true;
+        }
+    }
+
+    return isDisabled;
 }
 
 bool Services::getProperty(const char* name, std::string& value)
@@ -259,6 +291,28 @@ bool Services::waitStopped(const char* name)
     }
 
     return isStopped;
+}
+
+bool Services::startService(const char* name)
+{
+    bool isStarted = false;
+
+    for (uint32_t attempt = 0U; (attempt < START_ATTEMPTS) && (false == isStarted); ++attempt)
+    {
+        if (0U < attempt)
+        {
+            SystemOps::sleepMs(START_RETRY_MS);
+        }
+
+        isStarted = SystemOps::setProperty("ctl.start", name);
+    }
+
+    if (false == isStarted)
+    {
+        SupervisorLog::write("Could not start the %s service.", name);
+    }
+
+    return isStarted;
 }
 
 void Services::killPixelixInstances()

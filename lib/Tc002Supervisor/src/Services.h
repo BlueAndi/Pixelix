@@ -107,6 +107,19 @@ public:
      */
     static bool getProperty(const char* name, std::string& value);
 
+    /**
+     * Disable adb over the network for the current boot: the stock firmware
+     * lets adbd listen on TCP port 5555 without authentication and with a
+     * root shell. Sets service.adb.tcp.port to 0 (like "adb usb") and restarts
+     * adbd, which ends all adb sessions. adb over USB stays. After a reboot
+     * the default of /etc/default.prop applies again, so the Ulanzi fallback
+     * keeps adb over the network for the recovery. Does nothing, if the
+     * property is already 0 (e.g. set by a previous supervisor instance).
+     *
+     * @return If adb over the network is disabled, it returns true otherwise false.
+     */
+    static bool disableNetworkAdb();
+
 private:
 
     /** Number of polls (1 s apart) until a service reports stopped. */
@@ -132,6 +145,15 @@ private:
      * @return If it stopped in time, it returns true otherwise false.
      */
     static bool waitStopped(const char* name);
+
+    /**
+     * Start a service. The start is tried a few times.
+     *
+     * @param[in] name  Service name
+     *
+     * @return If the start succeeded, it returns true otherwise false (the name is logged).
+     */
+    static bool startService(const char* name);
 
     /**
      * Kill the Pixelix instances of the developer run script with SIGKILL.
