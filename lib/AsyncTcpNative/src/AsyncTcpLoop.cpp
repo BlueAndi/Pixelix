@@ -189,6 +189,7 @@ void AsyncTcpLoop::process()
         std::vector<AsyncClient*> clients;
         bool                      isPollDue    = false;
         bool                      isAckPending = false;
+        bool                      isRxBuffered = false;
 
         FD_ZERO(&readSet);
         FD_ZERO(&writeSet);
@@ -243,6 +244,16 @@ void AsyncTcpLoop::process()
                         isAckPending = true;
                     }
 
+#if ASYNC_TCP_SSL_ENABLED
+                    /* The TLS session may hold received data, while the
+                     * socket itself is not readable anymore.
+                     */
+                    if (true == client->hasBufferedRxData())
+                    {
+                        isRxBuffered = true;
+                    }
+#endif /* ASYNC_TCP_SSL_ENABLED */
+
                     if (maxSocket < sock)
                     {
                         maxSocket = sock;
@@ -255,8 +266,10 @@ void AsyncTcpLoop::process()
 
         /* A pending acknowledge is notified below in this cycle. Waiting for a
          * socket event first would just delay the next chunk of a response.
+         * The same applies to received data, buffered by a TLS session.
          */
-        if (true == isAckPending)
+        if ((true == isAckPending) ||
+            (true == isRxBuffered))
         {
             timeout.tv_usec = 0L;
         }
@@ -299,6 +312,16 @@ void AsyncTcpLoop::process()
                     {
                         bool isReadable = (0 != FD_ISSET(sock, &readSet));
                         bool isWritable = (0 != FD_ISSET(sock, &writeSet));
+
+#if ASYNC_TCP_SSL_ENABLED
+                        /* Data buffered by the TLS session is processed like
+                         * data of a readable socket.
+                         */
+                        if (true == client->hasBufferedRxData())
+                        {
+                            isReadable = true;
+                        }
+#endif /* ASYNC_TCP_SSL_ENABLED */
 
                         /* A close requested by another thread is performed by
                          * the client processing, see AsyncClient::close().

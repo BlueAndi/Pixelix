@@ -109,6 +109,7 @@ static void testPeerCloseNotify(void);
 static void testPlainBytesFailHandshake(void);
 static void testInitFailsOnGarbagePem(void);
 static void testWantsWriteSurvivesRead(void);
+static void testFlushSendsPendingOutput(void);
 
 /******************************************************************************
  * Local Variables
@@ -160,6 +161,7 @@ extern int main(int argc, char** argv)
     RUN_TEST(testPlainBytesFailHandshake);
     RUN_TEST(testInitFailsOnGarbagePem);
     RUN_TEST(testWantsWriteSurvivesRead);
+    RUN_TEST(testFlushSendsPendingOutput);
 
     return UNITY_END();
 }
@@ -814,6 +816,64 @@ static void testWantsWriteSurvivesRead(void)
 
         if (TLS_RESULT_WANT_IO == result)
         {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+
+    TEST_ASSERT_EQUAL(TLS_RESULT_OK, result);
+    TEST_ASSERT_FALSE(session.wantsWrite());
+}
+
+/**
+ * Test that flush() sends the pending output and clears wantsWrite().
+ */
+static void testFlushSendsPendingOutput(void)
+{
+    TlsServerContext     context;
+    TlsSession           session;
+    Loopback             loopback(CLIENT_MODE_STALL, false);
+    std::vector<uint8_t> chunk(4096U, 0xA5U);
+    size_t               written  = 0U;
+    size_t               total    = 0U;
+    TlsResult            result   = TLS_RESULT_OK;
+    const auto           deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(TEST_TIMEOUT);
+    int                  sndBuf   = 4096;
+
+    (void)setsockopt(loopback.getSocket(), SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&sndBuf), sizeof(sndBuf));
+
+    initContext(context);
+    TEST_ASSERT_TRUE(session.init(context, static_cast<int>(loopback.getSocket())));
+
+    /* Not possible before the handshake. */
+    TEST_ASSERT_EQUAL(TLS_RESULT_ERROR, session.flush());
+
+    TEST_ASSERT_EQUAL(TLS_RESULT_OK, driveHandshake(session));
+
+    /* Nothing pending. */
+    TEST_ASSERT_EQUAL(TLS_RESULT_OK, session.flush());
+    TEST_ASSERT_FALSE(session.wantsWrite());
+
+    /* The client doesn't read, therefore the socket becomes full. */
+    while ((TLS_RESULT_OK == result) && (total < (512U * 1024U * 1024U)) && (std::chrono::steady_clock::now() < deadline))
+    {
+        result  = session.write(chunk.data(), chunk.size(), written);
+        total  += written;
+    }
+
+    TEST_ASSERT_EQUAL(TLS_RESULT_WANT_IO, result);
+    TEST_ASSERT_TRUE(session.wantsWrite());
+
+    /* Let the client drain, the pending output is sent by flush(). */
+    loopback.getResult().drain = true;
+    result                     = TLS_RESULT_WANT_IO;
+
+    while ((TLS_RESULT_WANT_IO == result) && (std::chrono::steady_clock::now() < deadline))
+    {
+        result = session.flush();
+
+        if (TLS_RESULT_WANT_IO == result)
+        {
+            TEST_ASSERT_TRUE(session.wantsWrite());
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     }

@@ -140,6 +140,21 @@ public:
     TlsResult write(const uint8_t* buffer, size_t size, size_t& written);
 
     /**
+     * Continue sending pending output, e.g. an alert or a handshake message,
+     * which a read() couldn't send because of a full socket (see wantsWrite()).
+     * Without pending output an empty application data record may be sent,
+     * which is allowed by the TLS specification.
+     *
+     * Don't use it instead of repeating a write(), which returned
+     * TLS_RESULT_WANT_IO. That write must be repeated with the same data.
+     *
+     * @return TLS_RESULT_OK if all output is sent, TLS_RESULT_WANT_IO if the socket
+     *         can't take data yet, TLS_RESULT_CLOSED if the peer closed the connection,
+     *         otherwise TLS_RESULT_ERROR.
+     */
+    TlsResult flush();
+
+    /**
      * Send the close notify alert to the peer. It is best effort, because it
      * never blocks.
      */
@@ -162,7 +177,9 @@ public:
 
     /**
      * Does the session wait for a writable socket? It is true, if the last
-     * handshake or write step returned TLS_RESULT_WANT_IO because of a full socket.
+     * handshake, write or flush step or a read returned TLS_RESULT_WANT_IO because
+     * of a full socket. A read never clears it, a successful handshake, write or
+     * flush does.
      *
      * @return If the session waits for a writable socket, it returns true. Otherwise false.
      */

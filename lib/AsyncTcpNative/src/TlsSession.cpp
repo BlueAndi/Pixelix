@@ -208,6 +208,33 @@ TlsResult TlsSession::write(const uint8_t* buffer, size_t size, size_t& written)
     return result;
 }
 
+TlsResult TlsSession::flush()
+{
+    TlsResult result = TLS_RESULT_ERROR;
+
+    if (true == m_isHandshakeDone)
+    {
+        /* mbedTLS has no public flush. A zero length write sends the pending
+         * output first and continues a post handshake step, see mbedtls_ssl_write().
+         */
+        static const uint8_t EMPTY = 0U;
+        const int            ret   = mbedtls_ssl_write(&m_ssl, &EMPTY, 0U);
+
+        m_wantsWrite               = false;
+
+        if (0 <= ret)
+        {
+            result = TLS_RESULT_OK;
+        }
+        else
+        {
+            result = mapError(ret);
+        }
+    }
+
+    return result;
+}
+
 void TlsSession::closeNotify()
 {
     if (true == m_isHandshakeDone)
