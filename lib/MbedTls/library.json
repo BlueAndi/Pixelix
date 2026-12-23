@@ -1,0 +1,21 @@
+{
+    "name": "MbedTls",
+    "version": "3.6.8",
+    "description": "mbed TLS, the TLS and X.509 library, in the 3.6 LTS version with the Pixelix configuration. See UPDATING.md.",
+    "authors": [{
+        "name": "The Mbed TLS Contributors",
+        "url": "https://github.com/Mbed-TLS/mbedtls",
+        "maintainer": true
+    }],
+    "license": "Apache-2.0",
+    "build": {
+        "srcDir": "mbedtls",
+        "includeDir": "mbedtls/include",
+        "srcFilter": [
+            "+<library/*.c>"
+        ],
+        "extraScript": "link_bcrypt.py"
+    },
+    "frameworks": "*",
+    "platforms": "native"
+}

@@ -504,6 +504,7 @@ jobs:
           find src lib include \
             -path 'lib/HalLedMatrixNative/src/imgui' -prune -o \
             -path 'lib/libwebp' -prune -o \
+            -path 'lib/MbedTls' -prune -o \
             \( -iname '*.h' -o -iname '*.hpp' -o -iname '*.cpp' \) \
             -print | xargs -r clang-format --dry-run --Werror
 
