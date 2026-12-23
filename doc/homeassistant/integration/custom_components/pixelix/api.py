@@ -88,6 +88,7 @@ class PixelixResponseError(PixelixError):
 class PixelixClient:
     """Client for the REST API of one Pixelix device."""
 
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def __init__(
         self,
         session: aiohttp.ClientSession,
@@ -95,6 +96,7 @@ class PixelixClient:
         port: int,
         username: str,
         password: str,
+        use_ssl: bool = False,
     ) -> None:
         """Create the client.
 
@@ -105,12 +107,16 @@ class PixelixClient:
             port: Port of the web server of the device.
             username: Web login user of the device.
             password: Web login password of the device.
+            use_ssl: True to talk to the device over HTTPS. The certificate
+                check is a property of the session.
 
         Returns:
             None.
         """
         self._session = session
-        self._base_url = URL.build(scheme="http", host=host, port=port)
+        self._base_url = URL.build(
+            scheme="https" if use_ssl else "http", host=host, port=port
+        )
         self._hostname: str | None = None
         self._sw_version: str | None = None
         self._hw_version: str | None = None
@@ -128,7 +134,8 @@ class PixelixClient:
             self: The client instance.
 
         Returns:
-            The URL, e.g. ``http://192.168.1.10``.
+            The URL, e.g. ``http://192.168.1.10`` or
+            ``https://192.168.1.10``.
         """
         return str(self._base_url)
 

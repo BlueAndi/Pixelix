@@ -47,7 +47,9 @@ from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
     CONF_PORT,
+    CONF_SSL,
     CONF_USERNAME,
+    CONF_VERIFY_SSL,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import (
@@ -339,12 +341,16 @@ def _create_client(
     Returns:
         The client, which uses the HTTP session of Home Assistant.
     """
+    # An entry of an older version has neither option: plain HTTP.
     return PixelixClient(
-        async_get_clientsession(hass),
+        async_get_clientsession(
+            hass, verify_ssl=entry.data.get(CONF_VERIFY_SSL, False)
+        ),
         entry.data[CONF_HOST],
         entry.data[CONF_PORT],
         entry.data[CONF_USERNAME],
         entry.data[CONF_PASSWORD],
+        entry.data.get(CONF_SSL, False),
     )
 
 

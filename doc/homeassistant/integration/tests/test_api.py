@@ -87,6 +87,26 @@ def create_client(hass: HomeAssistant) -> PixelixClient:
     )
 
 
+async def test_base_url_https(hass: HomeAssistant) -> None:
+    """A client with SSL uses the https scheme and omits the default port.
+
+    Args:
+        hass: Home Assistant test instance.
+
+    Returns:
+        None.
+    """
+    session = async_get_clientsession(hass)
+
+    https = PixelixClient(session, "h", 443, "luke", SECRET, use_ssl=True)
+    other = PixelixClient(session, "h", 8443, "luke", SECRET, use_ssl=True)
+    plain = PixelixClient(session, "h", 80, "luke", SECRET)
+
+    assert https.base_url == "https://h"
+    assert other.base_url == "https://h:8443"
+    assert plain.base_url == "http://h"
+
+
 async def test_device_id(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
