@@ -67,8 +67,8 @@ def _link_entropy_library(build_env: Any) -> None:
     target_os = build_env.get("PIXELIX_TARGET_OS", sys.platform)
 
     if target_os.startswith("win"):
-        # The library is appended to the linker command of the whole program,
-        # not only of this library, therefore the global environment is used.
+        # LIBS of the library build environment are passed to the linker
+        # command of the whole program, not only to this library.
         build_env.Append(LIBS=["bcrypt"])
 
 ################################################################################
