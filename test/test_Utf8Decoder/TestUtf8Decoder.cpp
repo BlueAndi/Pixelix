@@ -63,6 +63,9 @@ static void testStrayContinuation();
 static void testOverlong();
 static void testSurrogate();
 static void testAboveMax();
+static void testOverlongLongForms();
+static void testRangeBoundaries();
+static void testTruncatedMultiByteAtEnd();
 static void testControlCharactersAreSkipped();
 static void testNewlineIsKept();
 static void testNullString();
@@ -112,6 +115,9 @@ extern int main(int argc, char** argv)
     RUN_TEST(testOverlong);
     RUN_TEST(testSurrogate);
     RUN_TEST(testAboveMax);
+    RUN_TEST(testOverlongLongForms);
+    RUN_TEST(testRangeBoundaries);
+    RUN_TEST(testTruncatedMultiByteAtEnd);
     RUN_TEST(testControlCharactersAreSkipped);
     RUN_TEST(testNewlineIsKept);
     RUN_TEST(testNullString);
@@ -268,10 +274,92 @@ static void testSurrogate()
  */
 static void testAboveMax()
 {
-    const char* str = "\xF4\x90\x80\x80";
-    size_t      idx = 0U;
+    const char* str       = "\xF4\x90\x80\x80";
+    size_t      idx       = 0U;
+    uint32_t    codepoint = 0U;
 
     expectNext(str, 1U, Utf8Decoder::REPLACEMENT_CHARACTER, idx);
+    expectNext(str, 2U, Utf8Decoder::REPLACEMENT_CHARACTER, idx);
+    expectNext(str, 3U, Utf8Decoder::REPLACEMENT_CHARACTER, idx);
+    expectNext(str, 4U, Utf8Decoder::REPLACEMENT_CHARACTER, idx);
+    TEST_ASSERT_FALSE(Utf8Decoder::next(str, idx, codepoint));
+}
+
+/**
+ * Overlong three and four byte forms are invalid.
+ */
+static void testOverlongLongForms()
+{
+    const char* str3      = "\xE0\x80\xAF";
+    const char* str4      = "\xF0\x80\x80\xAF";
+    const char* str5      = "\xE0\x9F\xBF";
+    size_t      idx       = 0U;
+    uint32_t    codepoint = 0U;
+
+    for (size_t i = 1U; i <= 3U; ++i)
+    {
+        expectNext(str3, i, Utf8Decoder::REPLACEMENT_CHARACTER, idx);
+    }
+    TEST_ASSERT_FALSE(Utf8Decoder::next(str3, idx, codepoint));
+
+    idx = 0U;
+    for (size_t i = 1U; i <= 4U; ++i)
+    {
+        expectNext(str4, i, Utf8Decoder::REPLACEMENT_CHARACTER, idx);
+    }
+    TEST_ASSERT_FALSE(Utf8Decoder::next(str4, idx, codepoint));
+
+    /* U+07FF encoded with three bytes is overlong. */
+    idx = 0U;
+    for (size_t i = 1U; i <= 3U; ++i)
+    {
+        expectNext(str5, i, Utf8Decoder::REPLACEMENT_CHARACTER, idx);
+    }
+    TEST_ASSERT_FALSE(Utf8Decoder::next(str5, idx, codepoint));
+}
+
+/**
+ * Valid and invalid range boundaries.
+ */
+static void testRangeBoundaries()
+{
+    size_t idx = 0U;
+
+    expectNext("\xE0\xA0\x80", 3U, 0x0800U, idx);
+
+    idx = 0U;
+    expectNext("\xF0\x90\x80\x80", 4U, 0x10000U, idx);
+
+    idx = 0U;
+    expectNext("\xF4\x8F\xBF\xBF", 4U, 0x10FFFFU, idx);
+
+    /* Lead byte F5 is never valid. */
+    idx = 0U;
+    expectNext("\xF5\x80\x80\x80", 1U, Utf8Decoder::REPLACEMENT_CHARACTER, idx);
+}
+
+/**
+ * Multi byte sequences cut off by the NUL must not read beyond it.
+ * A sentinel behind the NUL would be decoded if it was read.
+ */
+static void testTruncatedMultiByteAtEnd()
+{
+    const char buf3[]    = { '\xE2', '\x82', '\0', 'A', '\0' };
+    const char buf4[]    = { '\xF0', '\x9F', '\x8E', '\0', 'A', '\0' };
+    size_t     idx       = 0U;
+    uint32_t   codepoint = 0U;
+
+    expectNext(buf3, 1U, Utf8Decoder::REPLACEMENT_CHARACTER, idx);
+    expectNext(buf3, 2U, Utf8Decoder::REPLACEMENT_CHARACTER, idx);
+    TEST_ASSERT_FALSE(Utf8Decoder::next(buf3, idx, codepoint));
+    TEST_ASSERT_EQUAL_UINT32(2U, idx);
+
+    idx = 0U;
+    expectNext(buf4, 1U, Utf8Decoder::REPLACEMENT_CHARACTER, idx);
+    expectNext(buf4, 2U, Utf8Decoder::REPLACEMENT_CHARACTER, idx);
+    expectNext(buf4, 3U, Utf8Decoder::REPLACEMENT_CHARACTER, idx);
+    TEST_ASSERT_FALSE(Utf8Decoder::next(buf4, idx, codepoint));
+    TEST_ASSERT_EQUAL_UINT32(3U, idx);
 }
 
 /**
