@@ -25,12 +25,13 @@ displayed as ordinary text.
 | `{lgtc}` | Activate linear gradient text color. |
 | `{hl}`, `{hc}`, `{hr}` | Align text left, center, or right. |
 | `{vt}`, `{vc}`, `{vb}` | Align text top, center, or bottom. |
-| `{0xCC}` | Insert a special character (`CC` in hex). |
 
 When using these keywords through the
 [REST API](https://app.swaggerhub.com/apis/BlueAndi/Pixelix/1.10.0), percent
 encode unsafe ASCII characters. Keywords can be combined; do not add spaces
 inside a keyword.
+
+Text is sent as UTF-8. Characters which are missing in the font are shown as `�`.
 
 | Source text | URL-encoded text | Result |
 | --- | --- | --- |

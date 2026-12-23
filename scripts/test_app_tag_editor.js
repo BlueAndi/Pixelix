@@ -34,7 +34,7 @@ test("parse applies gradient and switches brushes", () => {
 test("parse applies horizontal alignment only if text follows", () => {
     assert.equal(tagEditor.parse("12{hr}").hAlign, "left");
     assert.equal(tagEditor.parse("{hc}12{hr}").hAlign, "center");
-    assert.equal(tagEditor.parse("{hc}12{hr}{0x41}").hAlign, "right");
+    assert.equal(tagEditor.parse("{hc}12{hr}x").hAlign, "right");
 });
 
 test("parse maps horizontal gradient direction", () => {
@@ -51,8 +51,9 @@ test("parse skips unknown tags and bad parameters", () => {
     assert.equal(tagEditor.parse("a{foo}b").isValid, true);
 });
 
-test("parse replaces special character codes with the placeholder", () => {
-    assert.deepEqual(tagEditor.parse("a{0x7F}b").runs, [{ text: "a" + tagEditor.SPECIAL_CHAR_PLACEHOLDER + "b", brush: WHITE }]);
+test("parse skips the removed special character keyword", () => {
+    assert.deepEqual(tagEditor.parse("a{0x7F}b").runs, [{ text: "ab", brush: WHITE }]);
+    assert.equal(tagEditor.SPECIAL_CHAR_PLACEHOLDER, undefined);
 });
 
 test("parse handles escaped braces", () => {
@@ -193,17 +194,6 @@ test("parse carries text which ends with an escaped character behind the next ta
 
 test("parse shows nothing for text which ends with a single backslash, like the firmware", () => {
     assert.deepEqual(tagEditor.parse("ab\\"), { isValid: true, hAlign: "left", vAlign: "top", runs: [] });
-});
-
-test("parse accepts special character codes like the firmware", () => {
-    const text = function (value) {
-        return tagEditor.parse(value).runs[0].text;
-    };
-
-    assert.equal(text("a{0X41}b"), "ab");
-    assert.equal(text("a{0x041}b"), "a" + tagEditor.SPECIAL_CHAR_PLACEHOLDER + "b");
-    assert.equal(text("a{0xff}b"), "a" + tagEditor.SPECIAL_CHAR_PLACEHOLDER + "b");
-    assert.equal(text("a{0x100}b"), "ab");
 });
 
 test("isGradientRangeValid checks offset and length against the firmware range", () => {

@@ -258,11 +258,6 @@ void TextWidget::setFormatStr(const String& formatStrUtf8)
             m_formatStrNewUtf8 = formatStrUtf8;
             m_prepareNewText   = true;
             m_astNew           = std::move(ast);
-
-            /* Convert special character codes here to avoid that they need
-             * later always special handling.
-             */
-            specialCharacterCodeKeywordToText(m_astNew);
         }
     }
 }
@@ -582,34 +577,6 @@ void TextWidget::paint(YAGfx& gfx)
 
     /* Handle fade effect. */
     handleFadeEffect();
-}
-
-void TextWidget::specialCharacterCodeKeywordToText(TWAbstractSyntaxTree& ast)
-{
-    uint32_t astLength = ast.length();
-    uint32_t idx;
-
-    for (idx = 0U; idx < astLength; ++idx)
-    {
-        TWToken& token = ast[idx];
-
-        if (TWToken::TYPE_KEYWORD == token.getType())
-        {
-            if (true == isKeywordEqual("{0x*}", token.getStr().c_str()))
-            {
-                size_t  length      = token.getStr().length();
-                String  charCodeStr = token.getStr().substring(1U, length - 1U); /* {0x*} */
-                uint8_t charCode    = 0U;
-                bool    convStatus  = Util::strToUInt8(charCodeStr, charCode);
-
-                if (true == convStatus)
-                {
-                    token.setType(TWToken::TYPE_TEXT);
-                    token.setStr(String(static_cast<char>(charCode)));
-                }
-            }
-        }
-    }
 }
 
 void TextWidget::getText(String& text, const TWAbstractSyntaxTree& ast) const

@@ -10,11 +10,6 @@
  */
 const tagEditor = ("object" === typeof window) ? (window.tagEditor = window.tagEditor || {}) : {};
 
-/* Shown in the preview instead of a special character code, because the glyph
- * depends on the font used by the firmware.
- */
-tagEditor.SPECIAL_CHAR_PLACEHOLDER = "□";
-
 /* Firmware defaults, see TextWidget.h */
 tagEditor._DEFAULT_COLOR = "#FFFFFF";
 tagEditor._DEFAULT_GRADIENT = { type: "gradient", direction: "vertical", startColor: "#FF0000", endColor: "#0000FF" };
@@ -186,11 +181,6 @@ tagEditor.parse = function (text) {
             if (null !== color) {
                 solidBrush = { type: "solid", color: color };
                 brush = solidBrush;
-            }
-        } else if (true === /^\{0x[0-9a-fA-F]+\}$/.test(tag)) {
-            /* The firmware converts it to a text, if its a valid character code. */
-            if (0xFF >= Number.parseInt(tag.substring(3, tag.length - 1), 16)) {
-                addText(tagEditor.SPECIAL_CHAR_PLACEHOLDER);
             }
         } else {
             /* Unknown tags are skipped. */
@@ -476,23 +466,6 @@ tagEditor._createAlignmentTab = function () {
     return pane;
 };
 
-tagEditor._createCharacterTab = function () {
-    const pane = tagEditor._create("div", tagEditor._ROW_CLASS);
-    const code = tagEditor._create("input", "form-control form-control-sm tag-editor-number", undefined, { "type": "text", "maxlength": "2", "placeholder": "CC", "aria-label": "Character code in hex (00-FF)", "title": "Character code in hex (00-FF)" });
-
-    pane.append(code, tagEditor._createButton("Add character", function () {
-        const isValid = /^[0-9a-f]{1,2}$/i.test(code.value);
-
-        code.classList.toggle("is-invalid", false === isValid);
-
-        if (true === isValid) {
-            tagEditor._insert("{0x" + code.value.toUpperCase().padStart(2, "0") + "}");
-        }
-    }));
-
-    return pane;
-};
-
 /* Create a tab with plugin specific tags, one button per item. */
 tagEditor._createItemsTab = function (tab) {
     const pane = tagEditor._create("div", tagEditor._ROW_CLASS);
@@ -524,8 +497,7 @@ tagEditor._build = function (options) {
     const tabs = [
         { title: "Color", pane: tagEditor._createColorTab() },
         { title: "Gradient", pane: tagEditor._createGradientTab() },
-        { title: "Alignment", pane: tagEditor._createAlignmentTab() },
-        { title: "Character", pane: tagEditor._createCharacterTab() }
+        { title: "Alignment", pane: tagEditor._createAlignmentTab() }
     ];
 
     (options.extraTabs || []).forEach(function (tab) {
