@@ -25,8 +25,12 @@
 ###############################################################################
 # Imports
 ###############################################################################
+import hashlib
 import json
 from pathlib import Path
+import re
+import shutil
+import subprocess
 
 import pytest
 
@@ -84,6 +88,11 @@ FF80
 ENDCHAR
 ENDFONT
 """
+
+_FONTS_ROOT: Path = Path(__file__).resolve().parent.parent
+_FONTS_CONFIG: Path = _FONTS_ROOT / "tools" / "fonts.json"
+_REPO_ROOT: Path = _FONTS_ROOT.parent.parent
+_CLANG_FORMAT_VERSION: int = 18
 
 _SOURCE = SourceConfig(
     url="https://example.com/fonts",
@@ -301,3 +310,56 @@ def test_main_generates_all_configured_fonts(tmp_path: Path) -> None:
         text = (tmp_path / "out" / f"{name}.h").read_text(encoding="utf-8")
         assert f"const UnicodeFont {name} PROGMEM" in text
         assert "U+4E00" not in text
+
+
+def _clang_format_major() -> int | None:
+    """Get the major version of the clang-format on the path.
+
+    Returns:
+        Major version, None if clang-format is not installed or its version is unknown.
+    """
+    executable = shutil.which("clang-format")
+    major = None
+
+    if executable is not None:
+        output = subprocess.run([executable, "--version"], capture_output=True, text=True, check=True).stdout
+        match = re.search(r"version (\d+)\.", output)
+
+        if match is not None:
+            major = int(match.group(1))
+
+    return major
+
+
+def test_committed_font_headers_are_up_to_date() -> None:
+    """The committed headers are the clang-formatted generator output of the committed BDF files."""
+    major = _clang_format_major()
+
+    if major != _CLANG_FORMAT_VERSION:
+        pytest.skip(f"clang-format {_CLANG_FORMAT_VERSION} is required to compare the headers, found: {major}.")
+
+    config = gen.load_config(_FONTS_CONFIG)
+
+    for font_config in config.fonts:
+        font = gen.parse_bdf(_FONTS_ROOT / font_config.bdf)
+        codepoints = gen.select_codepoints(font, font_config.exclude)
+        text = gen.render_header(font, codepoints, font_config.name, config.sources[font_config.source])
+        output = _FONTS_ROOT / font_config.output
+        formatted = subprocess.run(
+            ["clang-format", f"--assume-filename={output}", f"--style=file:{_REPO_ROOT / '.clang-format'}"],
+            input=text.encode("utf-8"),
+            capture_output=True,
+            check=True,
+        ).stdout
+
+        assert formatted == output.read_bytes(), f"{font_config.output} is outdated, regenerate it."
+
+
+def test_committed_bdf_files_match_checksums() -> None:
+    """Every fetched source file has the checksum of fonts.json."""
+    config = gen.load_config(_FONTS_CONFIG)
+
+    for source in config.sources.values():
+        for item in source.files:
+            data = (_FONTS_ROOT / item.target).read_bytes()
+            assert hashlib.sha256(data).hexdigest() == item.sha256, item.target

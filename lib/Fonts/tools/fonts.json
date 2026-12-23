@@ -1,0 +1,51 @@
+{
+  "sources": {
+    "matrix-fonts": {
+      "url": "https://raw.githubusercontent.com/trip5/Matrix-Fonts",
+      "commit": "24dd4e0b14515368f093392ec1d8ef1c78c3956b",
+      "copyright": "Copyright (c) 2026 Trip5",
+      "license": "MIT (https://github.com/trip5/Matrix-Fonts), the BDF files are marked CC-BY",
+      "files": [
+        {
+          "path": "6-series/MatrixLight6.bdf",
+          "target": "bdf/matrix-fonts/MatrixLight6.bdf",
+          "sha256": "d7232bd886c963b0f87e786fd870ee0648ce2db20a55d6d4b74eb5e47bd5598a"
+        },
+        {
+          "path": "8-series/MatrixLight8.bdf",
+          "target": "bdf/matrix-fonts/MatrixLight8.bdf",
+          "sha256": "6ab66dfed4fe5ddb162c1bb01011132fdecac59c4786c3aad26c29c513d393a1"
+        },
+        {
+          "path": "LICENSE",
+          "target": "bdf/matrix-fonts/LICENSE",
+          "sha256": "252edd1ee9f4256fe4f7abb723c405916b7cd6b4d58f1b80bb2a0b6238200e46"
+        }
+      ]
+    }
+  },
+  "fonts": [
+    {
+      "name": "MatrixLight6",
+      "source": "matrix-fonts",
+      "bdf": "bdf/matrix-fonts/MatrixLight6.bdf",
+      "output": "src/MatrixLight6.h",
+      "exclude": [
+        "0x1100-0x11FF",
+        "0x3000-0x9FFF",
+        "0xAC00-0xD7AF"
+      ]
+    },
+    {
+      "name": "MatrixLight8",
+      "source": "matrix-fonts",
+      "bdf": "bdf/matrix-fonts/MatrixLight8.bdf",
+      "output": "src/MatrixLight8.h",
+      "exclude": [
+        "0x1100-0x11FF",
+        "0x3000-0x9FFF",
+        "0xAC00-0xD7AF"
+      ]
+    }
+  ]
+}
