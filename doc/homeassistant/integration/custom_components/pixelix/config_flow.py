@@ -183,6 +183,7 @@ class PixelixConfigFlow(ConfigFlow, domain=DOMAIN):
                         CONF_HOST: host,
                         CONF_PORT: port,
                         CONF_SSL: use_ssl,
+                        CONF_VERIFY_SSL: user_input[CONF_VERIFY_SSL],
                     }
                 )
                 # The host name names the device, the address may change.
@@ -208,6 +209,12 @@ class PixelixConfigFlow(ConfigFlow, domain=DOMAIN):
         The permanent unique id is determined from the device status when
         credentials are confirmed.
 
+        An announcement never weakens an existing entry. It may change the
+        host, and it may upgrade a plain entry to HTTPS if the device
+        announces port 443. An entry which uses HTTPS keeps its port and
+        scheme if it is announced on another port, and the certificate
+        check of an entry is never changed.
+
         Args:
             self: The config flow instance.
             discovery_info: The mDNS service information of the device.
@@ -223,7 +230,7 @@ class PixelixConfigFlow(ConfigFlow, domain=DOMAIN):
 
         await self.async_set_unique_id(normalize_name(name))
         self._abort_if_unique_id_configured(
-            updates={CONF_HOST: host, CONF_PORT: port, CONF_SSL: use_ssl}
+            updates=self._discovery_updates(host, port, use_ssl)
         )
         self._async_abort_entries_match({CONF_HOST: host})
 
@@ -261,11 +268,9 @@ class PixelixConfigFlow(ConfigFlow, domain=DOMAIN):
             if error is None:
                 await self.async_set_unique_id(normalize_name(device_id))
                 self._abort_if_unique_id_configured(
-                    updates={
-                        CONF_HOST: self._host,
-                        CONF_PORT: self._port,
-                        CONF_SSL: self._ssl,
-                    }
+                    updates=self._discovery_updates(
+                        self._host, self._port, self._ssl
+                    )
                 )
                 return self.async_create_entry(
                     title=hostname or self._name or device_id,
@@ -360,6 +365,32 @@ class PixelixConfigFlow(ConfigFlow, domain=DOMAIN):
             },
             errors=errors,
         )
+
+    def _discovery_updates(
+        self, host: str, port: int, use_ssl: bool
+    ) -> dict[str, Any]:
+        """Select the data which a discovery may change in an existing entry.
+
+        Args:
+            self: The config flow instance.
+            host: The address of the announced device.
+            port: The announced port of the web server.
+            use_ssl: True if the announced port is the HTTPS port.
+
+        Returns:
+            Only the host if the entry of the device already uses HTTPS and
+            the device is not announced as HTTPS, because a discovery must
+            not send the web login in cleartext. Otherwise the host, the
+            port and the SSL flag.
+        """
+        entry = self.hass.config_entries.async_entry_for_domain_unique_id(
+            DOMAIN, self.unique_id or ""
+        )
+
+        if entry is not None and entry.data.get(CONF_SSL, False) and not use_ssl:
+            return {CONF_HOST: host}
+
+        return {CONF_HOST: host, CONF_PORT: port, CONF_SSL: use_ssl}
 
     # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     async def _async_authenticate(

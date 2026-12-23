@@ -50,6 +50,7 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import (
 
 from custom_components.pixelix.config_flow import _parse_host
 from custom_components.pixelix.const import DOMAIN
+from custom_components.pixelix.validation import normalize_name
 
 from .helpers import (
     DEVICE_ID_A,
@@ -291,6 +292,71 @@ def test_parse_host_http_keeps_plain(
         None.
     """
     assert _parse_host(value, default_port) == expected
+
+
+@pytest.mark.parametrize(
+    ("ssl", "verify", "port", "announced", "expected_ssl", "expected_port"),
+    [
+        # A plain entry is upgraded if the device announces HTTPS.
+        (False, False, 80, 443, True, 443),
+        # A secured entry is never downgraded by a plain announcement, its
+        # port and certificate check stay.
+        (True, True, 443, 80, True, 443),
+        (True, False, 8443, 80, True, 8443),
+        # The certificate check is not changed by an upgrade or the same port.
+        (True, True, 443, 443, True, 443),
+        (False, True, 80, 443, True, 443),
+    ],
+)
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+async def test_zeroconf_rediscovery_keeps_security(
+    hass: HomeAssistant,
+    ssl: bool,
+    verify: bool,
+    port: int,
+    announced: int,
+    expected_ssl: bool,
+    expected_port: int,
+) -> None:
+    """Discovery only upgrades to SSL and never changes the certificate check.
+
+    Args:
+        hass: The Home Assistant instance.
+        ssl: The SSL flag of the existing entry.
+        verify: The certificate check of the existing entry.
+        port: The port of the existing entry.
+        announced: The port which the mDNS announcement contains.
+        expected_ssl: The SSL flag of the entry after the discovery.
+        expected_port: The port of the entry after the discovery.
+
+    Returns:
+        None.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        unique_id=normalize_name(HOSTNAME_A),
+        data={
+            **USER_INPUT,
+            CONF_PORT: port,
+            CONF_SSL: ssl,
+            CONF_VERIFY_SSL: verify,
+        },
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_ZEROCONF},
+        data=zeroconf_info(HOSTNAME_A, HOST_B, announced),
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_HOST] == HOST_B
+    assert entry.data[CONF_SSL] is expected_ssl
+    assert entry.data[CONF_PORT] == expected_port
+    assert entry.data[CONF_VERIFY_SSL] is verify
 
 
 @pytest.mark.parametrize(
