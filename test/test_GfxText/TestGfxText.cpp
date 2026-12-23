@@ -234,8 +234,21 @@ static void testBoundingBoxMultiLineMultiByte()
  */
 static void testDegreeSignIsDrawn()
 {
-    verifyTextIsDrawn(Fonts::FONT_TYPE_DEFAULT, "\xC2\xB0");
-    verifyTextIsDrawn(Fonts::FONT_TYPE_LARGE, "\xC2\xB0");
+    const Fonts::FontType fontTypes[] = { Fonts::FONT_TYPE_DEFAULT, Fonts::FONT_TYPE_LARGE };
+
+    for (const Fonts::FontType fontType : fontTypes)
+    {
+        const YAFont&   font     = Fonts::getFontByType(fontType);
+        const GFXglyph* degree   = font.getGlyph(0xB0U);
+        const GFXglyph* fallback = font.getGlyph(0xFFFDU);
+
+        /* The font shall have its own degree sign and not draw the replacement character. */
+        TEST_ASSERT_NOT_NULL(degree);
+        TEST_ASSERT_NOT_NULL(fallback);
+        TEST_ASSERT_NOT_EQUAL(fallback, degree);
+
+        verifyTextIsDrawn(fontType, "\xC2\xB0");
+    }
 }
 
 /**

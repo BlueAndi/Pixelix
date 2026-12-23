@@ -22,7 +22,7 @@ boards or optional features.
 | [arduino-sht](https://github.com/Sensirion/arduino-sht) | Reads the SHT3x family of temperature and humidity sensors | BSD-3-Clause |
 | [TFT_eSPI](https://github.com/Bodmer/TFT_eSPI) | Arduino and PlatformIO display library for TFT driver chips | Mixed: MIT, BSD, FreeBSD |
 | [arduinoFFT](https://github.com/kosme/arduinoFFT) | Fast Fourier Transform for Arduino | GPL-3.0 |
-| [mufonts](https://github.com/muwerk/mufonts) | Fonts compatible with the Adafruit GFX library | MIT |
+| [Matrix-Fonts](https://github.com/trip5/Matrix-Fonts) | Unicode bitmap fonts MatrixLight6 and MatrixLight8 by Trip5 | MIT |
 | [JSZip](https://github.com/Stuk/jszip) | Creates, reads, and edits ZIP files in JavaScript | MIT |
 | [FileSaver.js](https://github.com/eligrey/FileSaver.js) | Saves files on the client side | MIT |
 | [PubSubClient3](https://github.com/hmueller01/pubsubclient3) | MQTT publish/subscribe client | MIT |

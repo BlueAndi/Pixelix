@@ -31,13 +31,13 @@ When using these keywords through the
 encode unsafe ASCII characters. Keywords can be combined; do not add spaces
 inside a keyword.
 
-Text is sent as UTF-8. Characters which are missing in the font are shown as `�`.
-
 | Source text | URL-encoded text | Result |
 | --- | --- | --- |
 | `{hl}{#ff0000}Hi!` | `%7Bhl%7D%7B%23ff0000%7DHi!` | Left-aligned red text |
 | `{hc}{#ff0000}Hi!` | `%7Bhc%7D%7B%23ff0000%7DHi!` | Centered red text |
 | `{hr}{#ff0000}Hi!` | `%7Bhr%7D%7B%23ff0000%7DHi!` | Right-aligned red text |
+
+Text is sent as UTF-8. Characters which are missing in the font are shown as `�`.
 
 ### The display shows an error code such as "E4". What does it mean?
 

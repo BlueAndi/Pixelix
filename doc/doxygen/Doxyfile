@@ -1097,7 +1097,8 @@ EXCLUDE                = ../../lib/ArduinoNative \
                          ../../lib/Os/src/native \
                          ../../lib/HalHub75Esp32 \
                          ../../lib/HalTftDisplay \
-                         ../../lib/Fonts/src/TomThumb.h \
+                         ../../lib/Fonts/src/MatrixLight6.h \
+                         ../../lib/Fonts/src/MatrixLight8.h \
                          ../../lib/HalLedMatrixNative/src/imgui \
                          ../../lib/libwebp
 
