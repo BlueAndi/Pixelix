@@ -37,6 +37,8 @@
 
 #include <Logging.h>
 #include <Pin.h>
+#include <PsAllocator.hpp>
+#include <TypedAllocator.hpp>
 
 /******************************************************************************
  * Compiler Switches
@@ -108,10 +110,14 @@ bool AudioDrv::start()
              */
             m_sampleWriteIndex = 0U;
 
+            if (false == allocateSampleBuffer())
+            {
+                isSuccessful = false;
+            }
             /* Initialize I2S first to get a valid queue handle, which
              * the task will use to receive I2S events.
              */
-            if (false == initI2S())
+            else if (false == initI2S())
             {
                 isSuccessful = false;
             }
@@ -129,6 +135,7 @@ bool AudioDrv::start()
         if (false == isSuccessful)
         {
             (void)m_task.stop();
+            releaseSampleBuffer();
             m_mutex.destroy();
         }
         else
@@ -149,6 +156,7 @@ void AudioDrv::stop()
         LOG_INFO("Audio driver task is down.");
 
         deInitI2S();
+        releaseSampleBuffer();
         m_mutex.destroy();
     }
 }
@@ -179,6 +187,7 @@ void AudioDrv::process()
 
     /* Handle all ready DMA blocks. */
     while ((nullptr != m_i2sEventQueueHandle) &&
+           (nullptr != m_sampleBuffer) &&
            (pdPASS == xQueueReceive(m_i2sEventQueueHandle, &i2sEvt, DMA_BLOCK_TIMEOUT * portTICK_PERIOD_MS)))
     {
         /* Any DMA error? */
@@ -312,6 +321,37 @@ void AudioDrv::deInitI2S()
 {
     (void)i2s_driver_uninstall(I2S_PORT);
     m_i2sEventQueueHandle = nullptr;
+}
+
+bool AudioDrv::allocateSampleBuffer()
+{
+    bool isSuccessful = true;
+
+    if (nullptr == m_sampleBuffer)
+    {
+        TypedAllocator<int32_t, PsAllocator> allocator;
+
+        m_sampleBuffer = allocator.allocateArray(SAMPLES);
+
+        if (nullptr == m_sampleBuffer)
+        {
+            LOG_ERROR("Failed to allocate audio sample buffer.");
+            isSuccessful = false;
+        }
+    }
+
+    return isSuccessful;
+}
+
+void AudioDrv::releaseSampleBuffer()
+{
+    if (nullptr != m_sampleBuffer)
+    {
+        TypedAllocator<int32_t, PsAllocator> allocator;
+
+        allocator.deallocateArray(m_sampleBuffer);
+        m_sampleBuffer = nullptr;
+    }
 }
 
 /******************************************************************************

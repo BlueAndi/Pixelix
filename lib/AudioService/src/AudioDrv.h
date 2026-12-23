@@ -253,7 +253,7 @@ private:
     Task<AudioDrv>        m_task;                     /**< The audio driver task, which will process the audio samples. */
     QueueHandle_t         m_i2sEventQueueHandle;      /**< The I2S event queue handle, used for rx done notification. Note, the queue is created by I2S driver. */
     bool                  m_isMicAvailable;           /**< Is a microphone as input device available? */
-    int32_t               m_sampleBuffer[SAMPLES];    /**< Sample buffer */
+    int32_t*              m_sampleBuffer;             /**< Sample buffer with SAMPLES elements, preferred in PSRAM. Allocated on start. */
     uint16_t              m_sampleWriteIndex;         /**< The current sample write index to the input buffer. */
     IAudioObserver*       m_observers[MAX_OBSERVERS]; /**< A list of registered audio observers. */
 
@@ -265,7 +265,7 @@ private:
         m_task("AudioDrvTask", processTask, TASK_STACK_SIZE, TASK_PRIORITY, TASK_RUN_CORE),
         m_i2sEventQueueHandle(nullptr),
         m_isMicAvailable(false),
-        m_sampleBuffer(),
+        m_sampleBuffer(nullptr),
         m_sampleWriteIndex(0U),
         m_observers()
     {
@@ -305,6 +305,19 @@ private:
      * De-initialize the I2S driver.
      */
     void deInitI2S();
+
+    /**
+     * Allocate the sample buffer, preferred in PSRAM.
+     *
+     * @return If successful, it will return true otherwise false.
+     */
+    bool allocateSampleBuffer();
+
+    /**
+     * Release the sample buffer.
+     * The processing task must not run anymore.
+     */
+    void releaseSampleBuffer();
 };
 
 /******************************************************************************
