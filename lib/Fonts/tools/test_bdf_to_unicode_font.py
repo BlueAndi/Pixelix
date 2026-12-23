@@ -1,0 +1,303 @@
+"""Tests for the BDF to Unicode font generator."""
+
+# MIT License
+#
+# Copyright (c) 2019 - 2026 Andreas Merkle (web@blue-andi.de)
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+###############################################################################
+# Imports
+###############################################################################
+import json
+from pathlib import Path
+
+import pytest
+
+import bdf_to_unicode_font as gen
+from bdf_to_unicode_font import BdfFont, BdfGlyph, SourceConfig, SourceFile
+
+###############################################################################
+# Variables
+###############################################################################
+_BDF_TEXT = """STARTFONT 2.1
+FONT -Test-Font
+SIZE 6 75 75
+FONTBOUNDINGBOX 4 6 0 0
+STARTPROPERTIES 2
+FONT_ASCENT 6
+FONT_DESCENT 0
+ENDPROPERTIES
+CHARS 4
+STARTCHAR null
+ENCODING 0
+SWIDTH 1000 0
+DWIDTH 4 0
+BBX 1 1 0 0
+BITMAP
+80
+ENDCHAR
+STARTCHAR A
+ENCODING 65
+SWIDTH 1000 0
+DWIDTH 4 0
+BBX 3 5 0 1
+BITMAP
+40
+A0
+E0
+A0
+A0
+ENDCHAR
+STARTCHAR question
+ENCODING 63
+SWIDTH 1000 0
+DWIDTH 4 0
+BBX 3 2 0 0
+BITMAP
+E0
+A0
+ENDCHAR
+STARTCHAR wide
+ENCODING 19968
+SWIDTH 1000 0
+DWIDTH 9 0
+BBX 9 1 0 0
+BITMAP
+FF80
+ENDCHAR
+ENDFONT
+"""
+
+_SOURCE = SourceConfig(
+    url="https://example.com/fonts",
+    commit="abc123",
+    copyright="Copyright (c) 2026 Somebody",
+    license="MIT",
+    files=[],
+)
+
+###############################################################################
+# Functions
+###############################################################################
+
+
+def _glyph(rows: list[int] | None = None, width: int = 3) -> BdfGlyph:
+    """Create a glyph with a few default values.
+
+    Args:
+        rows: Bitmap rows, one integer per row, left aligned in whole bytes.
+        width: Glyph width in pixels.
+
+    Returns:
+        The glyph.
+    """
+    data = rows if rows is not None else [0xE0]
+    return BdfGlyph(width, len(data), 0, 0, width + 1, data)
+
+
+def _font(codepoints: list[int]) -> BdfFont:
+    """Create a font which contains the given code points.
+
+    Args:
+        codepoints: Code points, each gets a one row glyph.
+
+    Returns:
+        The font.
+    """
+    return BdfFont(6, 0, {cp: _glyph() for cp in codepoints})
+
+
+def _write_config(tmp_path: Path, names: list[str]) -> Path:
+    """Write a font config and the BDF files it refers to.
+
+    Args:
+        tmp_path: Folder which is the root of the config.
+        names: Names of the fonts.
+
+    Returns:
+        Path to the config file.
+    """
+    (tmp_path / "bdf").mkdir()
+    fonts = []
+
+    for name in names:
+        (tmp_path / "bdf" / f"{name}.bdf").write_text(_BDF_TEXT, encoding="utf-8")
+        fonts.append({"name": name, "source": "src", "bdf": f"bdf/{name}.bdf", "output": f"out/{name}.h", "exclude": ["0x3000-0x9FFF"]})
+
+    config = {
+        "sources": {
+            "src": {
+                "url": "https://example.com/fonts",
+                "commit": "abc123",
+                "copyright": "Copyright (c) 2026 Somebody",
+                "license": "MIT",
+                "files": [{"path": "a.bdf", "target": "bdf/a.bdf", "sha256": "00"}],
+            }
+        },
+        "fonts": fonts,
+    }
+    config_path = tmp_path / "fonts.json"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    return config_path
+
+
+def test_build_ranges_splits_on_gaps() -> None:
+    """Consecutive code points form one range, a gap starts a new one."""
+    assert gen.build_ranges([0x20, 0x21, 0x23]) == [(0x20, 2, 0), (0x23, 1, 2)]
+
+
+def test_build_ranges_empty() -> None:
+    """No code points, no ranges."""
+    assert not gen.build_ranges([])
+
+
+def test_glyph_y_offset_matches_tomthumb_baseline() -> None:
+    """The cursor row is the bottom cell row."""
+    assert gen.glyph_y_offset(BdfGlyph(3, 5, 0, 1, 4, []), 0) == -5
+    assert gen.glyph_y_offset(BdfGlyph(3, 5, 0, 0, 4, []), 0) == -4
+
+
+def test_pack_bitmap_is_continuous() -> None:
+    """Bits run continuously across rows, MSB first."""
+    assert gen.pack_bitmap(BdfGlyph(3, 2, 0, 0, 4, [0xE0, 0xA0])) == bytes([0xF4])
+
+
+def test_pack_bitmap_multi_byte_rows() -> None:
+    """Rows wider than 8 pixels are read from the left aligned row value."""
+    # 9 pixels per row, row 1 all set (0xFF80), row 2 empty: 9 ones, 9 zeros
+    assert gen.pack_bitmap(BdfGlyph(9, 2, 0, 0, 10, [0xFF80, 0x0000])) == bytes([0xFF, 0x80, 0x00])
+
+
+def test_parse_bdf(tmp_path: Path) -> None:
+    """Header values and glyph values are read."""
+    path = tmp_path / "t.bdf"
+    path.write_text(_BDF_TEXT, encoding="utf-8")
+    font = gen.parse_bdf(path)
+
+    assert (font.ascent, font.descent) == (6, 0)
+    assert sorted(font.glyphs) == [0, 63, 65, 19968]
+    glyph = font.glyphs[65]
+    assert (glyph.width, glyph.height, glyph.x_offset, glyph.y_offset, glyph.advance) == (3, 5, 0, 1, 4)
+    assert glyph.rows == [0x40, 0xA0, 0xE0, 0xA0, 0xA0]
+    assert font.glyphs[19968].rows == [0xFF80]
+
+
+def test_select_codepoints_drops_controls_and_excludes() -> None:
+    """Code points below U+0020 and excluded ranges vanish."""
+    font = _font([0x00, 0x41, 0x4E00])
+    assert gen.select_codepoints(font, [(0x3000, 0x9FFF)]) == [0x41]
+
+
+def test_fallback_is_replacement_character() -> None:
+    """U+FFFD is preferred as fallback."""
+    text = gen.render_header(_font([0x3F, 0x41, 0xFFFD]), [0x3F, 0x41, 0xFFFD], "TestFont", _SOURCE)
+    assert "2, /* fallbackGlyphIndex */" in text
+
+
+def test_fallback_question_mark_without_fffd() -> None:
+    """The question mark is the fallback without U+FFFD."""
+    text = gen.render_header(_font([0x3F, 0x41]), [0x3F, 0x41], "TestFont", _SOURCE)
+    assert "0, /* fallbackGlyphIndex */" in text
+
+
+def test_fallback_missing_raises() -> None:
+    """Neither U+FFFD nor the question mark is an error."""
+    with pytest.raises(ValueError):
+        gen.render_header(_font([0x41]), [0x41], "TestFont", _SOURCE)
+
+
+def test_bitmap_over_64k_raises() -> None:
+    """Glyph offsets are 16 bit."""
+    big = BdfGlyph(8, 100, 0, 0, 9, [0xFF] * 100)
+    font = BdfFont(6, 0, {cp: big for cp in range(0x100, 0x100 + 700)})
+    font.glyphs[0x3F] = _glyph()
+
+    with pytest.raises(ValueError):
+        gen.render_header(font, sorted(font.glyphs), "TestFont", _SOURCE)
+
+
+def test_render_header_is_deterministic() -> None:
+    """Same input, same output."""
+    font = _font([0x3F, 0x41])
+    first = gen.render_header(font, [0x3F, 0x41], "TestFont", _SOURCE)
+    second = gen.render_header(font, [0x3F, 0x41], "TestFont", _SOURCE)
+    assert first == second
+
+
+def test_render_header_content() -> None:
+    """Attribution, arrays and the font structure are present."""
+    font = BdfFont(5, 1, {0x3F: _glyph(), 0xB0: _glyph(), 0x2A: _glyph()})
+    text = gen.render_header(font, [0x2A, 0x3F, 0xB0], "TestFont", _SOURCE)
+
+    assert "Copyright (c) 2026 Somebody" in text
+    assert "https://example.com/fonts" in text
+    assert "abc123" in text
+    assert "static const uint8_t TestFontBitmaps[] PROGMEM" in text
+    assert "static const GFXglyph TestFontGlyphs[] PROGMEM" in text
+    assert "static const FontRange TestFontRanges[] PROGMEM" in text
+    assert "const UnicodeFont TestFont PROGMEM" in text
+    assert "/* U+00B0 '°' */" in text
+    assert "/* U+002A '*' */" in text
+    assert "6, /* yAdvance */" in text
+    assert "#ifndef TESTFONT_H" in text
+
+
+def test_render_header_unsafe_character_falls_back_to_code() -> None:
+    """Characters which could break a comment or file show only the code point."""
+    font = BdfFont(5, 0, {0x3F: _glyph(), 0x5C: _glyph(), 0x85: _glyph(), 0x300: _glyph()})
+    text = gen.render_header(font, [0x3F, 0x5C, 0x85, 0x300], "TestFont", _SOURCE)
+
+    assert "/* U+005C */" in text
+    assert "/* U+0085 */" in text
+    assert "/* U+0300 */" in text
+
+
+def test_load_config_parses_exclude_ranges(tmp_path: Path) -> None:
+    """Exclude strings become integer tuples."""
+    config = gen.load_config(_write_config(tmp_path, ["A"]))
+
+    assert config.fonts[0].exclude == [(0x3000, 0x9FFF)]
+    assert config.sources["src"].files == [SourceFile("a.bdf", "bdf/a.bdf", "00")]
+    assert config.sources["src"].commit == "abc123"
+
+
+def test_load_config_bad_range_raises(tmp_path: Path) -> None:
+    """A malformed or reversed range is an error."""
+    path = _write_config(tmp_path, ["A"])
+
+    for bad in ("0x3000", "0x9FFF-0x3000", "x-y"):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["fonts"][0]["exclude"] = [bad]
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+        with pytest.raises(ValueError):
+            gen.load_config(path)
+
+
+def test_main_generates_all_configured_fonts(tmp_path: Path) -> None:
+    """Every configured font gets its output file, paths relative to the root."""
+    config_path = _write_config(tmp_path, ["FontOne", "FontTwo"])
+
+    assert gen.main(["--config", str(config_path), "--root", str(tmp_path)]) == 0
+
+    for name in ("FontOne", "FontTwo"):
+        text = (tmp_path / "out" / f"{name}.h").read_text(encoding="utf-8")
+        assert f"const UnicodeFont {name} PROGMEM" in text
+        assert "U+4E00" not in text

@@ -125,6 +125,7 @@ jobs:
               - '.clang-format'
             python:
               - '**/*.py'
+              - 'lib/Fonts/**'
               - '.pylintrc'
             openapi:
               - 'doc/OpenAPI/**'
@@ -282,6 +283,9 @@ jobs:
         run: |
           git ls-files -z -- '*.py' ':(exclude).claude/skills/**/module_template.py' ':(exclude).claude/skills/**/test_template.py' \
             | xargs -0 python -m pylint --rcfile=.pylintrc
+
+      - name: Test font tools
+        run: python -m pytest lib/Fonts/tools
 
   openapi_lint:
     needs: changes
