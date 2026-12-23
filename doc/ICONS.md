@@ -8,10 +8,12 @@
 
 - [Purpose](#purpose)
 - [Supported Image Formats](#supported-image-formats)
-- [OpenWeatherPlugin](#openweatherplugin)
+- [Previews](#previews)
+- [Weather](#weather)
   - [Color Intense](#color-intense)
   - [Colorless](#colorless)
   - [Animated](#animated)
+  - [Animated Contrast](#animated-contrast)
 - [Others](#others)
   - [BTC Quote](#btc-quote)
 - [Issues, Ideas And Bugs](#issues-ideas-and-bugs)
@@ -73,51 +75,74 @@ knowing why saves a round trip to the device log:
   animated GIF always loops forever, which is a visible difference if the same
   loop count is intended for both.
 
-## OpenWeatherPlugin
+## Previews
+
+The previews show every pixel of an icon as a LED dot. Create them with ```doc/images/icons/create_preview.py```, which needs Pillow (```pip install pillow```). It takes icon files or directories and writes the previews into the ```preview``` directory of the icon set; a static icon gets a PNG preview, an animated GIF an animated GIF preview.
+
+```bash
+python doc/images/icons/create_preview.py doc/images/icons/weather/ColorLess --exclude "hum*" --exclude "uvi*" --exclude "wind*" --exclude "openWeather*"
+```
+
+## Weather
+
+The weather icon sets can be used by the OpenWeatherPlugin and the OpenMeteoPlugin. Every set provides 8x8 and 16x16 icons, named by the OpenWeather icon ids plus the OpenMeteo only ones (drizzle, hail and sleet).
+
+Apply a set with the ```apply.bat``` in its folder, which runs ```doc/images/icons/weather/apply_weather_icons.py```:
+
+```bash
+apply.bat                  # OpenWeatherPlugin
+apply.bat OpenMeteoPlugin  # OpenMeteoPlugin
+```
+
+The script copies the icons into the plugin and updates the file types in its ```pixelix.json```, because only the files listed there get into the filesystem image. The OpenMeteoPlugin shows the broken clouds icon (04) for overcast sky (03). The plugin logo is kept.
 
 ### Color Intense
 
-|                                                                             |                                                                             |                                                                             |                                                                             |
-| --------------------------------------------------------------------------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| ![01d](./../doc/images/icons/OpenWeatherPluginColorIntense/preview/01d.png) | ![01n](./../doc/images/icons/OpenWeatherPluginColorIntense/preview/01n.png) | ![02d](./../doc/images/icons/OpenWeatherPluginColorIntense/preview/02d.png) | ![02n](./../doc/images/icons/OpenWeatherPluginColorIntense/preview/02n.png) |
-| ![04](./../doc/images/icons/OpenWeatherPluginColorIntense/preview/04.png)   | ![09](./../doc/images/icons/OpenWeatherPluginColorIntense/preview/09.png)   | ![10d](./../doc/images/icons/OpenWeatherPluginColorIntense/preview/10d.png) | ![10n](./../doc/images/icons/OpenWeatherPluginColorIntense/preview/10n.png) |
-| ![11](./../doc/images/icons/OpenWeatherPluginColorIntense/preview/11.png)   | ![13](./../doc/images/icons/OpenWeatherPluginColorIntense/preview/13.png)   | ![50](./../doc/images/icons/OpenWeatherPluginColorIntense/preview/50.png)   |                                                                             |
+|                                                             |                                                             |                                                                     |                                                               |                                                                 |
+| ----------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------- |
+| ![01d](./images/icons/weather/ColorIntense/preview/01d.png) | ![01n](./images/icons/weather/ColorIntense/preview/01n.png) | ![02d](./images/icons/weather/ColorIntense/preview/02d.png)         | ![02n](./images/icons/weather/ColorIntense/preview/02n.png)   | ![03](./images/icons/weather/ColorIntense/preview/03.png)       |
+| ![04](./images/icons/weather/ColorIntense/preview/04.png)   | ![09d](./images/icons/weather/ColorIntense/preview/09d.png) | ![09n](./images/icons/weather/ColorIntense/preview/09n.png)         | ![10](./images/icons/weather/ColorIntense/preview/10.png)     | ![11](./images/icons/weather/ColorIntense/preview/11.png)       |
+| ![13](./images/icons/weather/ColorIntense/preview/13.png)   | ![50](./images/icons/weather/ColorIntense/preview/50.png)   | ![drizzle](./images/icons/weather/ColorIntense/preview/drizzle.png) | ![hail](./images/icons/weather/ColorIntense/preview/hail.png) | ![sleet](./images/icons/weather/ColorIntense/preview/sleet.png) |
 
-Find them here: [./images/icons/OpenWeatherPluginColorIntense/](./images/icons/OpenWeatherPluginColorIntense/)
+Find them here: [./images/icons/weather/ColorIntense/](./images/icons/weather/ColorIntense/)
 
-Notes:
-
-* Only 8x8 icons available.
-
-Designed by [NSD4rKn3SS](https://github.com/NSD4rKn3SS)
+Designed by [NSD4rKn3SS](https://github.com/NSD4rKn3SS). The 16x16 icons are scaled up from the 8x8 icons.
 
 ### Colorless
 
-|                                                                          |                                                                          |                                                                          |                                                                          |
-| ------------------------------------------------------------------------ | ------------------------------------------------------------------------ | ------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
-| ![01d](./../doc/images/icons/OpenWeatherPluginColorLess/preview/01d.png) | ![01n](./../doc/images/icons/OpenWeatherPluginColorLess/preview/01n.png) | ![02d](./../doc/images/icons/OpenWeatherPluginColorLess/preview/02d.png) | ![02n](./../doc/images/icons/OpenWeatherPluginColorLess/preview/02n.png) |
-| ![04](./../doc/images/icons/OpenWeatherPluginColorLess/preview/04.png)   | ![09](./../doc/images/icons/OpenWeatherPluginColorLess/preview/09.png)   | ![10d](./../doc/images/icons/OpenWeatherPluginColorLess/preview/10d.png) | ![10n](./../doc/images/icons/OpenWeatherPluginColorLess/preview/10n.png) |
-| ![11](./../doc/images/icons/OpenWeatherPluginColorLess/preview/11.png)   | ![13](./../doc/images/icons/OpenWeatherPluginColorLess/preview/13.png)   | ![50](./../doc/images/icons/OpenWeatherPluginColorLess/preview/50.png)   |                                                                          |
+|                                                          |                                                          |                                                                  |                                                            |                                                              |
+| -------------------------------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------ |
+| ![01d](./images/icons/weather/ColorLess/preview/01d.png) | ![01n](./images/icons/weather/ColorLess/preview/01n.png) | ![02d](./images/icons/weather/ColorLess/preview/02d.png)         | ![02n](./images/icons/weather/ColorLess/preview/02n.png)   | ![03](./images/icons/weather/ColorLess/preview/03.png)       |
+| ![04](./images/icons/weather/ColorLess/preview/04.png)   | ![09d](./images/icons/weather/ColorLess/preview/09d.png) | ![09n](./images/icons/weather/ColorLess/preview/09n.png)         | ![10](./images/icons/weather/ColorLess/preview/10.png)     | ![11](./images/icons/weather/ColorLess/preview/11.png)       |
+| ![13](./images/icons/weather/ColorLess/preview/13.png)   | ![50](./images/icons/weather/ColorLess/preview/50.png)   | ![drizzle](./images/icons/weather/ColorLess/preview/drizzle.png) | ![hail](./images/icons/weather/ColorLess/preview/hail.png) | ![sleet](./images/icons/weather/ColorLess/preview/sleet.png) |
 
-Find them here: [./images/icons/OpenWeatherPluginColorLess](./images/icons/OpenWeatherPluginColorLess/)
+Find them here: [./images/icons/weather/ColorLess/](./images/icons/weather/ColorLess/)
 
 Designed by [BlueAndi](https://github.com/BlueAndi)
 
 ### Animated
 
-|                                                                         |                                                                         |                                                                         |                                                                         |
-| ----------------------------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| ![01d](./../doc/images/icons/OpenWeatherPluginAnimated/preview/01d.gif) | ![01n](./../doc/images/icons/OpenWeatherPluginAnimated/preview/01n.gif) | ![02d](./../doc/images/icons/OpenWeatherPluginAnimated/preview/02d.gif) | ![02n](./../doc/images/icons/OpenWeatherPluginAnimated/preview/02n.gif) |
-| ![04](./../doc/images/icons/OpenWeatherPluginAnimated/preview/04.gif)   | ![09](./../doc/images/icons/OpenWeatherPluginAnimated/preview/09.gif)   | ![10d](./../doc/images/icons/OpenWeatherPluginAnimated/preview/10d.gif) | ![10n](./../doc/images/icons/OpenWeatherPluginAnimated/preview/10n.gif) |
-| ![11](./../doc/images/icons/OpenWeatherPluginAnimated/preview/11.gif)   | ![13](./../doc/images/icons/OpenWeatherPluginAnimated/preview/13.gif)   | ![50](./../doc/images/icons/OpenWeatherPluginAnimated/preview/50.gif)   |                                                                         |
+|                                                         |                                                         |                                                                 |                                                           |                                                             |
+| ------------------------------------------------------- | ------------------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------- |
+| ![01d](./images/icons/weather/Animated/preview/01d.gif) | ![01n](./images/icons/weather/Animated/preview/01n.gif) | ![02d](./images/icons/weather/Animated/preview/02d.gif)         | ![02n](./images/icons/weather/Animated/preview/02n.gif)   | ![03](./images/icons/weather/Animated/preview/03.gif)       |
+| ![04](./images/icons/weather/Animated/preview/04.gif)   | ![09d](./images/icons/weather/Animated/preview/09d.gif) | ![09n](./images/icons/weather/Animated/preview/09n.gif)         | ![10](./images/icons/weather/Animated/preview/10.gif)     | ![11](./images/icons/weather/Animated/preview/11.gif)       |
+| ![13](./images/icons/weather/Animated/preview/13.gif)   | ![50](./images/icons/weather/Animated/preview/50.gif)   | ![drizzle](./images/icons/weather/Animated/preview/drizzle.gif) | ![hail](./images/icons/weather/Animated/preview/hail.gif) | ![sleet](./images/icons/weather/Animated/preview/sleet.gif) |
 
-Find them here: [./images/icons/OpenWeatherPluginAnimated/](./images/icons/OpenWeatherPluginAnimated/)
+Find them here: [./images/icons/weather/Animated/](./images/icons/weather/Animated/)
 
-Notes:
+Designed by [ddijanic](https://github.com/ddijanic). The 16x16 icons are drawn in the same style.
 
-* Only 8x8 icons available.
+### Animated Contrast
 
-Designed by [ddijanic](https://github.com/ddijanic)
+|                                                                 |                                                                 |                                                                         |                                                                   |                                                                     |
+| --------------------------------------------------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------- |
+| ![01d](./images/icons/weather/AnimatedContrast/preview/01d.gif) | ![01n](./images/icons/weather/AnimatedContrast/preview/01n.gif) | ![02d](./images/icons/weather/AnimatedContrast/preview/02d.gif)         | ![02n](./images/icons/weather/AnimatedContrast/preview/02n.gif)   | ![03](./images/icons/weather/AnimatedContrast/preview/03.gif)       |
+| ![04](./images/icons/weather/AnimatedContrast/preview/04.gif)   | ![09d](./images/icons/weather/AnimatedContrast/preview/09d.gif) | ![09n](./images/icons/weather/AnimatedContrast/preview/09n.gif)         | ![10](./images/icons/weather/AnimatedContrast/preview/10.gif)     | ![11](./images/icons/weather/AnimatedContrast/preview/11.gif)       |
+| ![13](./images/icons/weather/AnimatedContrast/preview/13.gif)   | ![50](./images/icons/weather/AnimatedContrast/preview/50.gif)   | ![drizzle](./images/icons/weather/AnimatedContrast/preview/drizzle.gif) | ![hail](./images/icons/weather/AnimatedContrast/preview/hail.gif) | ![sleet](./images/icons/weather/AnimatedContrast/preview/sleet.gif) |
+
+Find them here: [./images/icons/weather/AnimatedContrast/](./images/icons/weather/AnimatedContrast/)
+
+Animated version of the default icons with their contrast optimized colors.
 
 ## Others
 
