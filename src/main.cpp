@@ -68,9 +68,24 @@
 
 #include <mbedtls/platform.h>
 
+#ifdef BOARD_HAS_PSRAM
+#include <esp_heap_caps.h>
+#endif /* BOARD_HAS_PSRAM */
+
 /******************************************************************************
  * Macros
  *****************************************************************************/
+
+#ifndef CONFIG_PSRAM_MALLOC_THRESHOLD
+
+/**
+ * Allocations by malloc() and new with at least this size in byte are placed
+ * in PSRAM first, if available. Smaller ones stay in internal RAM.
+ * The Arduino framework default is 4096 byte (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL).
+ */
+#define CONFIG_PSRAM_MALLOC_THRESHOLD (512U)
+
+#endif /* CONFIG_PSRAM_MALLOC_THRESHOLD */
 
 #ifndef CONFIG_ESP_LOG_SEVERITY
 
@@ -185,6 +200,15 @@ static SimpleTimer gFpsOutputTimer;
  */
 void setup()
 {
+#ifdef BOARD_HAS_PSRAM
+    /* Lower the threshold for PSRAM allocations as early as possible, to
+     * keep the internal RAM free for task stacks, WiFi, lwIP and DMA buffers.
+     * Allocations which request internal or DMA capable memory explicitly
+     * are not affected.
+     */
+    heap_caps_malloc_extmem_enable(CONFIG_PSRAM_MALLOC_THRESHOLD);
+#endif /* BOARD_HAS_PSRAM */
+
     /* Setup serial interface */
     Serial.begin(SERIAL_BAUDRATE);
 
