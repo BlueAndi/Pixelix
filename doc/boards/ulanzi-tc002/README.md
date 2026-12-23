@@ -51,6 +51,17 @@ After the first installation Pixelix is updated over Wi-Fi from its own web inte
 
 See also [SW-UPDATE.md](../../config/SW-UPDATE.md). The web update does not replace the supervisor and the bootstrap library in `res`; they come with the installer (run the installation again).
 
+### Web interface over HTTPS
+
+Pixelix serves the web interface, the REST API and the websocket over HTTPS on port 443: open `https://<device-ip>/`. A request to `http://<device-ip>/` is redirected to HTTPS (path and query are kept).
+
+- At the first start Pixelix generates a self-signed certificate for its hostname (and `<hostname>.local`) and stores it with its private key in `/tls/` of the filesystem. If the hostname contains characters which a certificate does not support, `pixelix` is used instead. The browser warns about the certificate, because no known authority signed it; accept it once.
+- If the files are missing or damaged, e.g. after an interrupted write, a new certificate is generated at the next start. Delete `/tls/` to get a new one, e.g. after a change of the hostname.
+- A filesystem update (`data.tar`) keeps `/tls/`, because it only replaces the files of the archive.
+- If no certificate can be loaded or generated, Pixelix logs an error and serves the web interface over plain HTTP on port 80, without redirect.
+- In the Wi-Fi access point mode (captive portal) the web interface stays plain HTTP, because the captive portal detection of the clients does not work over HTTPS.
+- mDNS announces `_http._tcp` on port 80, `_https._tcp` on port 443 and `_pixelix._tcp` on port 443.
+
 ### Go back to the Ulanzi app (restore)
 
 1. Open the installer and connect the clock.

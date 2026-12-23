@@ -46,6 +46,7 @@
  *****************************************************************************/
 #include <ESPAsyncWebServer.h>
 #include <stdint.h>
+#include "WebConfig.h"
 
 /** Web server */
 namespace MyWebServer
@@ -95,6 +96,23 @@ void process();
  * @return Webserver instance.
  */
 AsyncWebServer& getInstance();
+
+/**
+ * Are the web pages served over HTTPS?
+ * Valid after init(). If HTTPS is enabled by the build configuration, but no
+ * usable TLS credentials are available, the web pages are served over HTTP.
+ *
+ * @return If served over HTTPS, it will return true otherwise false.
+ */
+#if (0 != CONFIG_WEB_HTTPS)
+bool isHttpsActive();
+#else  /* (0 != CONFIG_WEB_HTTPS) */
+inline bool isHttpsActive()
+{
+    /* Without HTTPS support the result is known at compile time. */
+    return false;
+}
+#endif /* (0 != CONFIG_WEB_HTTPS) */
 
 } // namespace MyWebServer
 

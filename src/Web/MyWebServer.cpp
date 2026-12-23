@@ -39,10 +39,12 @@
 #include "Pages.h"
 #include "RestApi.h"
 #include "WebSocket.h"
+#include "WebTlsCredentials.h"
 
 #include <MemUtil.h>
 #include <Logging.h>
 #include <HttpStatus.h>
+#include <HttpsRedirect.h>
 
 /******************************************************************************
  * Compiler Switches
@@ -60,19 +62,42 @@
  * Prototypes
  *****************************************************************************/
 
-static void error(AsyncWebServerRequest* request);
-static void rejectIfLowMemory(AsyncWebServerRequest* request, ArMiddlewareNext next);
+static void            error(AsyncWebServerRequest* request);
+static void            rejectIfLowMemory(AsyncWebServerRequest* request, ArMiddlewareNext next);
+static AsyncWebServer& getPageServer();
+
+#if (0 != CONFIG_WEB_HTTPS)
+static void redirectToHttps(AsyncWebServerRequest* request);
+#endif /* (0 != CONFIG_WEB_HTTPS) */
 
 /******************************************************************************
  * Local Variables
  *****************************************************************************/
 
 /**
- * The web server instance.
+ * The HTTP web server instance. It serves the web pages, if HTTPS is not
+ * active. Otherwise it redirects every request to the HTTPS web server.
  *
  * @return Its not a function, it's a variable! Doxygen just gets confused here.
  */
-static AsyncWebServer gWebServer(WebConfig::WEBSERVER_PORT);
+static AsyncWebServer gHttpServer(WebConfig::WEBSERVER_PORT);
+
+#if (0 != CONFIG_WEB_HTTPS)
+
+/**
+ * The HTTPS web server instance. It serves the web pages, if HTTPS is active.
+ *
+ * @return Its not a function, it's a variable! Doxygen just gets confused here.
+ */
+static AsyncWebServer gHttpsServer(WebConfig::WEBSERVER_HTTPS_PORT);
+
+/**
+ * Are the web pages served over HTTPS? Decided once by init(), because the web
+ * pages are registered on the server, which serves them.
+ */
+static bool gIsHttpsActive = false;
+
+#endif /* (0 != CONFIG_WEB_HTTPS) */
 
 /** Is captive portal enabled? */
 static bool gIsCaptivePortalEnabled            = false;
@@ -106,21 +131,43 @@ void MyWebServer::init(bool initCaptivePortal)
 {
     if (false == initCaptivePortal)
     {
+#if (0 != CONFIG_WEB_HTTPS)
+        /* The TLS credentials are required, before the web pages are registered. */
+        gIsHttpsActive = WebTlsCredentials::ensure();
+
+        if (false == gIsHttpsActive)
+        {
+            LOG_ERROR("HTTPS disabled, no usable TLS credentials.");
+        }
+        else
+        {
+            /* The HTTP server only redirects to the HTTPS server. */
+            gHttpServer.onNotFound(redirectToHttps);
+        }
+#endif /* (0 != CONFIG_WEB_HTTPS) */
+
+        AsyncWebServer& pageServer = getPageServer();
+
         /* Reject requests with HTTP 503 if the internal heap is too low. */
-        gWebServer.addMiddleware(rejectIfLowMemory);
+        pageServer.addMiddleware(rejectIfLowMemory);
 
         /* Register all web pages */
-        Pages::init(gWebServer);
-        RestApi::init(gWebServer);
+        Pages::init(pageServer);
+        RestApi::init(pageServer);
 
-        gWebServer.onNotFound(error);
+        pageServer.onNotFound(error);
 
         /* Register websocket */
-        WebSocketSrv::getInstance().init(gWebServer);
+        WebSocketSrv::getInstance().init(pageServer);
     }
     else
     {
-        CaptivePortal::init(gWebServer);
+#if (0 != CONFIG_WEB_HTTPS)
+        /* Captive portal detection works over HTTP only. */
+        gIsHttpsActive = false;
+#endif /* (0 != CONFIG_WEB_HTTPS) */
+
+        CaptivePortal::init(gHttpServer);
     }
 
     gIsCaptivePortalEnabled = initCaptivePortal;
@@ -128,14 +175,30 @@ void MyWebServer::init(bool initCaptivePortal)
 
 void MyWebServer::begin()
 {
+#if (0 != CONFIG_WEB_HTTPS)
+    /* Called only once, because a TLS server must not begin again while TLS
+     * clients are alive, see AsyncServer::beginSecure().
+     */
+    if (true == gIsHttpsActive)
+    {
+        gHttpsServer.onSslFileRequest(WebTlsCredentials::loadFile, nullptr);
+        gHttpsServer.beginSecure(WebConfig::TLS_CERT_FILE, WebConfig::TLS_KEY_FILE, nullptr);
+    }
+#endif /* (0 != CONFIG_WEB_HTTPS) */
+
     /* Start webserver */
-    gWebServer.begin();
+    gHttpServer.begin();
 }
 
 void MyWebServer::end()
 {
     /* Stop webserver */
-    gWebServer.end();
+#if (0 != CONFIG_WEB_HTTPS)
+    /* Ending a server, which never began, is harmless. */
+    gHttpsServer.end();
+#endif /* (0 != CONFIG_WEB_HTTPS) */
+
+    gHttpServer.end();
 }
 
 void MyWebServer::process()
@@ -148,8 +211,17 @@ void MyWebServer::process()
 
 AsyncWebServer& MyWebServer::getInstance()
 {
-    return gWebServer;
+    return getPageServer();
 }
+
+#if (0 != CONFIG_WEB_HTTPS)
+
+bool MyWebServer::isHttpsActive()
+{
+    return gIsHttpsActive;
+}
+
+#endif /* (0 != CONFIG_WEB_HTTPS) */
 
 /******************************************************************************
  * Local Functions
@@ -228,3 +300,83 @@ static void rejectIfLowMemory(AsyncWebServerRequest* request, ArMiddlewareNext n
         LOG_WARNING("Request rejected (HTTP 503), largest free heap block: %u byte.", largestFreeBlock);
     }
 }
+
+/**
+ * Get the web server, which serves the web pages.
+ *
+ * @return Web server
+ */
+static AsyncWebServer& getPageServer()
+{
+    AsyncWebServer* server = &gHttpServer;
+
+#if (0 != CONFIG_WEB_HTTPS)
+    if (true == gIsHttpsActive)
+    {
+        server = &gHttpsServer;
+    }
+#endif /* (0 != CONFIG_WEB_HTTPS) */
+
+    return *server;
+}
+
+#if (0 != CONFIG_WEB_HTTPS)
+
+/**
+ * Redirect a request permanently to the HTTPS web server. The path and the
+ * query parameters are kept.
+ *
+ * @param[in] request   Web request
+ */
+static void redirectToHttps(AsyncWebServerRequest* request)
+{
+    if (nullptr != request)
+    {
+        /* The web server provides the path and the query parameters only decoded. */
+        String urlWithQuery = HttpsRedirect::encodePath(request->url());
+        size_t paramCount   = request->params();
+        bool   isFirstParam = true;
+        size_t idx          = 0U;
+        String location;
+
+        for (idx = 0U; idx < paramCount; ++idx)
+        {
+            const AsyncWebParameter* param = request->getParam(idx);
+
+            if ((nullptr != param) &&
+                (false == param->isPost()) &&
+                (false == param->isFile()))
+            {
+                urlWithQuery += (true == isFirstParam) ? "?" : "&";
+                urlWithQuery += HttpsRedirect::encodeQueryComponent(param->name());
+                urlWithQuery += "=";
+                urlWithQuery += HttpsRedirect::encodeQueryComponent(param->value());
+
+                isFirstParam  = false;
+            }
+        }
+
+        location = HttpsRedirect::buildUrl(request->host(), static_cast<uint16_t>(WebConfig::WEBSERVER_HTTPS_PORT), urlWithQuery);
+
+        if (true == location.isEmpty())
+        {
+            request->send(HttpStatus::STATUS_CODE_BAD_REQUEST, "text/plain", "Bad Request");
+        }
+        else
+        {
+            AsyncWebServerResponse* response = request->beginResponse(HttpStatus::STATUS_CODE_MOVED_PERMANENTLY);
+
+            if (nullptr == response)
+            {
+                request->send(HttpStatus::STATUS_CODE_SERVICE_UNAVAILABLE);
+            }
+            else
+            {
+                response->addHeader("Location", location);
+                request->send(response);
+            }
+        }
+    }
+}
+
+#endif /* (0 != CONFIG_WEB_HTTPS) */

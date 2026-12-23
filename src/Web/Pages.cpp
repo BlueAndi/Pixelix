@@ -35,6 +35,7 @@
  *****************************************************************************/
 #include "Pages.h"
 #include "WebConfig.h"
+#include "MyWebServer.h"
 #include "Version.h"
 #include "DisplayMgr.h"
 #include "RestApi.h"
@@ -147,8 +148,8 @@ static const TmplKeyWordFunc gTmplKeyWordToFunc[] = {
     { "SW_VERSION", []() -> String { return Version::getSoftwareVersion(); } },
     { "TARGET", []() -> String { return Version::getTargetName(); } },
     { "WS_ENDPOINT", []() -> String { return WebConfig::WEBSOCKET_PATH; } },
-    { "WS_PORT", []() -> String { return String(WebConfig::WEBSOCKET_PORT); } },
-    { "WS_PROTOCOL", []() -> String { return WebConfig::WEBSOCKET_PROTOCOL; } }
+    { "WS_PORT", []() -> String { return String((true == MyWebServer::isHttpsActive()) ? WebConfig::WEBSOCKET_PORT : WebConfig::WEBSERVER_PORT); } },
+    { "WS_PROTOCOL", []() -> String { return (true == MyWebServer::isHttpsActive()) ? WebConfig::WEBSOCKET_PROTOCOL : "ws"; } }
 };
 
 /**
