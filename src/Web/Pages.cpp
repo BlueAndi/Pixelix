@@ -290,6 +290,7 @@ void Pages::error(AsyncWebServerRequest* request)
 
     LOG_INFO("Invalid web request: %s", request->url().c_str());
 
+#ifdef NATIVE
     AsyncWebServerResponse* response = request->beginResponse(FILESYSTEM, "/error.html", "text/html", false, tmplPageProcessor);
 
     if (nullptr == response)
@@ -302,6 +303,10 @@ void Pages::error(AsyncWebServerRequest* request)
         response->setCode(HttpStatus::STATUS_CODE_NOT_FOUND);
         request->send(response);
     }
+#else  /* NATIVE */
+    /* The ESP32 builds keep their behaviour: the error page with status 200. */
+    request->send(FILESYSTEM, "/error.html", "text/html", false, tmplPageProcessor);
+#endif /* NATIVE */
 }
 
 /******************************************************************************
@@ -358,8 +363,8 @@ static void htmlPage(AsyncWebServerRequest* request)
 
 /**
  * File of a plugin or service page. A HTML file is sent with the template page
- * processor applied. A missing file (or a path, which the filesystem rejects)
- * is answered with the error page.
+ * processor applied. In a native build a missing file (or a path, which the
+ * filesystem rejects) is answered with the error page (404).
  *
  * @param[in] request   HTTP request
  */
@@ -380,7 +385,11 @@ static void pageFile(AsyncWebServerRequest* request)
 
         if (nullptr == response)
         {
+#ifdef NATIVE
             Pages::error(request);
+#else  /* NATIVE */
+            /* The ESP32 builds keep their behaviour: without response the web server answers 501. */
+#endif /* NATIVE */
         }
         else
         {

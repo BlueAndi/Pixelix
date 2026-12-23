@@ -415,11 +415,15 @@ void MqttApiTopicHandler::write(const String& deviceId, const String& entityId, 
             {
                 LOG_WARNING("Upload not supported  by %s.", entityId.c_str());
             }
-            /* The plugin derives the path from the client filename, it must never reach a protected path. */
+#ifdef NATIVE
+            /* The plugin derives the path from the client filename, it must never reach a protected path.
+             * Only the native builds (host, TC002) store the TLS credentials of the HTTPS web server.
+             */
             else if (true == ProtectedPath::isProtected(dstFullPath.c_str()))
             {
                 LOG_WARNING("Upload to %s rejected, protected path.", dstFullPath.c_str());
             }
+#endif /* NATIVE */
             else
             {
                 String  fileBase64 = jsonFileBase64.as<const char*>();

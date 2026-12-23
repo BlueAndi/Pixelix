@@ -138,6 +138,7 @@ static void                         handleHomeAssistantAutomaticDiscoveryStatus(
 static void                         handleCoredump(AsyncWebServerRequest* request);
 static void                         handleCoredumpDownload(AsyncWebServerRequest* request);
 static bool                         isPathSafe(const String& path);
+static bool                         isProtectedPath(const char* path);
 static void                         markUploadAborted(AsyncWebServerRequest* request, uint8_t reason);
 
 /******************************************************************************
@@ -1389,7 +1390,7 @@ static void getFiles(File& dir, JsonArray& files, uint32_t& preCount, uint32_t& 
     while ((true == fd) && (0U < count))
     {
         /* A protected path is hidden, it is neither listed nor counted. */
-        if (true == ProtectedPath::isProtected(fd.path()))
+        if (true == isProtectedPath(fd.path()))
         {
             /* Skipped. */
         }
@@ -1475,7 +1476,7 @@ static void handleFilesystem(AsyncWebServerRequest* request)
         RestUtil::prepareRspErrorHttpMethodNotSupported(jsonDoc);
         httpStatusCode = HttpStatus::STATUS_CODE_NOT_FOUND;
     }
-    else if (true == ProtectedPath::isProtected(request->arg("dir").c_str()))
+    else if (true == isProtectedPath(request->arg("dir").c_str()))
     {
         RestUtil::prepareRspError(jsonDoc, "Access denied.");
         httpStatusCode = HttpStatus::STATUS_CODE_FORBIDDEN;
@@ -1548,7 +1549,7 @@ static void handleFileGet(AsyncWebServerRequest* request)
 
         RestUtil::sendJsonRsp(request, jsonDoc, HttpStatus::STATUS_CODE_NOT_FOUND);
     }
-    else if (true == ProtectedPath::isProtected(request->arg("path").c_str()))
+    else if (true == isProtectedPath(request->arg("path").c_str()))
     {
         RestUtil::prepareRspError(jsonDoc, "Access denied.");
 
@@ -1639,12 +1640,14 @@ static void handleFilePost(AsyncWebServerRequest* request)
     /* The upload handler marks an aborted upload in the temporary object. */
     else if (nullptr != request->_tempObject)
     {
+#ifdef NATIVE
         if (UPLOAD_ABORT_FORBIDDEN == *static_cast<const uint8_t*>(request->_tempObject))
         {
             RestUtil::prepareRspError(jsonDoc, "Access denied.");
             httpStatusCode = HttpStatus::STATUS_CODE_FORBIDDEN;
         }
         else
+#endif /* NATIVE */
         {
             RestUtil::prepareRspError(jsonDoc, "Upload aborted.");
             httpStatusCode = HttpStatus::STATUS_CODE_BAD_REQUEST;
@@ -1702,7 +1705,7 @@ static void uploadHandler(AsyncWebServerRequest* request, const String& filename
             isError = true;
         }
         /* The private key of the web server must never be replaced remotely. */
-        else if (true == ProtectedPath::isProtected(filename.c_str()))
+        else if (true == isProtectedPath(filename.c_str()))
         {
             LOG_WARNING("Upload of %s rejected, protected path.", filename.c_str());
             markUploadAborted(request, UPLOAD_ABORT_FORBIDDEN);
@@ -1782,7 +1785,12 @@ static void markUploadAborted(AsyncWebServerRequest* request, uint8_t reason)
         }
         else
         {
+#ifdef NATIVE
             *static_cast<uint8_t*>(request->_tempObject) = reason;
+#else  /* NATIVE */
+            /* Only the native builds distinguish the reason, see isProtectedPath(). */
+            (void)reason;
+#endif /* NATIVE */
         }
     }
 }
@@ -1827,8 +1835,8 @@ static void handleFileDelete(AsyncWebServerRequest* request)
             RestUtil::prepareRspError(jsonDoc, "Invalid path: directory traversal not allowed.");
             httpStatusCode = HttpStatus::STATUS_CODE_BAD_REQUEST;
         }
-        else if ((true == ProtectedPath::isProtected(path.c_str())) ||
-                 (true == ProtectedPath::isProtected(dir.c_str())))
+        else if ((true == isProtectedPath(path.c_str())) ||
+                 (true == isProtectedPath(dir.c_str())))
         {
             RestUtil::prepareRspError(jsonDoc, "Access denied.");
             httpStatusCode = HttpStatus::STATUS_CODE_FORBIDDEN;
@@ -1913,7 +1921,7 @@ static void handleFileDelete(AsyncWebServerRequest* request)
 
                             /* A protected file is never removed by a wildcard. */
                             if ((true == match) &&
-                                (false == ProtectedPath::isProtected(fullPath.c_str())))
+                                (false == isProtectedPath(fullPath.c_str())))
                             {
                                 LOG_DEBUG("Remove file \"%s\".", fullPath.c_str());
 
@@ -2543,4 +2551,23 @@ static bool isPathSafe(const String& path)
     }
 
     return isSafe;
+}
+
+/**
+ * Is the path protected against a remote access, see ProtectedPath?
+ * Only the native builds (host, TC002) store the TLS credentials of the HTTPS
+ * web server, the ESP32 builds keep their behaviour.
+ *
+ * @param[in] path  Path to check
+ *
+ * @return If protected, it will return true otherwise false.
+ */
+static bool isProtectedPath(const char* path)
+{
+#ifdef NATIVE
+    return ProtectedPath::isProtected(path);
+#else  /* NATIVE */
+    (void)path;
+    return false;
+#endif /* NATIVE */
 }
