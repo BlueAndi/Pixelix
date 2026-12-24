@@ -46,6 +46,7 @@
 #include <mbedtls/ssl.h>
 #include <mbedtls/x509_crt.h>
 #include <psa/crypto.h>
+#include <atomic>
 #include <chrono>
 #include <new>
 #include <string.h>
@@ -79,7 +80,7 @@ struct WiFiClientSecure::TlsState
     mbedtls_x509_crt         caChain;      /**< Certificate authority. */
     mbedtls_x509_crt         ownCert;      /**< Client certificate. */
     mbedtls_pk_context       ownKey;       /**< Client private key. */
-    bool                     isHandshaken; /**< Is the handshake done? */
+    std::atomic<bool>        isHandshaken; /**< Is the handshake done? Atomic, because it is read by other tasks. */
 
     /**
      * Constructs the state with initialized mbedTLS objects.
@@ -190,6 +191,11 @@ uint8_t WiFiClientSecure::connected()
 {
     uint8_t isConnected = 0U;
 
+    /* The isHandshaken checks in connected(), available(), read(), write() and probe() are only a
+     * mitigation against the use of a session by another task, while the handshake is still in
+     * progress (MqttService changes the settings from the web server task). It is not a fix, the
+     * callers must serialize the access to a client.
+     */
     if ((nullptr != m_tls) &&
         (true == m_tls->isHandshaken))
     {

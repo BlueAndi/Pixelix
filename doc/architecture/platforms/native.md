@@ -53,7 +53,7 @@ The environments `test` and `test-52x16` in [platformio.ini](../../../platformio
 
 - Same application, services and plugins as on the targets; only the HAL and the platform libraries differ.
 - One simulator per layout resolution (32x8, 32x16, 52x16, 64x64), because the display size is a compile time setting.
-- TLS client: `HttpService` reaches `https://` endpoints and `MqttService` TLS brokers through the mbedTLS based `WiFiClientSecure` of `HalNative`. The REST plugins skip the verification of the server certificate (`setInsecure()`), the MQTT broker is verified against the configured root CA certificate, without one the verification is skipped. A redirect which changes the scheme is not followed.
+- TLS client: `HttpService` reaches `https://` endpoints and `MqttService` TLS brokers through the mbedTLS based `WiFiClientSecure` of `HalNative`. The REST plugins do not verify the server certificate (`setInsecure()`). `MqttService` verifies the broker against the configured root CA certificate; only if no root CA is set at all (null) the verification is skipped. An empty root CA field, as the web interface sends it, makes the TLS connection fail, so leave "use TLS" off or provide the CA. A redirect which changes the scheme is not followed.
 - No real sensors, no Wi-Fi radio, no flash, no PSRAM; `MemUtil::isPsramAvailable()` returns `false`.
 
 ## Optimisation

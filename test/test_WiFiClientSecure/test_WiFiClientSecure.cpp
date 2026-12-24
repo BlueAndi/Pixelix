@@ -332,6 +332,7 @@ static void testVerifyWithCaSucceeds(void);
 static void testVerifyWithoutCaFails(void);
 static void testHandshakeTimeout(void);
 static void testInsecureIgnoresTime(void);
+static void testNotHandshakenClient(void);
 
 /******************************************************************************
  * Public Methods
@@ -372,6 +373,7 @@ extern int main(int argc, char** argv)
     RUN_TEST(testVerifyWithoutCaFails);
     RUN_TEST(testHandshakeTimeout);
     RUN_TEST(testInsecureIgnoresTime);
+    RUN_TEST(testNotHandshakenClient);
 
     return UNITY_END();
 }
@@ -617,6 +619,32 @@ static void testHandshakeTimeout(void)
     TEST_ASSERT_EQUAL(0, result);
     TEST_ASSERT_TRUE(elapsed < 2000);
     TEST_ASSERT_EQUAL_UINT8(0U, client.connected());
+}
+
+/**
+ * A client which is not connected or whose handshake failed behaves like a closed connection.
+ */
+static void testNotHandshakenClient(void)
+{
+    const String     noCert;
+    TestServer       server(SERVER_MODE_SILENT, noCert, noCert);
+    WiFiClientSecure client;
+    uint8_t          buffer[4U] = { 0U };
+
+    /* Never connected. */
+    TEST_ASSERT_EQUAL_UINT8(0U, client.connected());
+    TEST_ASSERT_EQUAL(0, client.available());
+    TEST_ASSERT_EQUAL(-1, client.read(buffer, sizeof(buffer)));
+    TEST_ASSERT_EQUAL_UINT(0U, client.write(buffer, sizeof(buffer)));
+
+    /* The handshake fails, because the server never answers. */
+    client.setHandshakeTimeout(1U);
+    client.setInsecure();
+    TEST_ASSERT_EQUAL(0, client.connect("127.0.0.1", server.getPort()));
+    TEST_ASSERT_EQUAL_UINT8(0U, client.connected());
+    TEST_ASSERT_EQUAL(0, client.available());
+    TEST_ASSERT_EQUAL(-1, client.read(buffer, sizeof(buffer)));
+    TEST_ASSERT_EQUAL_UINT(0U, client.write(buffer, sizeof(buffer)));
 }
 
 /**
