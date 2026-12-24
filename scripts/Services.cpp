@@ -97,12 +97,12 @@ $START_SERVICES
     return isSuccessful;
 }
 
-extern void Services::stopAll()
+void Services::stopAll()
 {
 $STOP_SERVICES
 }
 
-extern void Services::processAll()
+void Services::processAll()
 {
 $PROCESS_SERVICES
 }
