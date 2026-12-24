@@ -227,12 +227,12 @@ static String percentEncode(const String& text, bool isSlashKept)
     {
         uint8_t value        = static_cast<uint8_t>(text[idx]);
         bool    isUnreserved = (('A' <= value) && ('Z' >= value)) ||
-                               (('a' <= value) && ('z' >= value)) ||
-                               (('0' <= value) && ('9' >= value)) ||
-                               ('-' == value) ||
-                               ('.' == value) ||
-                               ('_' == value) ||
-                               ('~' == value);
+                            (('a' <= value) && ('z' >= value)) ||
+                            (('0' <= value) && ('9' >= value)) ||
+                            ('-' == value) ||
+                            ('.' == value) ||
+                            ('_' == value) ||
+                            ('~' == value);
 
         if ((true == isUnreserved) ||
             ((true == isSlashKept) && ('/' == value)))
