@@ -562,6 +562,33 @@ public:
     }
 
     /**
+     * Restrict the access to a file to its owner (read and write only, 0600).
+     * Host extension, which the target filesystem doesn't provide. On Windows
+     * the POSIX file mode doesn't apply, therefore it does nothing there.
+     *
+     * @param[in] path  Path of the file, as the target would use it.
+     *
+     * @return If successful (always on Windows), it will return true otherwise false.
+     */
+    bool restrictToOwner(const char* path)
+    {
+#ifdef _WIN32
+        (void)path;
+
+        return true;
+#else
+        std::string fullPath = buildPath(path);
+
+        return (false == fullPath.empty()) && (0 == ::chmod(fullPath.c_str(), S_IRUSR | S_IWUSR));
+#endif
+    }
+
+    bool restrictToOwner(const String& path)
+    {
+        return restrictToOwner(path.c_str());
+    }
+
+    /**
      * Get the total size of the filesystem.
      * The host filesystem has no fixed size, therefore a virtual size is
      * reported, like a typical LittleFS partition has.

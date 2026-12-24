@@ -64,7 +64,7 @@
 
 static bool areCredentialsUsable();
 static bool generate(const String& hostname);
-static bool writeFile(const char* path, const String& content);
+static bool writeFile(const char* path, const String& content, bool isPrivate);
 static bool install(const String& certPem, const String& keyPem);
 static void releaseBuffer(uint8_t* buffer, size_t size);
 
@@ -252,12 +252,16 @@ static bool generate(const String& hostname)
 /**
  * Write the content to the temporary file of the given path.
  *
+ * A private file is restricted to its owner (POSIX host), before its content
+ * is written. The rename keeps the file mode.
+ *
  * @param[in] path      Path of the file, the suffix of the temporary file is appended.
  * @param[in] content   File content.
+ * @param[in] isPrivate Restrict the access to the owner, e.g. for a private key.
  *
  * @return If successful, it will return true otherwise false.
  */
-static bool writeFile(const char* path, const String& content)
+static bool writeFile(const char* path, const String& content, bool isPrivate)
 {
     bool   isSuccessful = false;
     String tmpPath      = String(path) + TMP_SUFFIX;
@@ -266,6 +270,13 @@ static bool writeFile(const char* path, const String& content)
     if (false == file)
     {
         LOG_ERROR("Failed to create %s.", tmpPath.c_str());
+    }
+    else if ((true == isPrivate) &&
+             (false == FILESYSTEM.restrictToOwner(tmpPath)))
+    {
+        LOG_ERROR("Failed to restrict the access to %s.", tmpPath.c_str());
+        file.close();
+        (void)FILESYSTEM.remove(tmpPath);
     }
     else
     {
@@ -308,8 +319,8 @@ static bool install(const String& certPem, const String& keyPem)
     {
         LOG_ERROR("Failed to create the directory of %s.", WebConfig::TLS_CERT_FILE);
     }
-    else if ((false == writeFile(WebConfig::TLS_KEY_FILE, keyPem)) ||
-             (false == writeFile(WebConfig::TLS_CERT_FILE, certPem)))
+    else if ((false == writeFile(WebConfig::TLS_KEY_FILE, keyPem, true)) ||
+             (false == writeFile(WebConfig::TLS_CERT_FILE, certPem, false)))
     {
         (void)FILESYSTEM.remove(keyTmpPath);
         (void)FILESYSTEM.remove(certTmpPath);
