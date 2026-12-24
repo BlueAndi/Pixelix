@@ -80,6 +80,7 @@ static void testBeginSecureFailsOnMissingFile(void);
 static void testPlainRequestOnTlsPort(void);
 static void testHandshakeTimeout(void);
 static void testSessionLimit(void);
+static void testBeginSecureRefusedWhileSessionAlive(void);
 
 /******************************************************************************
  * Local Variables
@@ -172,6 +173,7 @@ extern int main(int argc, char** argv)
     RUN_TEST(testPlainRequestOnTlsPort);
     RUN_TEST(testHandshakeTimeout);
     RUN_TEST(testSessionLimit);
+    RUN_TEST(testBeginSecureRefusedWhileSessionAlive);
 
     return UNITY_END();
 }
@@ -728,4 +730,50 @@ static void testSessionLimit(void)
     {
         SocketCompat::closeSocket(sock);
     }
+}
+
+/**
+ * Wait until the number of active clients reaches the expected value.
+ *
+ * @param[in] expected  Expected number of active clients.
+ * @param[in] timeout   Max. time to wait in ms.
+ */
+static void waitForActiveClients(int expected, uint32_t timeout)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout);
+
+    while ((expected != gActiveClients) && (std::chrono::steady_clock::now() < deadline))
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+}
+
+/**
+ * Test that the server refuses to begin again, while a client still uses the
+ * TLS context, and begins again after the client is released.
+ */
+static void testBeginSecureRefusedWhileSessionAlive(void)
+{
+    SocketCompat::Socket sock = SocketCompat::INVALID_SOCKET_HANDLE;
+
+    startSecureServer();
+
+    sock = SocketCompat::connectTo("127.0.0.1", TEST_PORT, TEST_TIMEOUT);
+    TEST_ASSERT_TRUE(SocketCompat::INVALID_SOCKET_HANDLE != sock);
+
+    waitForActiveClients(1, TEST_TIMEOUT);
+    TEST_ASSERT_EQUAL(1, gActiveClients.load());
+
+    /* The client keeps its TLS session after the server stopped listening. */
+    gServer.end();
+    gServer.beginSecure(CERT_FILE, KEY_FILE, nullptr);
+    TEST_ASSERT_EQUAL(CLOSED, gServer.status());
+
+    /* After the client is released, the server begins again. */
+    SocketCompat::closeSocket(sock);
+    waitForActiveClients(0, RELEASE_TIMEOUT);
+    TEST_ASSERT_EQUAL(0, gActiveClients.load());
+
+    gServer.beginSecure(CERT_FILE, KEY_FILE, nullptr);
+    TEST_ASSERT_EQUAL(LISTEN, gServer.status());
 }

@@ -64,6 +64,7 @@
 
 TlsSession::TlsSession() :
     m_ssl(),
+    m_context(nullptr),
     m_sock(-1),
     m_isInitialized(false),
     m_isHandshakeDone(false),
@@ -73,10 +74,7 @@ TlsSession::TlsSession() :
 
 TlsSession::~TlsSession()
 {
-    if (true == m_isInitialized)
-    {
-        mbedtls_ssl_free(&m_ssl);
-    }
+    release();
 }
 
 bool TlsSession::init(const TlsServerContext& context, int sock)
@@ -84,11 +82,7 @@ bool TlsSession::init(const TlsServerContext& context, int sock)
     bool                      isSuccessful = false;
     const mbedtls_ssl_config* config       = context.getConfig();
 
-    if (true == m_isInitialized)
-    {
-        mbedtls_ssl_free(&m_ssl);
-        m_isInitialized = false;
-    }
+    release();
 
     m_isHandshakeDone = false;
     m_wantsWrite      = false;
@@ -102,6 +96,10 @@ bool TlsSession::init(const TlsServerContext& context, int sock)
         if (0 == mbedtls_ssl_setup(&m_ssl, config))
         {
             mbedtls_ssl_set_bio(&m_ssl, this, sendCallback, receiveCallback, nullptr);
+
+            /* The session references the configuration of the context from now on. */
+            m_context = &context;
+            m_context->attachSession();
             isSuccessful = true;
         }
         else
@@ -272,6 +270,21 @@ bool TlsSession::wantsWrite() const
 /******************************************************************************
  * Private Methods
  *****************************************************************************/
+
+void TlsSession::release()
+{
+    if (true == m_isInitialized)
+    {
+        mbedtls_ssl_free(&m_ssl);
+        m_isInitialized = false;
+    }
+
+    if (nullptr != m_context)
+    {
+        m_context->detachSession();
+        m_context = nullptr;
+    }
+}
 
 int TlsSession::sendCallback(void* ctx, const unsigned char* buf, size_t len)
 {

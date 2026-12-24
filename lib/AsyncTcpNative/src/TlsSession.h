@@ -187,11 +187,17 @@ public:
 
 private:
 
-    mbedtls_ssl_context m_ssl;             /**< TLS session. */
-    int                 m_sock;            /**< Socket, not owned. */
-    bool                m_isInitialized;   /**< Is the session set up? */
-    bool                m_isHandshakeDone; /**< Is the handshake done? */
-    bool                m_wantsWrite;      /**< The last step waits for a writable socket. */
+    mbedtls_ssl_context     m_ssl;             /**< TLS session. */
+    const TlsServerContext* m_context;         /**< Server context of the initialized session, not owned. */
+    int                     m_sock;            /**< Socket, not owned. */
+    bool                    m_isInitialized;   /**< Is the session set up? */
+    bool                    m_isHandshakeDone; /**< Is the handshake done? */
+    bool                    m_wantsWrite;      /**< The last step waits for a writable socket. */
+
+    /**
+     * Release the mbedTLS session and unregister it from its server context.
+     */
+    void release();
 
     /**
      * Non-blocking send callback for mbedTLS.

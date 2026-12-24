@@ -42,6 +42,7 @@
  *****************************************************************************/
 #include <stddef.h>
 #include <stdint.h>
+#include <atomic>
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/entropy.h>
 #include <mbedtls/pk.h>
@@ -65,7 +66,8 @@
  * the certificate, the private key and the random generator. It is shared by all
  * sessions, which are created from it.
  *
- * The context must outlive all sessions, which were initialized with it.
+ * The context must outlive all sessions, which were initialized with it. The
+ * sessions register themselves, see getSessionCount().
  *
  * TLS 1.2 is the minimum and TLS 1.3 the maximum protocol version.
  */
@@ -115,6 +117,24 @@ public:
      */
     bool isReady() const;
 
+    /**
+     * Register a session, which uses the context. Called by the session only.
+     */
+    void attachSession() const;
+
+    /**
+     * Unregister a session, which used the context. Called by the session only.
+     */
+    void detachSession() const;
+
+    /**
+     * Get the number of sessions, which use the context. As long as it is not
+     * zero, the context must neither be initialized again nor destroyed.
+     *
+     * @return Number of sessions.
+     */
+    uint32_t getSessionCount() const;
+
 private:
 
     mbedtls_ssl_config       m_config;  /**< TLS configuration. */
@@ -123,6 +143,9 @@ private:
     mbedtls_entropy_context  m_entropy; /**< Entropy source. */
     mbedtls_ctr_drbg_context m_drbg;    /**< Random generator. */
     bool                     m_isReady; /**< Is the context ready? */
+
+    /** Number of sessions, which use the context. Changed by the sessions, which are created in other threads. */
+    mutable std::atomic<uint32_t> m_sessionCount;
 
     /**
      * Initialize the mbedTLS structures from the PEM data.

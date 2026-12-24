@@ -783,7 +783,19 @@ AsyncServer::~AsyncServer()
     end();
 
 #if ASYNC_TCP_SSL_ENABLED
-    delete m_tlsContext;
+    /* A context, which is still used by a client, is intentionally leaked,
+     * because releasing it would let the client access freed memory.
+     */
+    if ((nullptr != m_tlsContext) &&
+        (0U < m_tlsContext->getSessionCount()))
+    {
+        LOG_ERROR("TLS context still used by %u session(s), not released.", static_cast<unsigned int>(m_tlsContext->getSessionCount()));
+    }
+    else
+    {
+        delete m_tlsContext;
+    }
+
     m_tlsContext = nullptr;
 #endif /* ASYNC_TCP_SSL_ENABLED */
 }
@@ -962,6 +974,14 @@ void AsyncServer::beginSecure(const char* cert, const char* privateKeyFile, cons
     else if (nullptr == m_sslFileHandler)
     {
         LOG_ERROR("No TLS file handler.");
+    }
+    /* Initializing the context again would release the configuration, which
+     * the sessions of the still alive clients use.
+     */
+    else if ((nullptr != m_tlsContext) &&
+             (0U < m_tlsContext->getSessionCount()))
+    {
+        LOG_ERROR("TLS context still used by %u session(s), server not started.", static_cast<unsigned int>(m_tlsContext->getSessionCount()));
     }
     else
     {

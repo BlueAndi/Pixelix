@@ -742,7 +742,11 @@ public:
      * If they can't be loaded, the server doesn't listen, see status().
      *
      * The TLS context is released with the server and set up again by the next
-     * beginSecure(), therefore every client must be released before.
+     * beginSecure(), therefore every client must be released before. As long
+     * as a client of the server still has a TLS session, beginSecure() refuses
+     * to start (error logged, the server doesn't listen) and the destructor
+     * doesn't release the context (error logged, intentional leak), instead of
+     * releasing a context in use.
      *
      * @param[in] cert              Filename of the certificate in PEM format.
      * @param[in] privateKeyFile    Filename of the private key in PEM format.
