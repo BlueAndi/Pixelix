@@ -54,6 +54,13 @@
  * Compiler Switches
  *****************************************************************************/
 
+#ifndef CONFIG_WEBSERVER_HTTPS_PORT
+
+/** HTTPS web server port, same default as the web server configuration (WebConfig.h). */
+#define CONFIG_WEBSERVER_HTTPS_PORT (443U)
+
+#endif /* CONFIG_WEBSERVER_HTTPS_PORT */
+
 /******************************************************************************
  * Macros
  *****************************************************************************/
@@ -496,8 +503,17 @@ void LedGridSim::renderMenuBar() const
         }
 
         ImGui::SameLine();
+        /* The HTTPS state is a build option. If the TLS credentials are not
+         * usable at runtime, the web pages are served over HTTP instead, see
+         * MyWebServer::isHttpsActive().
+         */
+#if defined(CONFIG_WEB_HTTPS) && (0 != CONFIG_WEB_HTTPS)
+        std::string webpageUrl("https://localhost:");
+        webpageUrl += std::to_string(CONFIG_WEBSERVER_HTTPS_PORT);
+#else  /* defined(CONFIG_WEB_HTTPS) && (0 != CONFIG_WEB_HTTPS) */
         std::string webpageUrl("http://localhost:");
         webpageUrl += std::to_string(CONFIG_WEBSERVER_PORT);
+#endif /* defined(CONFIG_WEB_HTTPS) && (0 != CONFIG_WEB_HTTPS) */
 
         ImGui::TextLinkOpenURL("Open Web Page", webpageUrl.c_str());
 
