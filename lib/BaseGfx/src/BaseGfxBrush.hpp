@@ -275,25 +275,28 @@ public:
     {
         uint8_t ratio = 0U;
 
-        /* Simple linear interpolation between start and end colors. */
+        /* Linear interpolation between start and end colors. The first gradient
+         * pixel at the offset has the start color and the last gradient pixel
+         * has the end color.
+         */
         if (0U < m_gradientLength)
         {
-            int32_t pos = (false == m_verticalGradient) ? x : y;
+            int32_t pos     = static_cast<int32_t>((false == m_verticalGradient) ? x : y) - m_offset;
+            int32_t lastPos = static_cast<int32_t>(m_gradientLength) - 1;
 
-            if (m_offset >= pos)
+            if (0 >= pos)
             {
-                pos = 0;
+                ratio = 0U;
             }
-            else if (m_gradientLength < pos)
+            else if (lastPos <= pos)
             {
-                pos = m_gradientLength;
+                ratio = 255U;
             }
             else
             {
-                ;
+                /* Rounded ratio, lastPos is at least 2 here. */
+                ratio = static_cast<uint8_t>(((pos * 255) + (lastPos / 2)) / lastPos);
             }
-
-            ratio = static_cast<uint8_t>((pos * 255) / m_gradientLength);
         }
 
         TColor color = blendColors(m_startColor, m_endColor, ratio);
@@ -452,10 +455,10 @@ private:
         uint16_t green2 = color2.getGreen();
         uint16_t blue2  = color2.getBlue();
 
-        /* Blend each channel using integer math. */
-        uint8_t red     = static_cast<uint8_t>((red1 * (255U - ratio) + red2 * ratio) / 255U);
-        uint8_t green   = static_cast<uint8_t>((green1 * (255U - ratio) + green2 * ratio) / 255U);
-        uint8_t blue    = static_cast<uint8_t>((blue1 * (255U - ratio) + blue2 * ratio) / 255U);
+        /* Blend each channel using rounded integer math. */
+        uint8_t red     = static_cast<uint8_t>((red1 * (255U - ratio) + red2 * ratio + 127U) / 255U);
+        uint8_t green   = static_cast<uint8_t>((green1 * (255U - ratio) + green2 * ratio + 127U) / 255U);
+        uint8_t blue    = static_cast<uint8_t>((blue1 * (255U - ratio) + blue2 * ratio + 127U) / 255U);
 
         return TColor(red, green, blue);
     }

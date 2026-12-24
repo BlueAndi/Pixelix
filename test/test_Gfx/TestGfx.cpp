@@ -36,6 +36,7 @@
 #include <unity.h>
 #include <Util.h>
 #include <chrono>
+#include <YAGfxBrush.h>
 
 #include "../common/YAGfxTest.hpp"
 
@@ -57,6 +58,8 @@
 
 static void testGfx();
 static void testGfxSpeed();
+static void testLinearGradientBrush();
+static void assertColor(const Color& color, uint8_t red, uint8_t green, uint8_t blue);
 static void measureGfxSpeed(uint16_t width, uint16_t height, uint32_t count);
 
 /******************************************************************************
@@ -94,6 +97,7 @@ extern int main(int argc, char** argv)
 
     RUN_TEST(testGfx);
     RUN_TEST(testGfxSpeed);
+    RUN_TEST(testLinearGradientBrush);
 
     return UNITY_END();
 }
@@ -264,6 +268,72 @@ static void testGfxSpeed()
     printf("--------------------------------------------------------------------------------\n");
     measureGfxSpeed(64U, 64U, MAX_LOOPS);
     printf("--------------------------------------------------------------------------------\n");
+}
+
+/**
+ * Test the linear gradient brush.
+ */
+static void testLinearGradientBrush()
+{
+    const Color              RED(255U, 0U, 0U);
+    const Color              BLUE(0U, 0U, 255U);
+    YAGfxLinearGradientBrush brush(RED, BLUE, 10, 33U, false);
+
+    /* Before and at the offset the start color is used. */
+    assertColor(brush.getColor(5, 0), 255U, 0U, 0U);
+    assertColor(brush.getColor(10, 0), 255U, 0U, 0U);
+
+    /* The gradient continues without jump after the offset. */
+    assertColor(brush.getColor(11, 0), 247U, 0U, 8U);
+    assertColor(brush.getColor(26, 0), 127U, 0U, 128U);
+
+    /* The last gradient pixel has exactly the end color, which continues afterwards. */
+    assertColor(brush.getColor(42, 0), 0U, 0U, 255U);
+    assertColor(brush.getColor(50, 0), 0U, 0U, 255U);
+
+    /* Vertical gradient depends only on the y-coordinate. */
+    brush.setDirection(true);
+    assertColor(brush.getColor(26, 10), 255U, 0U, 0U);
+    assertColor(brush.getColor(0, 26), 127U, 0U, 128U);
+    assertColor(brush.getColor(0, 42), 0U, 0U, 255U);
+
+    /* A gradient length of 1 switches hard to the end color after the offset. */
+    brush.setDirection(false);
+    brush.setLength(1U);
+    assertColor(brush.getColor(10, 0), 255U, 0U, 0U);
+    assertColor(brush.getColor(11, 0), 0U, 0U, 255U);
+
+    /* Without gradient length only the start color is used. */
+    brush.setLength(0U);
+    assertColor(brush.getColor(50, 0), 255U, 0U, 0U);
+
+    /* The color channels are rounded while blending. */
+    brush.setStartColor(Color(0U, 0U, 0U));
+    brush.setEndColor(Color(0U, 0U, 3U));
+    brush.setOffset(0);
+    brush.setLength(3U);
+    assertColor(brush.getColor(1, 0), 0U, 0U, 2U);
+
+    /* The brush intensity dims the gradient color. */
+    brush.setStartColor(RED);
+    brush.setEndColor(BLUE);
+    brush.setIntensity(0U);
+    assertColor(brush.getColor(1, 0), 0U, 0U, 0U);
+}
+
+/**
+ * Assert the color channels of a color.
+ *
+ * @param[in] color Color to check.
+ * @param[in] red   Expected red channel.
+ * @param[in] green Expected green channel.
+ * @param[in] blue  Expected blue channel.
+ */
+static void assertColor(const Color& color, uint8_t red, uint8_t green, uint8_t blue)
+{
+    TEST_ASSERT_EQUAL_UINT8(red, color.getRed());
+    TEST_ASSERT_EQUAL_UINT8(green, color.getGreen());
+    TEST_ASSERT_EQUAL_UINT8(blue, color.getBlue());
 }
 
 static void measureGfxSpeed(uint16_t width, uint16_t height, uint32_t count)
