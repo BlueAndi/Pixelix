@@ -37,7 +37,7 @@
 #include "ChildProcess.h"
 #include "DeviceInfo.h"
 #include "JobPaths.h"
-#include "Services.h"
+#include "InitServices.h"
 #include "SupervisorLog.h"
 #include "SystemOps.h"
 
@@ -213,7 +213,7 @@ void JobRunner::run(int readyFd)
     else if (true == JobSequence::isServiceRestartAllowed(m_status))
     {
         m_steps.restoreBootAttempts();
-        (void)Services::startAll();
+        (void)InitServices::startAll();
     }
     else
     {

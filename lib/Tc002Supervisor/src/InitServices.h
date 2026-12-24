@@ -25,7 +25,7 @@
     DESCRIPTION
 *******************************************************************************/
 /**
- * @file   Services.h
+ * @file   InitServices.h
  * @brief  Stop and start of the init services of the device
  * @author Andreas Merkle <web@blue-andi.de>
  *
@@ -34,8 +34,8 @@
  * @{
  */
 
-#ifndef SERVICES_H
-#define SERVICES_H
+#ifndef INIT_SERVICES_H
+#define INIT_SERVICES_H
 
 /******************************************************************************
  * Compile Switches
@@ -61,7 +61,7 @@
  * ctl.stop and ctl.start, as the install script of milestone 3 did.
  * wpa_supplicant is never stopped, so Wi-Fi (and wlan0) stays up.
  */
-class Services
+class InitServices
 {
 public:
 
@@ -160,10 +160,10 @@ private:
      */
     static void killPixelixInstances();
 
-    Services();
-    ~Services();
-    Services(const Services& services);
-    Services& operator=(const Services& services);
+    InitServices();
+    ~InitServices();
+    InitServices(const InitServices& services);
+    InitServices& operator=(const InitServices& services);
 };
 
 /******************************************************************************
@@ -174,6 +174,6 @@ private:
  * Functions
  *****************************************************************************/
 
-#endif /* SERVICES_H */
+#endif /* INIT_SERVICES_H */
 
 /** @} */

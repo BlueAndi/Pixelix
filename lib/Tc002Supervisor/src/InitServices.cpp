@@ -25,7 +25,7 @@
     DESCRIPTION
 *******************************************************************************/
 /**
- * @file   Services.cpp
+ * @file   InitServices.cpp
  * @brief  Stop and start of the init services of the device
  * @author Andreas Merkle <web@blue-andi.de>
  */
@@ -33,7 +33,7 @@
 /******************************************************************************
  * Includes
  *****************************************************************************/
-#include "Services.h"
+#include "InitServices.h"
 #include "ChildProcess.h"
 #include "DeviceInfo.h"
 #include "SupervisorLog.h"
@@ -70,43 +70,43 @@ static bool servicesIsPid(const char* name);
  *****************************************************************************/
 
 /** Services, which are always stopped: the stock app (or an installed Pixelix) and the Bluetooth attach. */
-static const char* const APP_SERVICES[]            = { "zkswe", "hciattach" };
+static const char* const APP_SERVICES[]                = { "zkswe", "hciattach" };
 
 /** Services, which are started again, the stock app last (it uses the others). */
-static const char* const START_SERVICES[]          = { "logd", "zkdaemon", "zkdisp", "hciattach", "zkswe" };
+static const char* const START_SERVICES[]              = { "logd", "zkdaemon", "zkdisp", "hciattach", "zkswe" };
 
 /** Program, which reads a system property. */
-static const char* GETPROP_PATH                    = "/bin/getprop";
+static const char* GETPROP_PATH                        = "/bin/getprop";
 
 /** Upper bound of the entries of /proc, which are checked for Pixelix instances. */
-static const size_t MAX_PROC_ENTRIES               = 4096U;
+static const size_t MAX_PROC_ENTRIES                   = 4096U;
 
 /** Upper bound of the output of getprop in byte, the rest is discarded. */
-static const size_t MAX_PROPERTY_SIZE              = 256U;
+static const size_t MAX_PROPERTY_SIZE                  = 256U;
 
 /** Poll period while reading the output of getprop in ms. */
-static const int GETPROP_POLL_MS                   = 100;
+static const int GETPROP_POLL_MS                       = 100;
 
 /** Init service of the adb daemon. */
-static const char* ADB_SERVICE                     = "adbd";
+static const char* ADB_SERVICE                         = "adbd";
 
 /** Property with the TCP port of adbd (5555 in /etc/default.prop). */
-static const char* ADB_TCP_PORT_PROPERTY           = "service.adb.tcp.port";
+static const char* ADB_TCP_PORT_PROPERTY               = "service.adb.tcp.port";
 
 /** TCP port value, which disables adb over the network (as set by "adb usb"). */
-static const char* ADB_TCP_PORT_OFF                = "0";
+static const char* ADB_TCP_PORT_OFF                    = "0";
 
 /******************************************************************************
  * Public Methods
  *****************************************************************************/
 
-const char* const Services::BUILD_SERVICES[]       = { "zkdisp", "zkdaemon", "logd" };
-const size_t      Services::BUILD_SERVICES_COUNT   = sizeof(Services::BUILD_SERVICES) / sizeof(Services::BUILD_SERVICES[0U]);
+const char* const InitServices::BUILD_SERVICES[]       = { "zkdisp", "zkdaemon", "logd" };
+const size_t      InitServices::BUILD_SERVICES_COUNT   = sizeof(InitServices::BUILD_SERVICES) / sizeof(InitServices::BUILD_SERVICES[0U]);
 
-const char* const Services::RESTORE_SERVICES[]     = { "zkdisp" };
-const size_t      Services::RESTORE_SERVICES_COUNT = sizeof(Services::RESTORE_SERVICES) / sizeof(Services::RESTORE_SERVICES[0U]);
+const char* const InitServices::RESTORE_SERVICES[]     = { "zkdisp" };
+const size_t      InitServices::RESTORE_SERVICES_COUNT = sizeof(InitServices::RESTORE_SERVICES) / sizeof(InitServices::RESTORE_SERVICES[0U]);
 
-bool              Services::stop(const char* const* extra, size_t extraCount)
+bool              InitServices::stop(const char* const* extra, size_t extraCount)
 {
     const size_t appCount  = sizeof(APP_SERVICES) / sizeof(APP_SERVICES[0U]);
     const size_t realExtra = (nullptr != extra) ? extraCount : 0U;
@@ -134,7 +134,7 @@ bool              Services::stop(const char* const* extra, size_t extraCount)
     return isStopped;
 }
 
-bool Services::startAll()
+bool InitServices::startAll()
 {
     bool isSuccessful = true;
 
@@ -149,7 +149,7 @@ bool Services::startAll()
     return isSuccessful;
 }
 
-bool Services::disableNetworkAdb()
+bool InitServices::disableNetworkAdb()
 {
     bool        isDisabled = false;
     std::string port;
@@ -185,7 +185,7 @@ bool Services::disableNetworkAdb()
     return isDisabled;
 }
 
-bool Services::getProperty(const char* name, std::string& value)
+bool InitServices::getProperty(const char* name, std::string& value)
 {
     bool         isSuccessful = false;
     int          fds[2U]      = { -1, -1 };
@@ -264,7 +264,7 @@ bool Services::getProperty(const char* name, std::string& value)
  * Private Methods
  *****************************************************************************/
 
-bool Services::waitStopped(const char* name)
+bool InitServices::waitStopped(const char* name)
 {
     const std::string property  = std::string("init.svc.") + name;
     bool              isStopped = false;
@@ -293,7 +293,7 @@ bool Services::waitStopped(const char* name)
     return isStopped;
 }
 
-bool Services::startService(const char* name)
+bool InitServices::startService(const char* name)
 {
     bool isStarted = false;
 
@@ -315,7 +315,7 @@ bool Services::startService(const char* name)
     return isStarted;
 }
 
-void Services::killPixelixInstances()
+void InitServices::killPixelixInstances()
 {
     DIR* dir = opendir("/proc");
 

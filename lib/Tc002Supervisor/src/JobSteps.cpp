@@ -38,7 +38,7 @@
 #include "JobPaths.h"
 #include "MtdFlash.h"
 #include "ResImage.h"
-#include "Services.h"
+#include "InitServices.h"
 #include "Supervisor.h"
 #include "SupervisorLog.h"
 #include "SupervisorVersion.h"
@@ -162,13 +162,13 @@ bool JobSteps::stopServices()
 
     if (JobKind::Install == m_request.kind)
     {
-        extra      = Services::BUILD_SERVICES;
-        extraCount = Services::BUILD_SERVICES_COUNT;
+        extra      = InitServices::BUILD_SERVICES;
+        extraCount = InitServices::BUILD_SERVICES_COUNT;
     }
     else if (JobKind::Restore == m_request.kind)
     {
-        extra      = Services::RESTORE_SERVICES;
-        extraCount = Services::RESTORE_SERVICES_COUNT;
+        extra      = InitServices::RESTORE_SERVICES;
+        extraCount = InitServices::RESTORE_SERVICES_COUNT;
     }
     else
     {
@@ -178,7 +178,7 @@ bool JobSteps::stopServices()
     /* The restart of the services below is no boot attempt, remember the counter. */
     saveBootAttempts();
 
-    isOk = Services::stop(extra, extraCount);
+    isOk = InitServices::stop(extra, extraCount);
 
     /* The program copy of the run script is not needed while the apps are stopped and frees about 1.2 MB of RAM. */
     (void)LinuxFileOps::removeFile(RUN_SCRIPT_PROGRAM);
@@ -538,7 +538,7 @@ bool JobSteps::startServices()
     /* The counter is written back before zkswe starts, which counts a boot attempt. */
     restoreBootAttempts();
 
-    const bool isOk = Services::startAll();
+    const bool isOk = InitServices::startAll();
 
     if (false == isOk)
     {
