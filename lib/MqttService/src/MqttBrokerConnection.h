@@ -70,6 +70,9 @@ class MqttBrokerConnection
 {
 public:
 
+    /** Test access to the internals. */
+    friend class MqttBrokerConnectionTest;
+
     /**
      * Constructs the MqttBrokerConnection instance.
      */
@@ -82,6 +85,9 @@ public:
         m_willTopic(),
         m_birthPayload(),
         m_lastWillPayload(),
+        m_rootCaCert(),
+        m_clientCert(),
+        m_clientKey(),
         m_wifiClient(nullptr),
         m_mqttClient(),
         m_state(MqttTypes::STATE_IDLE),
@@ -128,6 +134,8 @@ public:
      * Setup the MQTT client with TLS configuration.
      * Must be called before connect() is called.
      * If a connection is already established, it will be disconnected.
+     * The certificates and the key are copied, because the secure client of
+     * the target only references them.
      *
      * @param[in] useTls        Use TLS connection.
      * @param[in] rootCaCert    Root CA certificate.
@@ -301,6 +309,9 @@ private:
     String              m_willTopic;       /**< Will topic */
     String              m_birthPayload;    /**< Birth payload */
     String              m_lastWillPayload; /**< Last will payload */
+    String              m_rootCaCert;      /**< Own copy of the root CA certificate, referenced by the secure client. */
+    String              m_clientCert;      /**< Own copy of the client certificate, referenced by the secure client. */
+    String              m_clientKey;       /**< Own copy of the client key, referenced by the secure client. */
     WiFiClient*         m_wifiClient;      /**< WiFi client */
     PubSubClient        m_mqttClient;      /**< MQTT client */
     MqttTypes::State    m_state;           /**< Connection state */

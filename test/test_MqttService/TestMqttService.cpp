@@ -54,6 +54,51 @@
  *****************************************************************************/
 
 /**
+ * Test access to the broker connection internals. It checks the ownership of
+ * the TLS certificates and keys.
+ */
+class MqttBrokerConnectionTest
+{
+public:
+
+    /**
+     * Get the connection's own copy of the root CA certificate.
+     *
+     * @param[in] connection    The broker connection.
+     *
+     * @return Root CA certificate copy
+     */
+    static const String& getRootCaCert(const MqttBrokerConnection& connection)
+    {
+        return connection.m_rootCaCert;
+    }
+
+    /**
+     * Get the connection's own copy of the client certificate.
+     *
+     * @param[in] connection    The broker connection.
+     *
+     * @return Client certificate copy
+     */
+    static const String& getClientCert(const MqttBrokerConnection& connection)
+    {
+        return connection.m_clientCert;
+    }
+
+    /**
+     * Get the connection's own copy of the client key.
+     *
+     * @param[in] connection    The broker connection.
+     *
+     * @return Client key copy
+     */
+    static const String& getClientKey(const MqttBrokerConnection& connection)
+    {
+        return connection.m_clientKey;
+    }
+};
+
+/**
  * Topic handler double, which captures the set function of the MQTT
  * settings topic. It is the only topic handler in the test.
  */
@@ -178,6 +223,7 @@ private:
  *****************************************************************************/
 
 static void testSetTopicDefersReconnect(void);
+static void testBrokerConnectionOwnsTlsMaterial(void);
 
 static bool setMqttSettings(bool isEnabled);
 
@@ -247,6 +293,7 @@ extern int main(int argc, char** argv)
     UNITY_BEGIN();
 
     RUN_TEST(testSetTopicDefersReconnect);
+    RUN_TEST(testBrokerConnectionOwnsTlsMaterial);
 
     return UNITY_END();
 }
@@ -337,4 +384,43 @@ static void testSetTopicDefersReconnect(void)
     TEST_ASSERT_EQUAL(MqttTypes::STATE_IDLE, mqttService.getState(MqttService::PRIMARY_MQTT_INST));
 
     mqttService.stop();
+}
+
+/**
+ * The secure client of the target only stores the pointers to the certificates
+ * and the key and reads them on every connect. The connection must therefore
+ * own copies, which stay valid if the source (the MQTT settings) is replaced.
+ */
+static void testBrokerConnectionOwnsTlsMaterial(void)
+{
+    MqttBrokerConnection connection;
+    char*                rootCa     = strdup("ROOT-CA");
+    char*                clientCert = strdup("CLIENT-CERT");
+    char*                clientKey  = strdup("CLIENT-KEY");
+
+    TEST_ASSERT_NOT_NULL(rootCa);
+    TEST_ASSERT_NOT_NULL(clientCert);
+    TEST_ASSERT_NOT_NULL(clientKey);
+
+    TEST_ASSERT_TRUE(connection.setupClient(true, rootCa, clientCert, clientKey));
+
+    /* The source is replaced, like the settings are on a settings change. */
+    (void)memset(rootCa, 'x', strlen(rootCa));
+    (void)memset(clientCert, 'x', strlen(clientCert));
+    (void)memset(clientKey, 'x', strlen(clientKey));
+
+    TEST_ASSERT_EQUAL_STRING("ROOT-CA", MqttBrokerConnectionTest::getRootCaCert(connection).c_str());
+    TEST_ASSERT_EQUAL_STRING("CLIENT-CERT", MqttBrokerConnectionTest::getClientCert(connection).c_str());
+    TEST_ASSERT_EQUAL_STRING("CLIENT-KEY", MqttBrokerConnectionTest::getClientKey(connection).c_str());
+    TEST_ASSERT_TRUE(MqttBrokerConnectionTest::getRootCaCert(connection).c_str() != rootCa);
+
+    free(rootCa);
+    free(clientCert);
+    free(clientKey);
+
+    /* A new setup replaces the copies. */
+    TEST_ASSERT_TRUE(connection.setupClient(true, "OTHER-CA", nullptr, nullptr));
+    TEST_ASSERT_EQUAL_STRING("OTHER-CA", MqttBrokerConnectionTest::getRootCaCert(connection).c_str());
+    TEST_ASSERT_TRUE(MqttBrokerConnectionTest::getClientCert(connection).isEmpty());
+    TEST_ASSERT_TRUE(MqttBrokerConnectionTest::getClientKey(connection).isEmpty());
 }

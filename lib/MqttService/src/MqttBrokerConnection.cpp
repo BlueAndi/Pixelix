@@ -105,6 +105,15 @@ bool MqttBrokerConnection::setupClient(bool useTls, const char* rootCaCert, cons
         }
         else
         {
+            /* The secure client only references the certificates and the key
+             * and reads them on every connect. Keep own copies, which are
+             * replaced here after the old client was deleted, and which
+             * outlive the new client.
+             */
+            m_rootCaCert                   = (nullptr != rootCaCert) ? rootCaCert : "";
+            m_clientCert                   = (nullptr != clientCert) ? clientCert : "";
+            m_clientKey                    = (nullptr != clientKey) ? clientKey : "";
+
             WiFiClientSecure* secureClient = new (std::nothrow) WiFiClientSecure();
 
             if (nullptr != secureClient)
@@ -123,13 +132,13 @@ bool MqttBrokerConnection::setupClient(bool useTls, const char* rootCaCert, cons
                 }
                 else
                 {
-                    secureClient->setCACert(rootCaCert);
+                    secureClient->setCACert(m_rootCaCert.c_str());
                 }
 
                 if ((nullptr != clientCert) && (nullptr != clientKey))
                 {
-                    secureClient->setCertificate(clientCert);
-                    secureClient->setPrivateKey(clientKey);
+                    secureClient->setCertificate(m_clientCert.c_str());
+                    secureClient->setPrivateKey(m_clientKey.c_str());
                 }
 
                 m_wifiClient = secureClient;
