@@ -37,8 +37,8 @@ node "PC (Windows or Linux, x86-64)" <<device>> as pc {
     node "Audio output\n(melodies)" <<device>> as audio
 }
 
-node "MQTT broker /\nHome Assistant\n(plain, no TLS)" <<device>> as broker
-node "Internet service\n(plain HTTP, no TLS)" <<device>> as internet
+node "MQTT broker /\nHome Assistant\n(plain or TLS)" <<device>> as broker
+node "Internet service\n(HTTP or HTTPS)" <<device>> as internet
 
 os -- monitor
 os -- input

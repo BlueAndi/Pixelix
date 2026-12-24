@@ -38,6 +38,7 @@
 #include <Arduino.h>
 #include <stdlib.h>
 #include <string.h>
+#include <Logging.h>
 
 /******************************************************************************
  * Compiler Switches
@@ -319,6 +320,10 @@ String HTTPClient::errorToString(int error)
 
     case HTTPC_ERROR_INVALID_URL:
         description = "invalid url";
+        break;
+
+    case HTTPC_ERROR_REDIRECT_SCHEME:
+        description = "redirect changes the scheme";
         break;
 
     case HTTPC_ERROR_TOO_LESS_RAM:
@@ -620,9 +625,10 @@ bool HTTPClient::isRedirectToFollow(int statusCode, const char* method) const
 
 int HTTPClient::request(const char* method, const uint8_t* payload, size_t size)
 {
-    int      statusCode = HTTPC_ERROR_NOT_CONNECTED;
-    uint16_t redirects  = 0U;
-    bool     isFinished = false;
+    int        statusCode = HTTPC_ERROR_NOT_CONNECTED;
+    uint16_t   redirects  = 0U;
+    bool       isFinished = false;
+    const bool isSecure   = m_isSecure;
 
     if (nullptr == m_client)
     {
@@ -665,6 +671,14 @@ int HTTPClient::request(const char* method, const uint8_t* payload, size_t size)
                 else if (false == parseUrl(m_location))
                 {
                     statusCode = HTTPC_ERROR_INVALID_URL;
+                }
+                else if (isSecure != m_isSecure)
+                {
+                    /* The client was chosen for the scheme of the original url. Following the redirect
+                     * would send plain data over a TLS client or vice versa.
+                     */
+                    LOG_WARNING("Redirect changes the scheme, not followed: %s", m_location.c_str());
+                    statusCode = HTTPC_ERROR_REDIRECT_SCHEME;
                 }
                 else
                 {

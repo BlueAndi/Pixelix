@@ -190,7 +190,8 @@ uint8_t WiFiClientSecure::connected()
 {
     uint8_t isConnected = 0U;
 
-    if (nullptr != m_tls)
+    if ((nullptr != m_tls) &&
+        (true == m_tls->isHandshaken))
     {
         /* Detects a closed connection. Decrypted data, which is not read yet,
          * belongs to the connection.
@@ -226,7 +227,8 @@ int WiFiClientSecure::available()
 {
     int available = 0;
 
-    if (nullptr != m_tls)
+    if ((nullptr != m_tls) &&
+        (true == m_tls->isHandshaken))
     {
         probe();
 
@@ -253,9 +255,10 @@ int WiFiClientSecure::read(uint8_t* buffer, size_t size)
     {
         /* Guard: nothing to read. */
     }
-    else if (nullptr == m_tls)
+    else if ((nullptr == m_tls) ||
+             (false == m_tls->isHandshaken))
     {
-        /* Guard: not connected. */
+        /* Guard: not connected, or the handshake is still in progress. */
     }
     else
     {
@@ -329,7 +332,8 @@ size_t WiFiClientSecure::write(const uint8_t* buffer, size_t size)
     size_t written = 0U;
 
     if ((nullptr != buffer) &&
-        (nullptr != m_tls))
+        (nullptr != m_tls) &&
+        (true == m_tls->isHandshaken))
     {
         const auto deadline  = std::chrono::steady_clock::now() + std::chrono::milliseconds(m_timeout);
         bool       isAborted = false;
@@ -477,6 +481,7 @@ void WiFiClientSecure::release()
 void WiFiClientSecure::probe()
 {
     if ((nullptr != m_tls) &&
+        (true == m_tls->isHandshaken) &&
         (-1 == m_peeked) &&
         (0U == mbedtls_ssl_get_bytes_avail(&m_tls->ssl)))
     {

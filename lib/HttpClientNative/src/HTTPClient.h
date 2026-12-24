@@ -124,6 +124,9 @@ typedef enum
 /** Too many redirects. */
 #define HTTPC_ERROR_TOO_LESS_RAM (-8)
 
+/** Redirect to a different scheme (http <-> https) isn't followed. */
+#define HTTPC_ERROR_REDIRECT_SCHEME (-13)
+
 /**
  * HTTP client, which performs a request in a blocking way.
  */
