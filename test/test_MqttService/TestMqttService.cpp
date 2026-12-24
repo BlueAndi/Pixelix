@@ -35,6 +35,9 @@
  *****************************************************************************/
 #include <unity.h>
 #include <filesystem>
+#include <atomic>
+#include <chrono>
+#include <thread>
 #include <MqttService.h>
 #include <TopicHandlers.h>
 #include <FileSystem.h>
@@ -96,6 +99,152 @@ public:
     {
         return connection.m_clientKey;
     }
+
+    /**
+     * Get the mutex, which protects the MQTT client of the connection.
+     *
+     * @param[in] connection    The broker connection.
+     *
+     * @return Client mutex
+     */
+    static MutexRecursive& getClientMutex(MqttBrokerConnection& connection)
+    {
+        return connection.m_clientMutex;
+    }
+
+    /**
+     * Simulate a received message, like the MQTT client does it inside its loop.
+     *
+     * @param[in] connection    The broker connection.
+     * @param[in] topic         The message topic.
+     */
+    static void receive(MqttBrokerConnection& connection, const char* topic)
+    {
+        String  topicCopy = topic;
+        uint8_t payload   = 0U;
+
+        connection.rxCallback(const_cast<char*>(topicCopy.c_str()), &payload, 0U);
+    }
+
+    /**
+     * Mark all subscriptions as sent to the broker, like after a connection
+     * establishment.
+     *
+     * @param[in] connection    The broker connection.
+     */
+    static void resubscribe(MqttBrokerConnection& connection)
+    {
+        MutexGuard<MutexRecursive> guard(connection.m_clientMutex);
+
+        connection.resubscribe();
+    }
+
+    /**
+     * Get whether a subscriber for the topic is registered.
+     *
+     * @param[in]  connection       The broker connection.
+     * @param[in]  topic            The topic.
+     * @param[out] isSubscribed     Was the subscription sent to the broker?
+     *
+     * @return If registered, it will return true otherwise false.
+     */
+    static bool findSubscriber(const MqttBrokerConnection& connection, const char* topic, bool& isSubscribed)
+    {
+        bool isFound = false;
+
+        for (const MqttBrokerConnection::Subscriber& subscriber : connection.m_subscriberList)
+        {
+            if (true == subscriber.topic.equals(topic))
+            {
+                isSubscribed = subscriber.isSubscribed;
+                isFound      = true;
+                break;
+            }
+        }
+
+        return isFound;
+    }
+
+    /**
+     * Get whether the unsubscription of the topic is pending.
+     *
+     * @param[in] connection    The broker connection.
+     * @param[in] topic         The topic.
+     *
+     * @return If pending, it will return true otherwise false.
+     */
+    static bool isUnsubscriptionPending(const MqttBrokerConnection& connection, const char* topic)
+    {
+        bool isPending = false;
+
+        for (const String& pendingTopic : connection.m_pendingUnsubscriptions)
+        {
+            if (true == pendingTopic.equals(topic))
+            {
+                isPending = true;
+                break;
+            }
+        }
+
+        return isPending;
+    }
+};
+
+/**
+ * Holds the client mutex of a broker connection in a separate thread, like the
+ * MQTT service task does it during a blocking connection establishment.
+ */
+class ClientMutexHolder
+{
+public:
+
+    /**
+     * Takes the client mutex in a separate thread and returns after it is taken.
+     *
+     * @param[in] connection    The broker connection.
+     */
+    explicit ClientMutexHolder(MqttBrokerConnection& connection) :
+        m_isTaken(false),
+        m_isReleaseRequested(false),
+        m_thread()
+    {
+        MutexRecursive* clientMutex = &MqttBrokerConnectionTest::getClientMutex(connection);
+
+        m_thread                    = std::thread([this, clientMutex]() {
+            (void)clientMutex->take(portMAX_DELAY);
+            m_isTaken = true;
+
+            while (false == m_isReleaseRequested)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+
+            (void)clientMutex->give();
+        });
+
+        while (false == m_isTaken)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+
+    /**
+     * Gives the client mutex back and waits for the thread.
+     */
+    ~ClientMutexHolder()
+    {
+        m_isReleaseRequested = true;
+        m_thread.join();
+    }
+
+private:
+
+    std::atomic<bool> m_isTaken;            /**< Is the client mutex taken? */
+    std::atomic<bool> m_isReleaseRequested; /**< Shall the client mutex be given back? */
+    std::thread       m_thread;             /**< Thread, which holds the client mutex. */
+
+    ClientMutexHolder(const ClientMutexHolder& holder);
+    ClientMutexHolder& operator=(const ClientMutexHolder& holder);
 };
 
 /**
@@ -224,6 +373,9 @@ private:
 
 static void testSetTopicDefersReconnect(void);
 static void testBrokerConnectionOwnsTlsMaterial(void);
+static void testSettingsTopicRegisteredAgainAfterRestart(void);
+static void testSubscriptionChangesWhileClientIsBusy(void);
+static void testCallbackMayChangeSubscriptions(void);
 
 static bool setMqttSettings(bool isEnabled);
 
@@ -294,6 +446,9 @@ extern int main(int argc, char** argv)
 
     RUN_TEST(testSetTopicDefersReconnect);
     RUN_TEST(testBrokerConnectionOwnsTlsMaterial);
+    RUN_TEST(testSettingsTopicRegisteredAgainAfterRestart);
+    RUN_TEST(testSubscriptionChangesWhileClientIsBusy);
+    RUN_TEST(testCallbackMayChangeSubscriptions);
 
     return UNITY_END();
 }
@@ -423,4 +578,118 @@ static void testBrokerConnectionOwnsTlsMaterial(void)
     TEST_ASSERT_EQUAL_STRING("OTHER-CA", MqttBrokerConnectionTest::getRootCaCert(connection).c_str());
     TEST_ASSERT_TRUE(MqttBrokerConnectionTest::getClientCert(connection).isEmpty());
     TEST_ASSERT_TRUE(MqttBrokerConnectionTest::getClientKey(connection).isEmpty());
+}
+
+/**
+ * The service unregisters its settings topic when it is stopped. After a
+ * restart it must register the settings topic again.
+ */
+static void testSettingsTopicRegisteredAgainAfterRestart(void)
+{
+    MqttService& mqttService = MqttService::getInstance();
+
+    TEST_ASSERT_TRUE(mqttService.start());
+    mqttService.process();
+    TEST_ASSERT_NOT_NULL(gTopicHandler.getSetTopicFunc());
+
+    /* No broker connection is needed. */
+    TEST_ASSERT_TRUE(setMqttSettings(false));
+
+    mqttService.stop();
+    TEST_ASSERT_NULL(gTopicHandler.getSetTopicFunc());
+
+    TEST_ASSERT_TRUE(mqttService.start());
+    mqttService.process();
+    TEST_ASSERT_NOT_NULL(gTopicHandler.getSetTopicFunc());
+
+    mqttService.stop();
+}
+
+/**
+ * Other tasks (web server, display manager) must not be blocked by a busy
+ * MQTT client, e.g. during the connection establishment of the MQTT service
+ * task. The subscription changes are taken over and sent later.
+ */
+static void testSubscriptionChangesWhileClientIsBusy(void)
+{
+    MqttBrokerConnection     connection;
+    MqttTypes::TopicCallback callback = [](const String& topic, const uint8_t* payload, size_t size) {
+        UTIL_NOT_USED(topic);
+        UTIL_NOT_USED(payload);
+        UTIL_NOT_USED(size);
+    };
+    bool isSubscribed = false;
+
+    /* A subscription is taken over, although the client is busy. */
+    {
+        ClientMutexHolder holder(connection);
+
+        TEST_ASSERT_TRUE(connection.subscribe("a", callback));
+        TEST_ASSERT_FALSE(connection.subscribe("a", callback));
+        TEST_ASSERT_FALSE(connection.publish("b", "msg"));
+    }
+
+    TEST_ASSERT_TRUE(MqttBrokerConnectionTest::findSubscriber(connection, "a", isSubscribed));
+    TEST_ASSERT_FALSE(isSubscribed);
+
+    /* The subscription is sent after the connection establishment. */
+    MqttBrokerConnectionTest::resubscribe(connection);
+    TEST_ASSERT_TRUE(MqttBrokerConnectionTest::findSubscriber(connection, "a", isSubscribed));
+    TEST_ASSERT_TRUE(isSubscribed);
+
+    /* An unsubscription is taken over, although the client is busy. */
+    {
+        ClientMutexHolder holder(connection);
+
+        connection.unsubscribe("a");
+    }
+
+    TEST_ASSERT_FALSE(MqttBrokerConnectionTest::findSubscriber(connection, "a", isSubscribed));
+    TEST_ASSERT_TRUE(MqttBrokerConnectionTest::isUnsubscriptionPending(connection, "a"));
+
+    /* A new connection establishment discards the pending unsubscription. */
+    MqttBrokerConnectionTest::resubscribe(connection);
+    TEST_ASSERT_FALSE(MqttBrokerConnectionTest::isUnsubscriptionPending(connection, "a"));
+}
+
+/**
+ * A subscriber callback runs inside the MQTT client loop and may change the
+ * subscriptions, e.g. remove its own one after a response was received.
+ */
+static void testCallbackMayChangeSubscriptions(void)
+{
+    MqttBrokerConnection connection;
+    uint32_t             callCount    = 0U;
+    bool                 isSubscribed = false;
+
+    TEST_ASSERT_TRUE(connection.subscribe("a", [&connection, &callCount](const String& topic, const uint8_t* payload, size_t size) {
+        UTIL_NOT_USED(topic);
+        UTIL_NOT_USED(payload);
+        UTIL_NOT_USED(size);
+
+        ++callCount;
+
+        connection.unsubscribe("a");
+        (void)connection.subscribe("b", [](const String& topic, const uint8_t* payload, size_t size) {
+            UTIL_NOT_USED(topic);
+            UTIL_NOT_USED(payload);
+            UTIL_NOT_USED(size);
+        });
+    }));
+
+    /* Mark the subscription as sent, so the unsubscription inside the
+     * callback takes the client mutex again.
+     */
+    MqttBrokerConnectionTest::resubscribe(connection);
+
+    /* The MQTT service task holds the client mutex while the client loop runs. */
+    {
+        MutexGuard<MutexRecursive> guard(MqttBrokerConnectionTest::getClientMutex(connection));
+
+        MqttBrokerConnectionTest::receive(connection, "a");
+    }
+
+    TEST_ASSERT_EQUAL_UINT32(1U, callCount);
+    TEST_ASSERT_FALSE(MqttBrokerConnectionTest::findSubscriber(connection, "a", isSubscribed));
+    TEST_ASSERT_TRUE(MqttBrokerConnectionTest::findSubscriber(connection, "b", isSubscribed));
 }

@@ -124,6 +124,9 @@ void MqttService::stop()
 
     topicHandlerService.unregisterTopic(m_deviceId, ENTITY_ID, TOPIC);
 
+    /* Register the settings topic again after a restart, see process(). */
+    m_isSettingsTopicRegistered = false;
+
     /* A pending reconnect request is obsolete, because all broker
      * connections are stopped now and set up again on the next start.
      */

@@ -47,6 +47,7 @@
 #include <vector>
 #include <SimpleTimer.hpp>
 #include <WiFiClient.h>
+#include <Mutex.hpp>
 #include "MqttTypes.h"
 
 /******************************************************************************
@@ -65,6 +66,15 @@
  * The MQTT broker connection handler. It manages the connection to a MQTT broker.
  * Provides publish and subscribe functionality. The subscribe functionality
  * supports one subscriber per topic.
+ *
+ * The MQTT service task, which is the task calling MqttService::process(),
+ * calls process(), setupClient(), connect() and disconnect(). The subscriber
+ * callbacks are called in its context too.
+ * publish(), subscribe() and unsubscribe() may be called from any task.
+ * They wait only a short time for a busy MQTT client, e.g. during a
+ * connection establishment, and never block the caller for long. A
+ * subscription change, which could not be sent in the caller context, is
+ * sent later by the MQTT service task.
  */
 class MqttBrokerConnection
 {
@@ -91,9 +101,14 @@ public:
         m_wifiClient(nullptr),
         m_mqttClient(),
         m_state(MqttTypes::STATE_IDLE),
+        m_clientMutex(),
+        m_subscriberMutex(),
         m_subscriberList(),
+        m_pendingUnsubscriptions(),
         m_reconnectTimer()
     {
+        (void)m_clientMutex.create();
+        (void)m_subscriberMutex.create();
     }
 
     /**
@@ -208,10 +223,17 @@ public:
      * Subscribe for a topic. The callback will be called every time a message
      * is received for the topic.
      *
+     * If the broker is connected and the MQTT client is available, the
+     * subscription is sent immediately. Otherwise it is sent by the MQTT
+     * service task as soon as possible. This applies to a not yet configured
+     * broker too.
+     *
      * @param[in] topic     The topic which to subscribe for.
      * @param[in] callback  The callback which to call for any received topic message.
      *
-     * @return If successful subscribed, it will return true otherwise false.
+     * @return If successful subscribed or the subscription is pending, it will
+     *         return true. If the topic is already subscribed or the broker
+     *         refused the immediate subscription, it will return false.
      */
     bool subscribe(const char* topic, MqttTypes::TopicCallback callback);
 
@@ -225,6 +247,12 @@ public:
     /**
      * Unsubscribe topic.
      *
+     * The subscriber callback is removed immediately. If the MQTT client is
+     * busy, the unsubscription is sent by the MQTT service task later.
+     *
+     * Note, if it is called from another task, a callback, which the MQTT
+     * service task already started, may still run after it returned.
+     *
      * @param[in] topic The topic which to unsubscribe.
      */
     void unsubscribe(const char* topic);
@@ -236,18 +264,21 @@ private:
      */
     struct Subscriber
     {
-        String                   topic;    /**< The subscriber topic */
-        MqttTypes::TopicCallback callback; /**< The subscriber callback */
+        String                   topic;        /**< The subscriber topic */
+        MqttTypes::TopicCallback callback;     /**< The subscriber callback */
+        bool                     isSubscribed; /**< Was the subscription sent to the broker in the current session? */
 
         /**
          * Constructs the Subscriber instance.
          *
-         * @param[in] topic     The subscriber topic.
-         * @param[in] callback  The subscriber callback.
+         * @param[in] topic         The subscriber topic.
+         * @param[in] callback      The subscriber callback.
+         * @param[in] isSubscribed  Was the subscription sent to the broker in the current session?
          */
-        Subscriber(const String& topic, MqttTypes::TopicCallback callback) :
+        Subscriber(const String& topic, MqttTypes::TopicCallback callback, bool isSubscribed) :
             topic(topic),
-            callback(callback)
+            callback(callback),
+            isSubscribed(isSubscribed)
         {
         }
 
@@ -261,6 +292,11 @@ private:
      * This type defines a list of subscribers.
      */
     typedef std::vector<Subscriber> SubscriberList;
+
+    /**
+     * This type defines a list of topics.
+     */
+    typedef std::vector<String> TopicList;
 
     /** MQTT port */
     static const uint16_t MQTT_PORT             = 1883U;
@@ -300,23 +336,33 @@ private:
      */
     static const size_t MAX_BUFFER_SIZE         = 2048U;
 
+    /**
+     * Max. time in ms, which publish(), subscribe() and unsubscribe() wait
+     * for a busy MQTT client. Keep it short, because the caller may be the
+     * web server or the display manager.
+     */
+    static const uint32_t CLIENT_LOCK_TIMEOUT   = 50U;
 
-    String              m_clientId;        /**< MQTT client identifier */
-    String              m_url;             /**< URL of the MQTT broker */
-    String              m_user;            /**< MQTT authentication: user name */
-    String              m_password;        /**< MQTT authentication: password */
-    uint16_t            m_port;            /**< MQTT port */
-    String              m_willTopic;       /**< Will topic */
-    String              m_birthPayload;    /**< Birth payload */
-    String              m_lastWillPayload; /**< Last will payload */
-    String              m_rootCaCert;      /**< Own copy of the root CA certificate, referenced by the secure client. */
-    String              m_clientCert;      /**< Own copy of the client certificate, referenced by the secure client. */
-    String              m_clientKey;       /**< Own copy of the client key, referenced by the secure client. */
-    WiFiClient*         m_wifiClient;      /**< WiFi client */
-    PubSubClient        m_mqttClient;      /**< MQTT client */
-    MqttTypes::State    m_state;           /**< Connection state */
-    SubscriberList      m_subscriberList;  /**< List of subscribers */
-    SimpleTimer         m_reconnectTimer;  /**< Timer used for periodically reconnecting. */
+
+    String                m_clientId;               /**< MQTT client identifier */
+    String                m_url;                    /**< URL of the MQTT broker */
+    String                m_user;                   /**< MQTT authentication: user name */
+    String                m_password;               /**< MQTT authentication: password */
+    uint16_t              m_port;                   /**< MQTT port */
+    String                m_willTopic;              /**< Will topic */
+    String                m_birthPayload;           /**< Birth payload */
+    String                m_lastWillPayload;        /**< Last will payload */
+    String                m_rootCaCert;             /**< Own copy of the root CA certificate, referenced by the secure client. */
+    String                m_clientCert;             /**< Own copy of the client certificate, referenced by the secure client. */
+    String                m_clientKey;              /**< Own copy of the client key, referenced by the secure client. */
+    WiFiClient*           m_wifiClient;             /**< WiFi client */
+    PubSubClient          m_mqttClient;             /**< MQTT client */
+    MqttTypes::State      m_state;                  /**< Connection state */
+    MutexRecursive        m_clientMutex;            /**< Protects the MQTT client, the WiFi client and the connection state. Recursive, because a subscriber callback runs inside. */
+    Mutex                 m_subscriberMutex;        /**< Protects the subscriber list and the pending unsubscriptions. Never held during MQTT client access or a callback. */
+    SubscriberList        m_subscriberList;         /**< List of subscribers */
+    TopicList             m_pendingUnsubscriptions; /**< Topics, which shall be unsubscribed at the broker by the MQTT service task. */
+    SimpleTimer           m_reconnectTimer;         /**< Timer used for periodically reconnecting. */
 
     /* An instance shall not be copied. */
     MqttBrokerConnection(const MqttBrokerConnection& service);
@@ -342,9 +388,68 @@ private:
     void rxCallback(char* topic, uint8_t* payload, uint32_t length);
 
     /**
-     * Resubscribe all topics.
+     * Resubscribe all topics after a connection establishment. Pending
+     * unsubscriptions are obsolete, because the broker session is new.
+     * The client mutex must be taken.
      */
     void resubscribe();
+
+    /**
+     * Send the pending unsubscriptions and subscriptions to the broker, if
+     * it is connected. The client mutex must be taken.
+     */
+    void syncSubscriptions();
+
+    /**
+     * Send the pending unsubscriptions to the broker. The client mutex must
+     * be taken and the broker must be connected.
+     */
+    void sendPendingUnsubscriptions();
+
+    /**
+     * Send the pending subscriptions to the broker. Every subscription is
+     * sent only once per broker session. The client mutex must be taken and
+     * the broker must be connected.
+     */
+    void sendPendingSubscriptions();
+
+    /**
+     * Add a subscriber.
+     *
+     * @param[in] topic         The topic.
+     * @param[in] callback      The subscriber callback.
+     * @param[in] isSubscribed  Will the subscription be sent to the broker by the caller?
+     *
+     * @return If added, it will return true. If a subscriber for the topic already exists, it will return false.
+     */
+    bool addSubscriber(const char* topic, MqttTypes::TopicCallback callback, bool isSubscribed);
+
+    /**
+     * Remove a subscriber.
+     *
+     * @param[in]  topic         The topic.
+     * @param[out] isSubscribed  Was the subscription sent to the broker in the current session?
+     *
+     * @return If removed, it will return true. If no subscriber for the topic exists, it will return false.
+     */
+    bool removeSubscriber(const char* topic, bool& isSubscribed);
+
+    /**
+     * Get the callback of a subscriber.
+     *
+     * @param[in]  topic     The topic.
+     * @param[out] callback  The subscriber callback.
+     *
+     * @return If a subscriber for the topic exists, it will return true otherwise false.
+     */
+    bool getSubscriberCallback(const char* topic, MqttTypes::TopicCallback& callback);
+
+    /**
+     * Add a pending unsubscription, which the MQTT service task sends later.
+     *
+     * @param[in] topic The topic.
+     */
+    void addPendingUnsubscription(const char* topic);
 
     /**
      * Log the current MQTT client state.
