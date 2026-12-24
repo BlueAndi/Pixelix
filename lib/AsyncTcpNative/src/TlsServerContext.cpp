@@ -65,6 +65,24 @@ static void copyPem(const uint8_t* pem, size_t length, std::vector<uint8_t>& buf
 /** Personalization string for the random generator. */
 static const char* PERSONALIZATION = "pixelix-tls-server";
 
+/**
+ * Cipher suites, which the server accepts, ordered by preference. Only AEAD
+ * suites with forward secrecy and the ECDSA key of the generated certificate,
+ * no CBC. The list must be terminated by 0 and live as long as the
+ * configuration, which references it.
+ */
+static const int CIPHER_SUITES[]   = {
+    /* TLS 1.3 */
+    MBEDTLS_TLS1_3_AES_128_GCM_SHA256,
+    MBEDTLS_TLS1_3_AES_256_GCM_SHA384,
+    MBEDTLS_TLS1_3_CHACHA20_POLY1305_SHA256,
+    /* TLS 1.2 */
+    MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+    MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+    MBEDTLS_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+    0
+};
+
 /******************************************************************************
  * Public Methods
  *****************************************************************************/
@@ -75,7 +93,8 @@ TlsServerContext::TlsServerContext() :
     m_key(),
     m_entropy(),
     m_drbg(),
-    m_isReady(false)
+    m_isReady(false),
+    m_sessionCount(0U)
 {
     mbedtls_ssl_config_init(&m_config);
     mbedtls_x509_crt_init(&m_cert);
@@ -118,6 +137,24 @@ bool TlsServerContext::init(const uint8_t* certPem, size_t certLen, const uint8_
     }
 
     return isSuccessful;
+}
+
+void TlsServerContext::attachSession() const
+{
+    ++m_sessionCount;
+}
+
+void TlsServerContext::detachSession() const
+{
+    if (0U < m_sessionCount)
+    {
+        --m_sessionCount;
+    }
+}
+
+uint32_t TlsServerContext::getSessionCount() const
+{
+    return m_sessionCount;
 }
 
 const mbedtls_ssl_config* TlsServerContext::getConfig() const
@@ -187,6 +224,7 @@ int TlsServerContext::setup(const uint8_t* cert, size_t certLen, const uint8_t* 
         mbedtls_ssl_conf_rng(&m_config, mbedtls_ctr_drbg_random, &m_drbg);
         mbedtls_ssl_conf_min_tls_version(&m_config, MBEDTLS_SSL_VERSION_TLS1_2);
         mbedtls_ssl_conf_max_tls_version(&m_config, MBEDTLS_SSL_VERSION_TLS1_3);
+        mbedtls_ssl_conf_ciphersuites(&m_config, CIPHER_SUITES);
 
         ret = mbedtls_ssl_conf_own_cert(&m_config, &m_cert, &m_key);
     }

@@ -74,7 +74,8 @@ enum ClientMode
     CLIENT_MODE_ECHO,               /**< Handshake, send data and expect it back. */
     CLIENT_MODE_CLOSE_NOTIFY,       /**< Handshake, then send close_notify. */
     CLIENT_MODE_PLAIN,              /**< No handshake, send plain text. */
-    CLIENT_MODE_STALL               /**< Handshake, don't read until drain is set, then read until done. */
+    CLIENT_MODE_STALL,              /**< Handshake, don't read until drain is set, then read until done. */
+    CLIENT_MODE_CBC_ONLY            /**< Offer only a CBC cipher suite (TLS 1.2), handshake, then wait until the server is done. */
 };
 
 /** Result of the test client. */
@@ -112,6 +113,7 @@ static void testHandshakeTls12(void);
 static void testEchoRoundTrip(void);
 static void testPeerCloseNotify(void);
 static void testPlainBytesFailHandshake(void);
+static void testCbcOnlyClientFailsHandshake(void);
 static void testInitFailsOnGarbagePem(void);
 static void testInitFailsOnMismatchedPair(void);
 static void testWantsWriteSurvivesRead(void);
@@ -166,6 +168,7 @@ extern int main(int argc, char** argv)
     RUN_TEST(testEchoRoundTrip);
     RUN_TEST(testPeerCloseNotify);
     RUN_TEST(testPlainBytesFailHandshake);
+    RUN_TEST(testCbcOnlyClientFailsHandshake);
     RUN_TEST(testInitFailsOnGarbagePem);
     RUN_TEST(testInitFailsOnMismatchedPair);
     RUN_TEST(testWantsWriteSurvivesRead);
@@ -395,6 +398,15 @@ static void runTlsClient(SocketCompat::Socket& sock, ClientMode mode, bool isTls
         if (true == isTls12Only)
         {
             mbedtls_ssl_conf_max_tls_version(&conf, MBEDTLS_SSL_VERSION_TLS1_2);
+        }
+
+        if (CLIENT_MODE_CBC_ONLY == mode)
+        {
+            /* Referenced by the configuration, therefore static. */
+            static const int CBC_ONLY_SUITES[] = { MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256, 0 };
+
+            mbedtls_ssl_conf_max_tls_version(&conf, MBEDTLS_SSL_VERSION_TLS1_2);
+            mbedtls_ssl_conf_ciphersuites(&conf, CBC_ONLY_SUITES);
         }
 
         ret = mbedtls_ssl_setup(&ssl, &conf);
@@ -772,6 +784,27 @@ static void testPlainBytesFailHandshake(void)
 
     TEST_ASSERT_EQUAL(TLS_RESULT_ERROR, driveHandshake(session));
     TEST_ASSERT_FALSE(session.isHandshakeDone());
+}
+
+/**
+ * Test that a TLS 1.2 client, which offers only a CBC cipher suite, fails the
+ * handshake, because the server accepts only AEAD cipher suites.
+ */
+static void testCbcOnlyClientFailsHandshake(void)
+{
+    TlsServerContext context;
+    TlsSession       session;
+    Loopback         loopback(CLIENT_MODE_CBC_ONLY, true);
+
+    initContext(context);
+    TEST_ASSERT_TRUE(session.init(context, static_cast<int>(loopback.getSocket())));
+
+    TEST_ASSERT_EQUAL(TLS_RESULT_ERROR, driveHandshake(session));
+    TEST_ASSERT_FALSE(session.isHandshakeDone());
+
+    waitForClientHandshake(loopback.getResult());
+    loopback.getResult().isDone = true;
+    TEST_ASSERT_NOT_EQUAL(0, loopback.getResult().handshakeRet);
 }
 
 /**
