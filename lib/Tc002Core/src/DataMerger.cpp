@@ -36,6 +36,9 @@
 #include "DataMerger.h"
 #include "ManifestKeys.h"
 
+#include <string.h>
+#include <ProtectedPath.h>
+
 /******************************************************************************
  * Compiler Switches
  *****************************************************************************/
@@ -61,6 +64,9 @@ static const char* const MANIFEST_NAME = "data.manifest";
 
 /** Suffix of temporary files. */
 static const char* const TMP_SUFFIX    = ".tmp";
+
+/** Prefix of the filesystem content entries in the archive. */
+static const char* const DATA_PREFIX   = "data/";
 
 /******************************************************************************
  * Public Methods
@@ -161,6 +167,12 @@ bool DataMerger::onFileBegin(const std::string& path, uint32_t size)
         {
             isOk = false;
         }
+    }
+    /* The TLS credentials are generated on the device, an archive must never replace them. */
+    else if ((0U == path.compare(0U, strlen(DATA_PREFIX), DATA_PREFIX)) &&
+             (true == ProtectedPath::isProtected(path.c_str() + strlen(DATA_PREFIX))))
+    {
+        isOk = false;
     }
     else
     {
@@ -311,6 +323,13 @@ bool DataMerger::isValidKey(const std::string& key)
         {
             /* Regular character. */
         }
+    }
+
+    /* The TLS credentials are not part of any archive, they are never removed. */
+    if ((true == isValid) &&
+        (true == ProtectedPath::isProtected(key.c_str())))
+    {
+        isValid = false;
     }
 
     return isValid;

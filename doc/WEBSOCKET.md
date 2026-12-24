@@ -6,6 +6,7 @@
 
 ## Websocket API <!-- omit in toc -->
 
+- [Connection](#connection)
 - [Get display pixel colors](#get-display-pixel-colors)
 - [Get slots information](#get-slots-information)
 - [Restart](#restart)
@@ -27,6 +28,15 @@
 - [Issues, Ideas And Bugs](#issues-ideas-and-bugs)
 - [License](#license)
 - [Contribution](#contribution)
+
+## Connection
+
+The websocket is served by the same web server as the web interface, at the path ```/ws```:
+
+* HTTP: ```ws://<host>/ws``` (port 80, native application: port 8080)
+* HTTPS: ```wss://<host>/ws``` (port 443, native application: port 8443), if the web interface is served over HTTPS (build flag ```CONFIG_WEB_HTTPS```, enabled on the Ulanzi TC002). The certificate is self-signed, therefore a client must accept it, e.g. by opening the web interface in the browser once.
+
+The web pages get the protocol and the port from the web server, so they connect to the right one.
 
 ## Get display pixel colors
 

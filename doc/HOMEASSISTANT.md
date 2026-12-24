@@ -214,6 +214,8 @@ The integration needs a Pixelix firmware v11.0.0 or newer, which provides the RE
 
 A configuration in `configuration.yaml` is not required.
 
+A device with HTTPS (Ulanzi TC002) is added with `https://<IP-ADDRESS>` or port 443; keep the option **Verify SSL certificate** off (default), because the device uses a self-signed certificate. An entry of a TC002, which was added before the firmware update to HTTPS, fails afterwards (not reachable or web login requested again): add the device again with `https://<IP-ADDRESS>`, which switches the existing entry to HTTPS. Details are in the [integration README](./homeassistant/integration/README.md#https).
+
 ### Action `pixelix.notify`
 
 | Field            | Required | Description                                                                      |
@@ -259,6 +261,18 @@ rest_command:
     method: POST
     username: 'luke'
     password: 'skywalker'
+```
+
+**Ulanzi TC002:** its REST API is served over HTTPS with a self-signed certificate, HTTP only redirects to HTTPS. Use `https://` in the URL and disable the certificate check with `verify_ssl: false`, which Home Assistant can not verify otherwise:
+
+```yaml
+rest_command:
+  pixelix_notify:
+    url: 'https://<IP-ADDRESS>/rest/api/v1/display/plugin/{{ alias }}/iconText?text={{ text | urlencode() }}'
+    method: POST
+    username: 'luke'
+    password: 'skywalker'
+    verify_ssl: false
 ```
 
 The REST API is described in detail on [SwaggerHub](https://app.swaggerhub.com/apis/BlueAndi/Pixelix/1.10.0).
@@ -308,6 +322,8 @@ rest_command:
     username: "luke"
     password: "skywalker"
 ```
+
+For a Ulanzi TC002 use `https://` in the URL and add `verify_ssl: false`, see [Installation (REST Command)](#installation-rest-command).
 
 ## Issues, Ideas And Bugs
 

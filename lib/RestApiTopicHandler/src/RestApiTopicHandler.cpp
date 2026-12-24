@@ -42,6 +42,7 @@
 
 #include <Logging.h>
 #include <Util.h>
+#include <ProtectedPath.h>
 #include <SettingsService.h>
 #include <PsramJsonDocument.hpp>
 #include <Json.hpp>
@@ -537,6 +538,15 @@ void RestApiTopicHandler::startUpload(AsyncWebServerRequest* request, const Stri
         {
             LOG_WARNING("Upload of %s aborted. Path too long.", filename.c_str());
         }
+#ifdef NATIVE
+        /* The plugin derives the path from the client filename, it must never reach a protected path.
+         * Only the native builds (host, TC002) store the TLS credentials of the HTTPS web server.
+         */
+        else if (true == ProtectedPath::isProtected(fullPath.c_str()))
+        {
+            LOG_WARNING("Upload of %s aborted. Protected path.", filename.c_str());
+        }
+#endif /* NATIVE */
         else
         {
             /* Create a new file and overwrite a existing one. */

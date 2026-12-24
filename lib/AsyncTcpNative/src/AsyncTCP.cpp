@@ -44,7 +44,14 @@
 #include <Arduino.h>
 #include <Logging.h>
 #include <string.h>
+#include <stdlib.h>
 #include <new>
+
+#if ASYNC_TCP_SSL_ENABLED
+#include "TlsServerContext.h"
+#include "TlsSession.h"
+#include <mbedtls/platform_util.h>
+#endif /* ASYNC_TCP_SSL_ENABLED */
 
 /******************************************************************************
  * Compiler Switches
@@ -67,6 +74,13 @@ static IPAddress toIPAddress(uint32_t netOrderAddr);
 /******************************************************************************
  * Local Variables
  *****************************************************************************/
+
+#if ASYNC_TCP_SSL_ENABLED
+
+/* Initialize the static members. */
+std::atomic<uint32_t> AsyncClient::s_tlsSessionCount(0U);
+
+#endif /* ASYNC_TCP_SSL_ENABLED */
 
 /******************************************************************************
  * Public Methods
@@ -97,12 +111,55 @@ AsyncClient::AsyncClient(int sock) :
     m_timeoutArg(nullptr),
     m_pollHandler(nullptr),
     m_pollArg(nullptr)
+#if ASYNC_TCP_SSL_ENABLED
+    ,
+    m_tls(nullptr),
+    m_tlsPendingLength(0U),
+    m_acceptTime(millis())
+#endif /* ASYNC_TCP_SSL_ENABLED */
 {
 }
+
+#if ASYNC_TCP_SSL_ENABLED
+
+AsyncClient::AsyncClient(int sock, const TlsServerContext* tlsContext) :
+    AsyncClient(sock)
+{
+    if ((nullptr != tlsContext) &&
+        (-1 != m_socket))
+    {
+        m_tls = new (std::nothrow) TlsSession();
+
+        if ((nullptr != m_tls) &&
+            (true == m_tls->init(*tlsContext, m_socket)))
+        {
+            ++s_tlsSessionCount;
+        }
+        else
+        {
+            /* Never continue as plain client, the peer expects TLS. */
+            delete m_tls;
+            m_tls = nullptr;
+
+            SocketCompat::closeSocket(static_cast<SocketCompat::Socket>(m_socket));
+            m_socket = -1;
+        }
+    }
+}
+
+#endif /* ASYNC_TCP_SSL_ENABLED */
 
 AsyncClient::~AsyncClient()
 {
     AsyncTcpLoop::getInstance().unregisterClient(this);
+
+#if ASYNC_TCP_SSL_ENABLED
+    {
+        std::lock_guard<std::mutex> guard(m_txMutex);
+
+        releaseTlsLocked(m_socket);
+    }
+#endif /* ASYNC_TCP_SSL_ENABLED */
 
     if (-1 != m_socket)
     {
@@ -141,6 +198,27 @@ size_t AsyncClient::add(const char* data, size_t size, uint8_t apiFlags)
 }
 
 bool AsyncClient::sendLocked(bool& isPeerLost)
+{
+    bool isSuccessful = false;
+
+#if ASYNC_TCP_SSL_ENABLED
+    if ((-1 != m_socket) &&
+        (nullptr != m_tls))
+    {
+        isSuccessful = sendTlsLocked(isPeerLost);
+    }
+    else
+    {
+        isSuccessful = sendPlainLocked(isPeerLost);
+    }
+#else  /* ASYNC_TCP_SSL_ENABLED */
+    isSuccessful = sendPlainLocked(isPeerLost);
+#endif /* ASYNC_TCP_SSL_ENABLED */
+
+    return isSuccessful;
+}
+
+bool AsyncClient::sendPlainLocked(bool& isPeerLost)
 {
     bool isSuccessful = false;
 
@@ -488,6 +566,12 @@ void AsyncClient::process(bool isReadable, bool isWritable)
             ;
         }
     }
+#if ASYNC_TCP_SSL_ENABLED
+    else if (nullptr != m_tls)
+    {
+        processTls(isReadable, isWritable);
+    }
+#endif /* ASYNC_TCP_SSL_ENABLED */
     else if (true == isReadable)
     {
         char rxBuffer[RX_BUFFER_SIZE];
@@ -545,6 +629,16 @@ void AsyncClient::notifyPoll()
     {
         /* Guard: no connection. */
     }
+#if ASYNC_TCP_SSL_ENABLED
+    /* A peer which doesn't complete the TLS handshake in time would block a
+     * TLS session forever, see CONFIG_TLS_MAX_SESSIONS.
+     */
+    else if ((true == isTlsHandshakePending()) &&
+             (TLS_HANDSHAKE_TIMEOUT <= (millis() - m_acceptTime)))
+    {
+        requestClose();
+    }
+#endif /* ASYNC_TCP_SSL_ENABLED */
     /* The webserver closes a connection which is idle for too long. Like
      * the AsyncTCP counterpart, the poll handler is skipped in this case.
      */
@@ -604,9 +698,49 @@ bool AsyncClient::hasPendingAck() const
 bool AsyncClient::hasPendingTxData() const
 {
     std::lock_guard<std::mutex> guard(m_txMutex);
+    bool                        isPending = (0U < m_txBufferLength);
 
-    return (0U < m_txBufferLength);
+#if ASYNC_TCP_SSL_ENABLED
+    if (nullptr != m_tls)
+    {
+        /* Before the handshake is done, the transmit buffer can't be sent.
+         * Watching the socket for writability would just spin the event loop.
+         */
+        if (false == m_tls->isHandshakeDone())
+        {
+            isPending = m_tls->wantsWrite();
+        }
+        else if (true == m_tls->wantsWrite())
+        {
+            isPending = true;
+        }
+        else
+        {
+            ;
+        }
+    }
+#endif /* ASYNC_TCP_SSL_ENABLED */
+
+    return isPending;
 }
+
+#if ASYNC_TCP_SSL_ENABLED
+
+bool AsyncClient::hasBufferedRxData() const
+{
+    std::lock_guard<std::mutex> guard(m_txMutex);
+    bool                        isBuffered = false;
+
+    if ((-1 != m_socket) &&
+        (nullptr != m_tls))
+    {
+        isBuffered = m_tls->hasBufferedRxData();
+    }
+
+    return isBuffered;
+}
+
+#endif /* ASYNC_TCP_SSL_ENABLED */
 
 AsyncServer::AsyncServer(uint16_t port) :
     m_port(port),
@@ -615,6 +749,14 @@ AsyncServer::AsyncServer(uint16_t port) :
     m_isNoDelay(false),
     m_connectHandler(nullptr),
     m_connectArg(nullptr)
+#if ASYNC_TCP_SSL_ENABLED
+    ,
+    m_sslFileHandler(nullptr),
+    m_sslFileArg(nullptr),
+    m_tlsContext(nullptr),
+    m_isSessionLimitWarned(false),
+    m_lastSessionLimitWarning(0U)
+#endif /* ASYNC_TCP_SSL_ENABLED */
 {
 }
 
@@ -625,12 +767,37 @@ AsyncServer::AsyncServer(const IPAddress& addr, uint16_t port) :
     m_isNoDelay(false),
     m_connectHandler(nullptr),
     m_connectArg(nullptr)
+#if ASYNC_TCP_SSL_ENABLED
+    ,
+    m_sslFileHandler(nullptr),
+    m_sslFileArg(nullptr),
+    m_tlsContext(nullptr),
+    m_isSessionLimitWarned(false),
+    m_lastSessionLimitWarning(0U)
+#endif /* ASYNC_TCP_SSL_ENABLED */
 {
 }
 
 AsyncServer::~AsyncServer()
 {
     end();
+
+#if ASYNC_TCP_SSL_ENABLED
+    /* A context, which is still used by a client, is intentionally leaked,
+     * because releasing it would let the client access freed memory.
+     */
+    if ((nullptr != m_tlsContext) &&
+        (0U < m_tlsContext->getSessionCount()))
+    {
+        LOG_ERROR("TLS context still used by %u session(s), not released.", static_cast<unsigned int>(m_tlsContext->getSessionCount()));
+    }
+    else
+    {
+        delete m_tlsContext;
+    }
+
+    m_tlsContext = nullptr;
+#endif /* ASYNC_TCP_SSL_ENABLED */
 }
 
 void AsyncServer::onClient(AcConnectHandler cb, void* arg)
@@ -727,6 +894,18 @@ void AsyncServer::acceptClient()
     {
         SocketCompat::Socket sock = accept(static_cast<SocketCompat::Socket>(m_socket), nullptr, nullptr);
 
+#if ASYNC_TCP_SSL_ENABLED
+        /* Every TLS session costs a lot of memory, therefore their number
+         * is limited.
+         */
+        if ((SocketCompat::INVALID_SOCKET_HANDLE != sock) &&
+            (true == isTlsSessionLimitReached()))
+        {
+            SocketCompat::closeSocket(sock);
+            sock = SocketCompat::INVALID_SOCKET_HANDLE;
+        }
+#endif /* ASYNC_TCP_SSL_ENABLED */
+
         if (SocketCompat::INVALID_SOCKET_HANDLE != sock)
         {
             if (false == SocketCompat::setNonBlocking(sock))
@@ -738,12 +917,25 @@ void AsyncServer::acceptClient()
                 /* The webserver takes the ownership of the client and deletes
                  * it as soon as the connection is closed.
                  */
+#if ASYNC_TCP_SSL_ENABLED
+                AsyncClient* client = new (std::nothrow) AsyncClient(static_cast<int>(sock), m_tlsContext);
+#else  /* ASYNC_TCP_SSL_ENABLED */
                 AsyncClient* client = new (std::nothrow) AsyncClient(static_cast<int>(sock));
+#endif /* ASYNC_TCP_SSL_ENABLED */
 
                 if (nullptr == client)
                 {
                     SocketCompat::closeSocket(sock);
                 }
+#if ASYNC_TCP_SSL_ENABLED
+                /* The TLS session couldn't be set up, the client closed the
+                 * socket already.
+                 */
+                else if (false == client->connected())
+                {
+                    delete client;
+                }
+#endif /* ASYNC_TCP_SSL_ENABLED */
                 else
                 {
                     client->setNoDelay(m_isNoDelay);
@@ -759,6 +951,87 @@ void AsyncServer::acceptClient()
         }
     }
 }
+
+#if ASYNC_TCP_SSL_ENABLED
+
+void AsyncServer::onSslFileRequest(AcSSlFileHandler cb, void* arg)
+{
+    m_sslFileHandler = cb;
+    m_sslFileArg     = arg;
+}
+
+void AsyncServer::beginSecure(const char* cert, const char* privateKeyFile, const char* password)
+{
+    uint8_t* certBuffer = nullptr;
+    uint8_t* keyBuffer  = nullptr;
+    size_t   certSize   = 0U;
+    size_t   keySize    = 0U;
+
+    if (-1 != m_socket)
+    {
+        /* Guard: already listening. */
+    }
+    else if (nullptr == m_sslFileHandler)
+    {
+        LOG_ERROR("No TLS file handler.");
+    }
+    /* Initializing the context again would release the configuration, which
+     * the sessions of the still alive clients use.
+     */
+    else if ((nullptr != m_tlsContext) &&
+             (0U < m_tlsContext->getSessionCount()))
+    {
+        LOG_ERROR("TLS context still used by %u session(s), server not started.", static_cast<unsigned int>(m_tlsContext->getSessionCount()));
+    }
+    else
+    {
+        certSize = loadSslFile(cert, certBuffer);
+        keySize  = loadSslFile(privateKeyFile, keyBuffer);
+
+        if (nullptr == m_tlsContext)
+        {
+            m_tlsContext = new (std::nothrow) TlsServerContext();
+        }
+
+        if (nullptr == m_tlsContext)
+        {
+            LOG_ERROR("Failed to allocate the TLS context.");
+        }
+        else if ((0U == certSize) ||
+                 (0U == keySize))
+        {
+            LOG_ERROR("Failed to load the TLS certificate or key.");
+        }
+        else if (false == m_tlsContext->init(certBuffer, certSize, keyBuffer, keySize, password))
+        {
+            LOG_ERROR("Failed to set up the TLS context.");
+        }
+        else
+        {
+            begin();
+        }
+
+        /* Without a listening socket the context is not used, which makes the
+         * server a plain one again.
+         */
+        if (-1 == m_socket)
+        {
+            delete m_tlsContext;
+            m_tlsContext = nullptr;
+        }
+    }
+
+    /* Do not leave the private key in the heap. */
+    if (nullptr != keyBuffer)
+    {
+        mbedtls_platform_zeroize(keyBuffer, keySize);
+    }
+
+    ::free(certBuffer);
+    ::free(keyBuffer);
+}
+
+#endif /* ASYNC_TCP_SSL_ENABLED */
 
 /******************************************************************************
  * Protected Methods
@@ -801,6 +1074,13 @@ void AsyncClient::handleDisconnect()
         m_isCloseRequested = false;
         m_txBufferLength   = 0U;
         m_pendingAck       = 0U;
+
+#if ASYNC_TCP_SSL_ENABLED
+        /* Released before the socket is closed, because the close notify
+         * alert is sent via it.
+         */
+        releaseTlsLocked(sock);
+#endif /* ASYNC_TCP_SSL_ENABLED */
     }
 
     if (-1 != sock)
@@ -818,6 +1098,261 @@ void AsyncClient::handleDisconnect()
         }
     }
 }
+
+#if ASYNC_TCP_SSL_ENABLED
+
+bool AsyncClient::sendTlsLocked(bool& isPeerLost)
+{
+    bool      isSuccessful = true;
+    TlsResult result       = TLS_RESULT_OK;
+
+    isPeerLost             = false;
+
+    /* The transmit buffer is kept until the handshake is done. Only a pending
+     * output of the handshake itself is sent.
+     */
+    if (false == m_tls->isHandshakeDone())
+    {
+        if (true == m_tls->wantsWrite())
+        {
+            result = m_tls->handshake();
+        }
+    }
+    /* A read may leave output behind, e.g. an alert, which couldn't be sent
+     * because of a full socket. Without this, the event loop would watch the
+     * socket for writability forever, see hasPendingTxData().
+     */
+    else if (0U == m_txBufferLength)
+    {
+        if (true == m_tls->wantsWrite())
+        {
+            result = m_tls->flush();
+        }
+    }
+    else
+    {
+        /* Output, which a read left behind, must be sent first. Otherwise a
+         * write would just send it and report the new data as written,
+         * although it was never encrypted (see mbedtls_ssl_write()).
+         * A pending write of this client is repeated below instead.
+         */
+        if ((0U == m_tlsPendingLength) &&
+            (true == m_tls->wantsWrite()))
+        {
+            result = m_tls->flush();
+        }
+
+        while ((TLS_RESULT_OK == result) &&
+               (0U < m_txBufferLength))
+        {
+            /* A write which waits for the socket must be repeated with the
+             * same length, even if data was added to the buffer meanwhile.
+             */
+            size_t length  = (0U < m_tlsPendingLength) ? m_tlsPendingLength : m_txBufferLength;
+            size_t written = 0U;
+
+            result         = m_tls->write(reinterpret_cast<const uint8_t*>(m_txBuffer), length, written);
+
+            if (TLS_RESULT_OK == result)
+            {
+                /* Never consume more than the transmit buffer contains. */
+                if (m_txBufferLength < written)
+                {
+                    written = m_txBufferLength;
+                }
+
+                if (written < m_txBufferLength)
+                {
+                    memmove(m_txBuffer, &m_txBuffer[written], m_txBufferLength - written);
+                }
+
+                m_txBufferLength   -= written;
+                m_tlsPendingLength  = 0U;
+
+                /* Notified by the event loop, see sendLocked(). */
+                m_pendingAck       += written;
+            }
+            else if (TLS_RESULT_WANT_IO == result)
+            {
+                /* Try again, when the socket is writable again. */
+                m_tlsPendingLength = length;
+            }
+            else
+            {
+                ;
+            }
+        }
+    }
+
+    if ((TLS_RESULT_CLOSED == result) ||
+        (TLS_RESULT_ERROR == result))
+    {
+        isPeerLost   = true;
+        isSuccessful = false;
+    }
+
+    return isSuccessful;
+}
+
+void AsyncClient::processTls(bool isReadable, bool isWritable)
+{
+    bool isHandshakeDone = false;
+
+    {
+        std::lock_guard<std::mutex> guard(m_txMutex);
+
+        isHandshakeDone = m_tls->isHandshakeDone();
+    }
+
+    /* Every handler may close the connection and destroy this client,
+     * therefore a handler is always the very last action of its path and
+     * no member is touched afterwards.
+     */
+    if (false == isHandshakeDone)
+    {
+        if ((true == isReadable) ||
+            (true == isWritable))
+        {
+            TlsResult result = TLS_RESULT_OK;
+
+            {
+                std::lock_guard<std::mutex> guard(m_txMutex);
+
+                result = m_tls->handshake();
+            }
+
+            /* A finished handshake needs nothing more in this cycle. */
+            if ((TLS_RESULT_CLOSED == result) ||
+                (TLS_RESULT_ERROR == result))
+            {
+                handleDisconnect();
+            }
+        }
+    }
+    else if (true == isReadable)
+    {
+        uint8_t   rxBuffer[RX_BUFFER_SIZE];
+        size_t    received = 0U;
+        TlsResult result   = TLS_RESULT_OK;
+
+        {
+            std::lock_guard<std::mutex> guard(m_txMutex);
+
+            result = m_tls->read(rxBuffer, sizeof(rxBuffer), received);
+        }
+
+        if (TLS_RESULT_OK == result)
+        {
+            m_lastRxTime = millis();
+
+            /* Pending transmit data is sent in the next cycle, because the
+             * data handler may have destroyed this client.
+             */
+            if ((0U < received) &&
+                (nullptr != m_dataHandler))
+            {
+                m_dataHandler(m_dataArg, this, rxBuffer, received);
+            }
+        }
+        /* The peer closed the connection or it is broken. */
+        else if (TLS_RESULT_WANT_IO != result)
+        {
+            handleDisconnect();
+        }
+        /* Nothing available, try again later. */
+        else if (true == isWritable)
+        {
+            (void)send();
+        }
+        else
+        {
+            ;
+        }
+    }
+    else if (true == isWritable)
+    {
+        (void)send();
+    }
+    else
+    {
+        /* Nothing to do. */
+        ;
+    }
+}
+
+void AsyncClient::releaseTlsLocked(int sock)
+{
+    if (nullptr != m_tls)
+    {
+        if (-1 != sock)
+        {
+            m_tls->closeNotify();
+        }
+
+        delete m_tls;
+        m_tls              = nullptr;
+        m_tlsPendingLength = 0U;
+
+        --s_tlsSessionCount;
+    }
+}
+
+bool AsyncClient::isTlsHandshakePending() const
+{
+    std::lock_guard<std::mutex> guard(m_txMutex);
+
+    return (nullptr != m_tls) && (false == m_tls->isHandshakeDone());
+}
+
+size_t AsyncServer::loadSslFile(const char* filename, uint8_t*& buffer)
+{
+    size_t size = 0U;
+
+    buffer      = nullptr;
+
+    if (nullptr != filename)
+    {
+        int result = m_sslFileHandler(m_sslFileArg, filename, &buffer);
+
+        if ((0 < result) &&
+            (nullptr != buffer))
+        {
+            size = static_cast<size_t>(result);
+        }
+        else
+        {
+            LOG_ERROR("Failed to load %s.", filename);
+        }
+    }
+
+    return size;
+}
+
+bool AsyncServer::isTlsSessionLimitReached()
+{
+    bool isReached = false;
+
+    if ((nullptr != m_tlsContext) &&
+        (CONFIG_TLS_MAX_SESSIONS <= AsyncClient::getTlsSessionCount()))
+    {
+        const uint32_t now = millis();
+
+        if ((false == m_isSessionLimitWarned) ||
+            (SESSION_LIMIT_WARNING_PERIOD <= (now - m_lastSessionLimitWarning)))
+        {
+            LOG_WARNING("TLS session limit of %u reached, connection closed.", static_cast<unsigned int>(CONFIG_TLS_MAX_SESSIONS));
+
+            m_isSessionLimitWarned    = true;
+            m_lastSessionLimitWarning = now;
+        }
+
+        isReached = true;
+    }
+
+    return isReached;
+}
+
+#endif /* ASYNC_TCP_SSL_ENABLED */
 
 /******************************************************************************
  * External Functions

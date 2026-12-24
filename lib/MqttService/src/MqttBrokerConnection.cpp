@@ -66,6 +66,8 @@
 
 void MqttBrokerConnection::process()
 {
+    MutexGuard<MutexRecursive> guard(m_clientMutex);
+
     switch (m_state)
     {
     case MqttTypes::STATE_IDLE:
@@ -87,7 +89,8 @@ void MqttBrokerConnection::process()
 
 bool MqttBrokerConnection::setupClient(bool useTls, const char* rootCaCert, const char* clientCert, const char* clientKey)
 {
-    bool isSuccessful = false;
+    bool                       isSuccessful = false;
+    MutexGuard<MutexRecursive> guard(m_clientMutex);
 
     if (nullptr != m_wifiClient)
     {
@@ -105,6 +108,15 @@ bool MqttBrokerConnection::setupClient(bool useTls, const char* rootCaCert, cons
         }
         else
         {
+            /* The secure client only references the certificates and the key
+             * and reads them on every connect. Keep own copies, which are
+             * replaced here after the old client was deleted, and which
+             * outlive the new client.
+             */
+            m_rootCaCert                   = (nullptr != rootCaCert) ? rootCaCert : "";
+            m_clientCert                   = (nullptr != clientCert) ? clientCert : "";
+            m_clientKey                    = (nullptr != clientKey) ? clientKey : "";
+
             WiFiClientSecure* secureClient = new (std::nothrow) WiFiClientSecure();
 
             if (nullptr != secureClient)
@@ -123,13 +135,13 @@ bool MqttBrokerConnection::setupClient(bool useTls, const char* rootCaCert, cons
                 }
                 else
                 {
-                    secureClient->setCACert(rootCaCert);
+                    secureClient->setCACert(m_rootCaCert.c_str());
                 }
 
                 if ((nullptr != clientCert) && (nullptr != clientKey))
                 {
-                    secureClient->setCertificate(clientCert);
-                    secureClient->setPrivateKey(clientKey);
+                    secureClient->setCertificate(m_clientCert.c_str());
+                    secureClient->setPrivateKey(m_clientKey.c_str());
                 }
 
                 m_wifiClient = secureClient;
@@ -147,7 +159,8 @@ bool MqttBrokerConnection::setupClient(bool useTls, const char* rootCaCert, cons
 
 bool MqttBrokerConnection::connect(const String& clientId, const String& broker, uint16_t port, const String& user, const String& password)
 {
-    bool isSuccessful = false;
+    bool                       isSuccessful = false;
+    MutexGuard<MutexRecursive> guard(m_clientMutex);
 
     if (nullptr != m_wifiClient)
     {
@@ -177,6 +190,8 @@ bool MqttBrokerConnection::connect(const String& clientId, const String& broker,
 
 void MqttBrokerConnection::disconnect()
 {
+    MutexGuard<MutexRecursive> guard(m_clientMutex);
+
     if (nullptr != m_wifiClient)
     {
         /* Provide offline status */
@@ -201,9 +216,22 @@ bool MqttBrokerConnection::publish(const char* topic, const char* msg, bool reta
 {
     bool isSuccessful = false;
 
-    if (nullptr != m_wifiClient)
+    /* If the MQTT client is busy, e.g. the MQTT service task establishes the
+     * connection, the message is not published.
+     */
+    if (true == m_clientMutex.take(pdMS_TO_TICKS(CLIENT_LOCK_TIMEOUT)))
     {
-        isSuccessful = m_mqttClient.publish(topic, msg, retained);
+        if (nullptr != m_wifiClient)
+        {
+            /* Send pending subscription changes first. A subscriber may
+             * wait for the response of the published message.
+             */
+            syncSubscriptions();
+
+            isSuccessful = m_mqttClient.publish(topic, msg, retained);
+        }
+
+        (void)m_clientMutex.give();
     }
 
     return isSuccessful;
@@ -218,38 +246,43 @@ bool MqttBrokerConnection::subscribe(const char* topic, MqttTypes::TopicCallback
 {
     bool isSuccessful = false;
 
-    if ((nullptr != m_wifiClient) && (nullptr != topic))
+    if (nullptr != topic)
     {
-        SubscriberList::const_iterator it;
+        /* If the MQTT client is busy, e.g. the MQTT service task establishes
+         * the connection, the subscription is sent later by it.
+         */
+        bool isLocked   = m_clientMutex.take(pdMS_TO_TICKS(CLIENT_LOCK_TIMEOUT));
+        /* The connection state is updated in process() only. Check the
+         * client itself too, otherwise a subscription would be dropped
+         * instead of sent after the reconnect.
+         */
+        bool isSendable = (true == isLocked) && (MqttTypes::STATE_CONNECTED == m_state) && (true == m_mqttClient.connected());
 
         /* Register a topic only once! */
-        for (it = m_subscriberList.begin(); it != m_subscriberList.end(); ++it)
+        if (true == addSubscriber(topic, callback, isSendable))
         {
-            if (0 == strcmp((*it).topic.c_str(), topic))
+            isSuccessful = true;
+
+            if (true == isSendable)
             {
-                break;
+                /* A pending unsubscription of the same topic must be sent before. */
+                sendPendingUnsubscriptions();
+
+                if (false == m_mqttClient.subscribe(topic))
+                {
+                    bool isSubscribed = false;
+
+                    LOG_WARNING("MQTT topic subscription not possible: %s", topic);
+
+                    (void)removeSubscriber(topic, isSubscribed);
+                    isSuccessful = false;
+                }
             }
         }
 
-        if (it == m_subscriberList.end())
+        if (true == isLocked)
         {
-            if (false == m_mqttClient.connected())
-            {
-                m_subscriberList.emplace_back(topic, callback);
-                isSuccessful = true;
-            }
-            else
-            {
-                if (false == m_mqttClient.subscribe(topic))
-                {
-                    LOG_WARNING("MQTT topic subscription not possible: %s", topic);
-                }
-                else
-                {
-                    m_subscriberList.emplace_back(topic, callback);
-                    isSuccessful = true;
-                }
-            }
+            (void)m_clientMutex.give();
         }
     }
 
@@ -263,23 +296,30 @@ void MqttBrokerConnection::unsubscribe(const String& topic)
 
 void MqttBrokerConnection::unsubscribe(const char* topic)
 {
-    if ((nullptr != m_wifiClient) && (nullptr != topic))
+    bool isSubscribed = false;
+
+    /* The broker must only be informed, if the subscription was sent in the
+     * current broker session. A new session starts without subscriptions.
+     */
+    if ((nullptr != topic) &&
+        (true == removeSubscriber(topic, isSubscribed)) &&
+        (true == isSubscribed))
     {
-        SubscriberList::iterator it = m_subscriberList.begin();
-
-        while (m_subscriberList.end() != it)
+        /* If the MQTT client is busy, e.g. the MQTT service task is inside
+         * the MQTT client loop, the unsubscription is sent later by it.
+         */
+        if (false == m_clientMutex.take(pdMS_TO_TICKS(CLIENT_LOCK_TIMEOUT)))
         {
-            if (0 == strcmp((*it).topic.c_str(), topic))
+            addPendingUnsubscription(topic);
+        }
+        else
+        {
+            if (MqttTypes::STATE_CONNECTED == m_state)
             {
-                (void)m_mqttClient.unsubscribe((*it).topic.c_str());
-
-                (void)m_subscriberList.erase(it);
-
-                /* Only one subscriber per topic, therefore break. */
-                break;
+                (void)m_mqttClient.unsubscribe(topic);
             }
 
-            ++it;
+            (void)m_clientMutex.give();
         }
     }
 }
@@ -364,42 +404,183 @@ void MqttBrokerConnection::disconnectedState()
 
 void MqttBrokerConnection::connectedState()
 {
-    /* Connection with broker lost? */
-    if ((nullptr != m_wifiClient) && (false == m_mqttClient.loop()))
+    if (nullptr != m_wifiClient)
     {
-        LOG_INFO("Connection to MQTT broker disconnected.");
-        m_state = MqttTypes::STATE_DISCONNECTED;
+        /* Connection with broker lost? */
+        if (false == m_mqttClient.loop())
+        {
+            LOG_INFO("Connection to MQTT broker disconnected.");
+            m_state = MqttTypes::STATE_DISCONNECTED;
 
-        /* Try to reconnect later. */
-        m_reconnectTimer.restart();
+            /* Try to reconnect later. */
+            m_reconnectTimer.restart();
+        }
+        else
+        {
+            /* Send the subscription changes, which could not be sent in the
+             * context of the caller.
+             */
+            syncSubscriptions();
+        }
     }
 }
 
 void MqttBrokerConnection::rxCallback(char* topic, uint8_t* payload, uint32_t length)
 {
+    MqttTypes::TopicCallback callback;
+
+    /* The callback is called without holding the subscriber mutex, because
+     * it may change the subscriptions.
+     */
+    if ((true == getSubscriberCallback(topic, callback)) &&
+        (nullptr != callback))
+    {
+        callback(topic, payload, length);
+    }
+}
+
+void MqttBrokerConnection::resubscribe()
+{
+    {
+        MutexGuard<Mutex> guard(m_subscriberMutex);
+
+        for (Subscriber& subscriber : m_subscriberList)
+        {
+            subscriber.isSubscribed = false;
+        }
+
+        m_pendingUnsubscriptions.clear();
+    }
+
+    sendPendingSubscriptions();
+}
+
+void MqttBrokerConnection::syncSubscriptions()
+{
+    if (MqttTypes::STATE_CONNECTED == m_state)
+    {
+        sendPendingUnsubscriptions();
+        sendPendingSubscriptions();
+    }
+}
+
+void MqttBrokerConnection::sendPendingUnsubscriptions()
+{
+    TopicList topics;
+
+    {
+        MutexGuard<Mutex> guard(m_subscriberMutex);
+
+        topics.swap(m_pendingUnsubscriptions);
+    }
+
+    for (const String& topic : topics)
+    {
+        (void)m_mqttClient.unsubscribe(topic.c_str());
+    }
+}
+
+void MqttBrokerConnection::sendPendingSubscriptions()
+{
+    TopicList topics;
+
+    /* The subscriptions are marked as sent before, so a concurrent
+     * unsubscribe() queues its unsubscription behind them.
+     */
+    {
+        MutexGuard<Mutex> guard(m_subscriberMutex);
+
+        for (Subscriber& subscriber : m_subscriberList)
+        {
+            if (false == subscriber.isSubscribed)
+            {
+                topics.push_back(subscriber.topic);
+                subscriber.isSubscribed = true;
+            }
+        }
+    }
+
+    for (const String& topic : topics)
+    {
+        if (false == m_mqttClient.subscribe(topic.c_str()))
+        {
+            LOG_WARNING("MQTT topic subscription not possible: %s", topic.c_str());
+        }
+    }
+}
+
+bool MqttBrokerConnection::addSubscriber(const char* topic, MqttTypes::TopicCallback callback, bool isSubscribed)
+{
+    bool                           isAdded = false;
+    MutexGuard<Mutex>              guard(m_subscriberMutex);
     SubscriberList::const_iterator it;
 
     for (it = m_subscriberList.begin(); it != m_subscriberList.end(); ++it)
     {
         if (0 == strcmp((*it).topic.c_str(), topic))
         {
-            (*it).callback(topic, payload, length);
             break;
         }
     }
+
+    if (m_subscriberList.end() == it)
+    {
+        m_subscriberList.emplace_back(topic, callback, isSubscribed);
+        isAdded = true;
+    }
+
+    return isAdded;
 }
 
-void MqttBrokerConnection::resubscribe()
+bool MqttBrokerConnection::removeSubscriber(const char* topic, bool& isSubscribed)
 {
+    bool                     isRemoved = false;
+    MutexGuard<Mutex>        guard(m_subscriberMutex);
+    SubscriberList::iterator it = m_subscriberList.begin();
+
+    while (m_subscriberList.end() != it)
+    {
+        if (0 == strcmp((*it).topic.c_str(), topic))
+        {
+            isSubscribed = (*it).isSubscribed;
+
+            (void)m_subscriberList.erase(it);
+            isRemoved = true;
+
+            /* Only one subscriber per topic, therefore break. */
+            break;
+        }
+
+        ++it;
+    }
+
+    return isRemoved;
+}
+
+bool MqttBrokerConnection::getSubscriberCallback(const char* topic, MqttTypes::TopicCallback& callback)
+{
+    bool                           isFound = false;
+    MutexGuard<Mutex>              guard(m_subscriberMutex);
     SubscriberList::const_iterator it;
 
     for (it = m_subscriberList.begin(); it != m_subscriberList.end(); ++it)
     {
-        if (false == m_mqttClient.subscribe((*it).topic.c_str()))
+        if (0 == strcmp((*it).topic.c_str(), topic))
         {
-            LOG_WARNING("MQTT topic subscription not possible: %s", (*it).topic.c_str());
+            callback = (*it).callback;
+            isFound  = true;
+            break;
         }
     }
+
+    return isFound;
+}
+
+void MqttBrokerConnection::addPendingUnsubscription(const char* topic)
+{
+    MutexGuard<Mutex> guard(m_subscriberMutex);
+
+    m_pendingUnsubscriptions.emplace_back(topic);
 }
 
 void MqttBrokerConnection::logMqttClientState()

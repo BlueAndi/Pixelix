@@ -64,6 +64,17 @@ libraries; the archive is built on Ubuntu 24.04. Windows requires 64-bit
 Windows with the Universal C Runtime. Other CPU architectures and macOS are
 not provided.
 
+The native application serves plain HTTP by default. To serve the web
+interface over HTTPS, build it yourself and uncomment the lines
+`-D CONFIG_WEB_HTTPS=1` and `-D CONFIG_WEBSERVER_HTTPS_PORT=8443U` in the
+section `[board:native_common]` of `config/board.ini`. The web interface is then
+available at https://localhost:8443 and http://localhost:8080 redirects to it.
+At the first start a self-signed certificate is generated and stored in
+`data/tls/` (below the working directory of the application, for a build from
+source `.pio/build/<environment>/fs/data/tls/`); the browser warns about it once.
+The REST API does not give access to this folder, delete it in the filesystem of
+the host to get a new certificate.
+
 For development boards, the release asset
 `Pixelix-<version>-usb-flash-packages.zip` contains the firmware images. They
 are also available through the web USB installer described below.

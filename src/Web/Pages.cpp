@@ -35,9 +35,11 @@
  *****************************************************************************/
 #include "Pages.h"
 #include "WebConfig.h"
+#include "MyWebServer.h"
 #include "Version.h"
 #include "DisplayMgr.h"
 #include "RestApi.h"
+#include "HttpStatus.h"
 #include "PluginList.h"
 #include "Services.h"
 #include "WiFiUtil.h"
@@ -90,6 +92,7 @@ struct HtmlPageRoute
 
 static String tmplPageProcessor(const String& var);
 static void   htmlPage(AsyncWebServerRequest* request);
+static void   pageFile(AsyncWebServerRequest* request);
 static bool   isNotSourceMapRequest(AsyncWebServerRequest* request);
 
 namespace tmpl
@@ -147,8 +150,8 @@ static const TmplKeyWordFunc gTmplKeyWordToFunc[] = {
     { "SW_VERSION", []() -> String { return Version::getSoftwareVersion(); } },
     { "TARGET", []() -> String { return Version::getTargetName(); } },
     { "WS_ENDPOINT", []() -> String { return WebConfig::WEBSOCKET_PATH; } },
-    { "WS_PORT", []() -> String { return String(WebConfig::WEBSOCKET_PORT); } },
-    { "WS_PROTOCOL", []() -> String { return WebConfig::WEBSOCKET_PROTOCOL; } }
+    { "WS_PORT", []() -> String { return String((true == MyWebServer::isHttpsActive()) ? WebConfig::WEBSOCKET_PORT : WebConfig::WEBSERVER_PORT); } },
+    { "WS_PROTOCOL", []() -> String { return (true == MyWebServer::isHttpsActive()) ? WebConfig::WEBSOCKET_PROTOCOL : "ws"; } }
 };
 
 /**
@@ -256,21 +259,7 @@ void Pages::init(AsyncWebServer& srv)
 
         (void)srv.on(uri.c_str(),
                      HTTP_GET,
-                     [](AsyncWebServerRequest* request) {
-                         if (nullptr == request)
-                         {
-                             return;
-                         }
-
-                         if (0U != request->url().endsWith(".html"))
-                         {
-                             request->send(FILESYSTEM, request->url(), "text/html", false, tmplPageProcessor);
-                         }
-                         else
-                         {
-                             request->send(FILESYSTEM, request->url());
-                         }
-                     })
+                     pageFile)
             .setAuthentication(webLoginUser.c_str(), webLoginPassword.c_str());
 
         ++idx;
@@ -285,21 +274,7 @@ void Pages::init(AsyncWebServer& srv)
 
         (void)srv.on(uri.c_str(),
                      HTTP_GET,
-                     [](AsyncWebServerRequest* request) {
-                         if (nullptr == request)
-                         {
-                             return;
-                         }
-
-                         if (0U != request->url().endsWith(".html"))
-                         {
-                             request->send(FILESYSTEM, request->url(), "text/html", false, tmplPageProcessor);
-                         }
-                         else
-                         {
-                             request->send(FILESYSTEM, request->url());
-                         }
-                     })
+                     pageFile)
             .setAuthentication(webLoginUser.c_str(), webLoginPassword.c_str());
 
         ++idx;
@@ -315,7 +290,23 @@ void Pages::error(AsyncWebServerRequest* request)
 
     LOG_INFO("Invalid web request: %s", request->url().c_str());
 
+#ifdef NATIVE
+    AsyncWebServerResponse* response = request->beginResponse(FILESYSTEM, "/error.html", "text/html", false, tmplPageProcessor);
+
+    if (nullptr == response)
+    {
+        request->send(HttpStatus::STATUS_CODE_NOT_FOUND, "text/plain", "Not Found");
+    }
+    else
+    {
+        /* The error page is shown, but the status tells the client that the page doesn't exist. */
+        response->setCode(HttpStatus::STATUS_CODE_NOT_FOUND);
+        request->send(response);
+    }
+#else  /* NATIVE */
+    /* The ESP32 builds keep their behaviour: the error page with status 200. */
     request->send(FILESYSTEM, "/error.html", "text/html", false, tmplPageProcessor);
+#endif /* NATIVE */
 }
 
 /******************************************************************************
@@ -368,6 +359,43 @@ static void htmlPage(AsyncWebServerRequest* request)
     }
 
     request->send(FILESYSTEM, request->url(), "text/html", false, tmplPageProcessor);
+}
+
+/**
+ * File of a plugin or service page. A HTML file is sent with the template page
+ * processor applied. In a native build a missing file (or a path, which the
+ * filesystem rejects) is answered with the error page (404).
+ *
+ * @param[in] request   HTTP request
+ */
+static void pageFile(AsyncWebServerRequest* request)
+{
+    if (nullptr != request)
+    {
+        AsyncWebServerResponse* response = nullptr;
+
+        if (true == request->url().endsWith(".html"))
+        {
+            response = request->beginResponse(FILESYSTEM, request->url(), "text/html", false, tmplPageProcessor);
+        }
+        else
+        {
+            response = request->beginResponse(FILESYSTEM, request->url(), String());
+        }
+
+        if (nullptr == response)
+        {
+#ifdef NATIVE
+            Pages::error(request);
+#else  /* NATIVE */
+            /* The ESP32 builds keep their behaviour: without response the web server answers 501. */
+#endif /* NATIVE */
+        }
+        else
+        {
+            request->send(response);
+        }
+    }
 }
 
 /**

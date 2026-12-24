@@ -71,6 +71,8 @@ static void testTruncatedAfterFirstFileReplacesOnlyCompleteFiles();
 static void testAbortRemovesTmp();
 static void testNoOldManifest();
 static void testStaleKeyWithDotDotIsNotRemoved();
+static void testStaleTlsKeyIsNotRemoved();
+static void testArchiveWithTlsEntryIsRejected();
 
 /******************************************************************************
  * Local Variables
@@ -100,6 +102,8 @@ void runDataMergerTests()
     RUN_TEST(testAbortRemovesTmp);
     RUN_TEST(testNoOldManifest);
     RUN_TEST(testStaleKeyWithDotDotIsNotRemoved);
+    RUN_TEST(testStaleTlsKeyIsNotRemoved);
+    RUN_TEST(testArchiveWithTlsEntryIsRejected);
 }
 
 /******************************************************************************
@@ -345,4 +349,45 @@ static void testStaleKeyWithDotDotIsNotRemoved()
         TEST_ASSERT_TRUE(std::string::npos == ops.removes[i].find("abs.txt"));
     }
     TEST_ASSERT_TRUE(ops.files.end() == ops.files.find("/data/pixelix/data/old.js"));
+}
+
+/**
+ * A stale key in the protected TLS directory is never removed, the TLS
+ * credentials of the web server are generated at runtime.
+ */
+static void testStaleTlsKeyIsNotRemoved()
+{
+    FakeFileOps ops;
+
+    ops.files["/data/pixelix/data/tls/key.pem"]  = "key";
+    ops.files["/data/pixelix/data/tls/cert.pem"] = "cert";
+    ops.files["/data/pixelix/data.manifest"]     = makeManifest({ "tls/key.pem", "TLS/cert.pem", "./tls/cert.pem" });
+
+    TEST_ASSERT_TRUE(applyArchive(ops, makeArchive({ "a.txt" }, { { "data/a.txt", "new" } })));
+
+    TEST_ASSERT_EQUAL_STRING("key", ops.files["/data/pixelix/data/tls/key.pem"].c_str());
+    TEST_ASSERT_EQUAL_STRING("cert", ops.files["/data/pixelix/data/tls/cert.pem"].c_str());
+    for (size_t i = 0U; i < ops.removes.size(); ++i)
+    {
+        TEST_ASSERT_TRUE(std::string::npos == ops.removes[i].find("tls"));
+        TEST_ASSERT_TRUE(std::string::npos == ops.removes[i].find("TLS"));
+    }
+}
+
+/**
+ * An archive, which would write into the protected TLS directory, is rejected
+ * and the TLS credentials are kept.
+ */
+static void testArchiveWithTlsEntryIsRejected()
+{
+    FakeFileOps ops;
+
+    ops.files["/data/pixelix/data/tls/key.pem"] = "key";
+
+    TEST_ASSERT_FALSE(applyArchive(ops, makeArchive({ "tls/key.pem" }, { { "data/tls/key.pem", "evil" } })));
+    TEST_ASSERT_EQUAL_STRING("key", ops.files["/data/pixelix/data/tls/key.pem"].c_str());
+    TEST_ASSERT_TRUE(ops.files.end() == ops.files.find("/data/pixelix/data/tls/key.pem.tmp"));
+
+    TEST_ASSERT_FALSE(applyArchive(ops, makeArchive({ "x" }, { { "data/TLS./key.pem", "evil" } })));
+    TEST_ASSERT_TRUE(ops.files.end() == ops.files.find("/data/pixelix/data/TLS./key.pem"));
 }

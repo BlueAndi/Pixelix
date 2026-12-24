@@ -51,6 +51,8 @@
  * Prototypes
  *****************************************************************************/
 
+static bool isSafeComponent(const char* component, size_t length, bool isWindowsHost);
+
 /******************************************************************************
  * Local Variables
  *****************************************************************************/
@@ -262,6 +264,85 @@ std::string fs::toBinaryMode(const char* mode)
     return result;
 }
 
+bool fs::isSafePath(const char* path, bool isWindowsHost)
+{
+    bool   isSafe         = (nullptr != path);
+    bool   isEnd          = (false == isSafe);
+    size_t idx            = 0U;
+    size_t componentBegin = 0U;
+
+    while (false == isEnd)
+    {
+        const char character = path[idx];
+
+        if (('\0' == character) ||
+            ('/' == character))
+        {
+            isSafe         = isSafeComponent(&path[componentBegin], idx - componentBegin, isWindowsHost);
+
+            componentBegin = idx + 1U;
+            isEnd          = ('\0' == character) || (false == isSafe);
+        }
+        else if ((true == isWindowsHost) &&
+                 (('\\' == character) || (':' == character)))
+        {
+            /* Windows treats a backslash as separator and a colon as drive or stream separator. */
+            isSafe = false;
+            isEnd  = true;
+        }
+        else
+        {
+            /* Part of a component. */
+        }
+
+        ++idx;
+    }
+
+    return isSafe;
+}
+
 /******************************************************************************
  * Local Functions
  *****************************************************************************/
+
+/**
+ * Is the path component safe?
+ * The parent directory is not, on a Windows host also a component with a
+ * trailing dot or space (except the current directory), because Windows
+ * removes them. The current directory never leaves the root path.
+ * An empty component (double separator) is safe.
+ *
+ * @param[in] component     Begin of the component, not terminated.
+ * @param[in] length        Length of the component.
+ * @param[in] isWindowsHost Apply the additional rules of a Windows host.
+ *
+ * @return If safe, it will return true otherwise false.
+ */
+static bool isSafeComponent(const char* component, size_t length, bool isWindowsHost)
+{
+    bool isSafe = true;
+
+    if ((1U == length) &&
+        ('.' == component[0U]))
+    {
+        /* Current directory. */
+    }
+    else if ((2U == length) &&
+             ('.' == component[0U]) &&
+             ('.' == component[1U]))
+    {
+        isSafe = false;
+    }
+    else if ((true == isWindowsHost) &&
+             (0U < length) &&
+             (('.' == component[length - 1U]) || (' ' == component[length - 1U])))
+    {
+        isSafe = false;
+    }
+    else
+    {
+        /* Regular name. */
+    }
+
+    return isSafe;
+}

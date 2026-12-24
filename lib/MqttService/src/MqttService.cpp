@@ -124,6 +124,14 @@ void MqttService::stop()
 
     topicHandlerService.unregisterTopic(m_deviceId, ENTITY_ID, TOPIC);
 
+    /* Register the settings topic again after a restart, see process(). */
+    m_isSettingsTopicRegistered = false;
+
+    /* A pending reconnect request is obsolete, because all broker
+     * connections are stopped now and set up again on the next start.
+     */
+    (void)takeReconnectRequest();
+
     /* Stop MQTT broker connections. */
     disconnectAllBrokers();
 
@@ -164,6 +172,17 @@ void MqttService::process()
             topicHandlerService.registerTopic(m_deviceId, ENTITY_ID, TOPIC, jsonExtra, getTopicFunc, hasChangedFunc, setTopicFunc, nullptr);
 
             m_isSettingsTopicRegistered = true;
+        }
+
+        /* Changed settings are applied here in the service context, never in
+         * the context of the settings topic caller (web server request,
+         * MQTT receive callback inside the MQTT client loop). Otherwise a
+         * broker connection would be torn down while it is in use.
+         */
+        if (true == takeReconnectRequest())
+        {
+            disconnectAllBrokers();
+            connectAllBrokers();
         }
 
         for (size_t idx = 0U; idx < MAX_MQTT_COUNT; ++idx)
@@ -426,16 +445,35 @@ bool MqttService::setTopic(const String& topic, const JsonObjectConst& jsonValue
 
         if (true == isSuccessful)
         {
-            disconnectAllBrokers();
-            connectAllBrokers();
+            /* The broker connections are set up again in the service context,
+             * see process().
+             */
+            m_isReconnectRequested = true;
         }
     }
 
     return isSuccessful;
 }
 
+bool MqttService::takeReconnectRequest()
+{
+    MutexGuard<Mutex> guard(m_mutex);
+    bool              isReconnectRequested = m_isReconnectRequested;
+
+    m_isReconnectRequested                 = false;
+
+    return isReconnectRequested;
+}
+
 void MqttService::connectAllBrokers()
 {
+    /* The settings may be changed concurrently by the settings topic. The
+     * client setup and the connect only take over the settings, the
+     * connection establishment takes place later in process() without
+     * the mutex.
+     */
+    MutexGuard<Mutex> guard(m_mutex);
+
     for (size_t idx = 0U; idx < MAX_MQTT_COUNT; ++idx)
     {
         const MqttSetting& setting = m_settings[idx];

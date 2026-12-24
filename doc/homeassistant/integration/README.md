@@ -26,7 +26,20 @@ Pixelix devices announce themselves by mDNS (`_pixelix._tcp`). Home Assistant sh
 
 ### Manual configuration
 
-If a device is not found, e.g. because mDNS is not forwarded to Home Assistant, add it manually: **Settings → Devices & services → Add integration → Pixelix**. Enter the host name or IP address, the port (default 80) and the web login. An IP address is more reliable than a host name. A pasted address of the web interface such as `http://192.168.1.10:80/` is accepted too, the scheme and the path are removed and a port which is part of it replaces the port field.
+If a device is not found, e.g. because mDNS is not forwarded to Home Assistant, add it manually: **Settings → Devices & services → Add integration → Pixelix**. Enter the host name or IP address, the port (default 80) and the web login. An IP address is more reliable than a host name. A pasted address of the web interface such as `http://192.168.1.10:80/` is accepted too: the path is removed, the scheme selects HTTP or HTTPS (see [HTTPS](#https)) and a port which is part of it replaces the port field.
+
+### HTTPS
+
+A device which serves its web interface over HTTPS (the Ulanzi TC002) is reached over HTTPS:
+
+- Enter the address with the scheme, e.g. `https://192.168.1.10`. The scheme selects HTTPS and the port becomes 443, unless the address contains a port or the port field was changed.
+- A host with port 443 implies HTTPS too, e.g. `192.168.1.10:443` or the port field set to 443.
+- A discovered device which announces port 443 by mDNS is added with HTTPS.
+- **Verify SSL certificate** (default off): the device uses a self-signed certificate, which Home Assistant can not verify. Keep the option off, unless you installed a certificate on the device which Home Assistant trusts. The connection is encrypted in both cases, only the identity of the device is not checked without it.
+
+#### Update of a device to a firmware with HTTPS
+
+An entry which was added before the device served HTTPS still uses HTTP. After the firmware update the device answers HTTP only with a redirect to HTTPS and the web login is not sent along a redirect to another port, so REST requests fail: the device appears *not reachable* or Home Assistant asks for the web login again. Neither a reauthentication nor a rediscovery changes the scheme of the entry (a discovery of an already configured address is ignored). Add the device again manually with `https://<IP-ADDRESS>` and the web login: the integration recognises the existing entry by its device id, switches it to HTTPS and keeps it, no second device is created.
 
 ### Device identity
 
@@ -85,7 +98,7 @@ data:
 The action sends a JSON body to every selected device (or to all devices if no target is specified):
 
 ```text
-POST http://<HOST>/rest/api/v1/notify
+POST http://<HOST>/rest/api/v1/notify          (https://<HOST>/... for a device with HTTPS)
 {"text": "Hello world!", "duration": 10000, "iconFileName": "/washing_machine.gif", "melody": "Finished:d=4,o=5,b=120:8c,8e,8g,c6", "volume": 5}
 ```
 
@@ -122,7 +135,8 @@ If a device is not reachable or rejects the notification, the action fails with 
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Integration 'pixelix' not found`        | The folder is not in `<HA configuration directory>/custom_components/pixelix`, or Home Assistant was not restarted.                          |
 | The device is not discovered             | mDNS is not forwarded to Home Assistant (e.g. other network, container). Add the device manually by its IP address.                          |
-| *The device is not reachable*            | Wrong host, port or the device is off. Check `http://<HOST>/` in a browser. A host name needs working name resolution, use the IP address.   |
+| *The device is not reachable*            | Wrong host, port or the device is off. Check `http://<HOST>/` (`https://<HOST>/` for a TC002) in a browser. A host name needs working name resolution, use the IP address. |
+| A TC002 fails after a firmware update    | Not reachable or the web login is requested again: the firmware serves HTTPS now and the entry still uses HTTP. Add the device again with `https://<IP-ADDRESS>`, see [HTTPS](#https). |
 | *The web login was rejected*             | The user or password differ from the settings of the device. Enter them again. For a configured device Home Assistant offers to update them. |
 | *The device answered unexpectedly*       | The address belongs to another device, or the firmware is older than v11.0.0 and has no `/rest/api/v1/device` endpoint. Update it.           |
 | Reauthentication says *another device*   | The device now reports another host name. Remove the device and add it again.                                                                |

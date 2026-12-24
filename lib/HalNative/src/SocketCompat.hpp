@@ -299,7 +299,14 @@ static inline void disableUdpConnReset(Socket sock)
  */
 static inline int sendData(Socket sock, const char* data, size_t size)
 {
-    return static_cast<int>(::send(sock, data, static_cast<int>(size), 0));
+#ifdef MSG_NOSIGNAL
+    /* A closed peer shall result in an error and not in SIGPIPE. */
+    const int flags = MSG_NOSIGNAL;
+#else  /* MSG_NOSIGNAL */
+    const int flags = 0;
+#endif /* MSG_NOSIGNAL */
+
+    return static_cast<int>(::send(sock, data, static_cast<int>(size), flags));
 }
 
 /**

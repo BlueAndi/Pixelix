@@ -9,12 +9,14 @@
                 "data": {
                     "host": "Host",
                     "port": "Port",
+                    "verify_ssl": "Verify SSL certificate",
                     "username": "Username",
                     "password": "Password"
                 },
                 "data_description": {
                     "host": "Host name or IP address of the Pixelix device.",
                     "port": "Port of the web server of the device.",
+                    "verify_ssl": "Check the certificate of the device when HTTPS is used. Keep this off if the device uses its self-signed certificate.",
                     "username": "Website login user, which is set in the settings of the device.",
                     "password": "Website login password, which is set in the settings of the device."
                 }

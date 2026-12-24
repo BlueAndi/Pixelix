@@ -173,23 +173,32 @@ void InitState::entry(StateMachine& sm)
         errorId = ErrorState::ERROR_ID_BAD_FS;
         isError = true;
     }
-    /* Start all services */
-    else if (false == Services::startAll())
-    {
-        LOG_FATAL("Starting services failed.");
-        errorId = ErrorState::ERROR_ID_SERVICE;
-        isError = true;
-    }
     else
     {
-        /* Initialize clock driver */
-        initClockDrv();
+        /* Prepare the web server before any service starts, because the
+         * services and the sensors register their REST topics on it and the
+         * server, which serves them (HTTP or HTTPS), must not change afterwards.
+         */
+        MyWebServer::prepare();
 
-        /* Initialize sensors */
-        SensorDataProvider::getInstance().begin();
+        /* Start all services */
+        if (false == Services::startAll())
+        {
+            LOG_FATAL("Starting services failed.");
+            errorId = ErrorState::ERROR_ID_SERVICE;
+            isError = true;
+        }
+        else
+        {
+            /* Initialize clock driver */
+            initClockDrv();
 
-        /* Prepare everything for the plugins. */
-        PluginMgr::getInstance().begin();
+            /* Initialize sensors */
+            SensorDataProvider::getInstance().begin();
+
+            /* Prepare everything for the plugins. */
+            PluginMgr::getInstance().begin();
+        }
     }
 
     /* Continue only if there is no error yet. */
@@ -406,7 +415,16 @@ void InitState::exit(StateMachine& sm)
              * See http://www.dns-sd.org/serviceTypes.html
              */
             MDNS.addService("http", "tcp", WebConfig::WEBSERVER_PORT);
-            MDNS.addService("pixelix", "tcp", WebConfig::WEBSERVER_PORT);
+
+            if (true == MyWebServer::isHttpsActive())
+            {
+                MDNS.addService("https", "tcp", WebConfig::WEBSERVER_HTTPS_PORT);
+                MDNS.addService("pixelix", "tcp", WebConfig::WEBSERVER_HTTPS_PORT);
+            }
+            else
+            {
+                MDNS.addService("pixelix", "tcp", WebConfig::WEBSERVER_PORT);
+            }
 
             /* Do some stuff only in wifi station mode. */
             if (false == m_isApModeRequested)

@@ -59,6 +59,13 @@
  * Compile Switches
  *****************************************************************************/
 
+/* The webserver checks with #ifndef, therefore the switch must not be defined
+ * at all, if HTTPS is disabled.
+ */
+#if defined(CONFIG_WEB_HTTPS) && (0 != CONFIG_WEB_HTTPS)
+#define ASYNC_TCP_SSL_ENABLED 1
+#endif /* defined(CONFIG_WEB_HTTPS) && (0 != CONFIG_WEB_HTTPS) */
+
 /******************************************************************************
  * Includes
  *****************************************************************************/
@@ -85,11 +92,34 @@
 /** Send the data more, which shall be written. */
 #define ASYNC_WRITE_FLAG_MORE (0x02U)
 
+#if ASYNC_TCP_SSL_ENABLED
+
+/** Max. number of concurrent TLS sessions. Further connections are closed at accept. */
+#ifndef CONFIG_TLS_MAX_SESSIONS
+#define CONFIG_TLS_MAX_SESSIONS (8U)
+#endif /* CONFIG_TLS_MAX_SESSIONS */
+
+#endif /* ASYNC_TCP_SSL_ENABLED */
+
 /******************************************************************************
  * Types and Classes
  *****************************************************************************/
 
 class AsyncClient;
+
+#if ASYNC_TCP_SSL_ENABLED
+
+class TlsServerContext;
+class TlsSession;
+
+/**
+ * Handler which loads a TLS file, e.g. the certificate or the private key.
+ * It allocates the buffer with malloc() and returns its size, 0 means failure.
+ * The server releases the buffer with free().
+ */
+typedef std::function<int(void* arg, const char* filename, uint8_t** buf)> AcSSlFileHandler;
+
+#endif /* ASYNC_TCP_SSL_ENABLED */
 
 /** Handler which is called after a connection is established or closed. */
 typedef std::function<void(void*, AsyncClient*)> AcConnectHandler;
@@ -119,6 +149,21 @@ public:
      * @param[in] sock  Socket of an accepted connection.
      */
     AsyncClient(int sock = -1);
+
+#if ASYNC_TCP_SSL_ENABLED
+
+    /**
+     * Constructs a TLS server client for the given socket.
+     * If the TLS session can't be set up, the socket is closed and the client
+     * is disconnected, see connected().
+     *
+     * @param[in] sock          Socket of an accepted connection.
+     * @param[in] tlsContext    TLS server context, which must outlive the client.
+     *                          If nullptr, it is a plain client.
+     */
+    AsyncClient(int sock, const TlsServerContext* tlsContext);
+
+#endif /* ASYNC_TCP_SSL_ENABLED */
 
     /**
      * Destroys the client.
@@ -442,6 +487,29 @@ public:
      */
     bool hasPendingTxData() const;
 
+#if ASYNC_TCP_SSL_ENABLED
+
+    /**
+     * Is there received data buffered in the TLS session, which shall be
+     * processed even if the socket is not readable? Called by the event loop
+     * only.
+     *
+     * @return If data is buffered, it will return true otherwise false.
+     */
+    bool hasBufferedRxData() const;
+
+    /**
+     * Get the number of active TLS sessions of all clients.
+     *
+     * @return Number of TLS sessions.
+     */
+    static uint32_t getTlsSessionCount()
+    {
+        return s_tlsSessionCount;
+    }
+
+#endif /* ASYNC_TCP_SSL_ENABLED */
+
 private:
 
     /** Max. size of the transmit buffer in byte. */
@@ -452,6 +520,16 @@ private:
 
     /** Max. time in ms to send the pending data of a gracefully closed connection. */
     static const uint32_t TX_FLUSH_TIMEOUT = 2000U;
+
+#if ASYNC_TCP_SSL_ENABLED
+
+    /** Max. time in ms after the accept to complete the TLS handshake. */
+    static const uint32_t TLS_HANDSHAKE_TIMEOUT = 10000U;
+
+    /** Number of active TLS sessions of all clients. */
+    static std::atomic<uint32_t> s_tlsSessionCount;
+
+#endif /* ASYNC_TCP_SSL_ENABLED */
 
     std::atomic<int>      m_socket;                   /**< Socket of the connection. Read by every thread, written by the event loop thread only, see handleDisconnect(). */
     std::atomic<bool>     m_isCloseRequested;         /**< Is a close requested, which the event loop thread shall perform? */
@@ -480,6 +558,14 @@ private:
     AcConnectHandler      m_pollHandler;       /**< Handler which is called periodically. */
     void*                 m_pollArg;           /**< User argument of the poll handler. */
 
+#if ASYNC_TCP_SSL_ENABLED
+
+    TlsSession* m_tls;              /**< TLS session or nullptr for a plain client. Used with m_txMutex locked, released by the event loop thread only. */
+    size_t      m_tlsPendingLength; /**< Length of the TLS write, which waits for a writable socket and must be repeated with the same length. 0 if none. Protected by m_txMutex. */
+    uint32_t    m_acceptTime;       /**< Timestamp in ms of the accept, see TLS_HANDSHAKE_TIMEOUT. */
+
+#endif /* ASYNC_TCP_SSL_ENABLED */
+
     AsyncClient(const AsyncClient& client);
     AsyncClient& operator=(const AsyncClient& client);
 
@@ -503,6 +589,17 @@ private:
     bool sendLocked(bool& isPeerLost);
 
     /**
+     * Send the data in the transmit buffer via the socket, without TLS.
+     * The caller must own m_txMutex.
+     *
+     * @param[out] isPeerLost   Set to true, if the connection is broken and the
+     *                          caller shall disconnect after unlocking.
+     *
+     * @return If successful send, it will return true otherwise false.
+     */
+    bool sendPlainLocked(bool& isPeerLost);
+
+    /**
      * Close the connection in the event loop thread or request it from any
      * other thread, see close().
      */
@@ -514,6 +611,48 @@ private:
      * handler may destroy this client.
      */
     void handleDisconnect();
+
+#if ASYNC_TCP_SSL_ENABLED
+
+    /**
+     * Send the data in the transmit buffer via the TLS session. Before the
+     * handshake is done, the data is kept and a pending handshake output is
+     * sent.
+     * The caller must own m_txMutex.
+     *
+     * @param[out] isPeerLost   Set to true, if the connection is broken and the
+     *                          caller shall disconnect after unlocking.
+     *
+     * @return If successful send, it will return true otherwise false.
+     */
+    bool sendTlsLocked(bool& isPeerLost);
+
+    /**
+     * Process the TLS connection. Called by process() only, if no close is
+     * requested.
+     *
+     * @param[in] isReadable    Is data available?
+     * @param[in] isWritable    Can data be written?
+     */
+    void processTls(bool isReadable, bool isWritable);
+
+    /**
+     * Release the TLS session. The close notify alert is sent best effort,
+     * therefore the socket must still be open.
+     * The caller must own m_txMutex.
+     *
+     * @param[in] sock  Socket of the connection.
+     */
+    void releaseTlsLocked(int sock);
+
+    /**
+     * Is it a TLS client, whose handshake is not done yet?
+     *
+     * @return If the handshake is pending, it will return true otherwise false.
+     */
+    bool isTlsHandshakePending() const;
+
+#endif /* ASYNC_TCP_SSL_ENABLED */
 };
 
 /**
@@ -587,6 +726,36 @@ public:
      */
     void acceptClient();
 
+#if ASYNC_TCP_SSL_ENABLED
+
+    /**
+     * Set the handler which loads the TLS files.
+     *
+     * @param[in] cb    The handler.
+     * @param[in] arg   User specific argument.
+     */
+    void onSslFileRequest(AcSSlFileHandler cb, void* arg);
+
+    /**
+     * Start listening for TLS connections. The certificate and the private key
+     * are loaded via the SSL file handler, see onSslFileRequest().
+     * If they can't be loaded, the server doesn't listen, see status().
+     *
+     * The TLS context is released with the server and set up again by the next
+     * beginSecure(), therefore every client must be released before. As long
+     * as a client of the server still has a TLS session, beginSecure() refuses
+     * to start (error logged, the server doesn't listen) and the destructor
+     * doesn't release the context (error logged, intentional leak), instead of
+     * releasing a context in use.
+     *
+     * @param[in] cert              Filename of the certificate in PEM format.
+     * @param[in] privateKeyFile    Filename of the private key in PEM format.
+     * @param[in] password          Password of the private key or nullptr.
+     */
+    void beginSecure(const char* cert, const char* privateKeyFile, const char* password);
+
+#endif /* ASYNC_TCP_SSL_ENABLED */
+
     /**
      * Get the listening socket. Called by the event loop only.
      *
@@ -605,6 +774,37 @@ private:
     bool             m_isNoDelay;      /**< Is the nagle algorithm disabled? */
     AcConnectHandler m_connectHandler; /**< Handler for an accepted client. */
     void*            m_connectArg;     /**< User argument of the connect handler. */
+
+#if ASYNC_TCP_SSL_ENABLED
+
+    /** Min. period in ms of the warning about the TLS session limit. */
+    static const uint32_t SESSION_LIMIT_WARNING_PERIOD = 10000U;
+
+    AcSSlFileHandler      m_sslFileHandler;          /**< Handler which loads the TLS files. */
+    void*                 m_sslFileArg;              /**< User argument of the SSL file handler. */
+    TlsServerContext*     m_tlsContext;              /**< TLS server context, nullptr for a plain server. */
+    bool                  m_isSessionLimitWarned;    /**< Was the warning about the session limit logged at least once? */
+    uint32_t              m_lastSessionLimitWarning; /**< Timestamp in ms of the last warning about the session limit. */
+
+    /**
+     * Load a TLS file via the SSL file handler.
+     *
+     * @param[in]  filename Filename
+     * @param[out] buffer   Buffer allocated by the handler with malloc(). The caller releases it with free().
+     *
+     * @return Size of the file in byte or 0, if it can't be loaded.
+     */
+    size_t loadSslFile(const char* filename, uint8_t*& buffer);
+
+    /**
+     * Is the TLS session limit reached? A warning is logged at most once per
+     * SESSION_LIMIT_WARNING_PERIOD.
+     *
+     * @return If reached, it will return true otherwise false.
+     */
+    bool isTlsSessionLimitReached();
+
+#endif /* ASYNC_TCP_SSL_ENABLED */
 
     AsyncServer(const AsyncServer& server);
     AsyncServer& operator=(const AsyncServer& server);

@@ -36,7 +36,9 @@ from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
     CONF_PORT,
+    CONF_SSL,
     CONF_USERNAME,
+    CONF_VERIFY_SSL,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -46,7 +48,9 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import (
     AiohttpClientMocker,
 )
 
+from custom_components.pixelix.config_flow import _parse_host
 from custom_components.pixelix.const import DOMAIN
+from custom_components.pixelix.validation import normalize_name
 
 from .helpers import (
     DEVICE_ID_A,
@@ -144,17 +148,221 @@ async def test_manual_flow(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     # The host name names the entry, the address is kept in the data.
     assert result["title"] == HOSTNAME_A
-    assert result["data"] == USER_INPUT
+    assert result["data"] == {
+        **USER_INPUT,
+        CONF_SSL: False,
+        CONF_VERIFY_SSL: False,
+    }
     entry = hass.config_entries.async_entries(DOMAIN)[0]
     assert entry.unique_id == DEVICE_ID_A.lower()
     assert entry.version == 2
 
 
 @pytest.mark.parametrize(
+    ("host", "port", "verify"),
+    [
+        (f"https://{HOST_A}/", 80, False),
+        (HOST_A, 443, True),
+    ],
+)
+async def test_user_flow_stores_ssl(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    host: str,
+    port: int,
+    verify: bool,
+) -> None:
+    """An https address is stored with SSL and the certificate check option.
+
+    Args:
+        hass: The Home Assistant instance.
+        aioclient_mock: The HTTP client mock.
+        host: The host as the user entered it.
+        port: The port field of the form.
+        verify: The state of the verify SSL checkbox.
+
+    Returns:
+        None.
+    """
+    aioclient_mock.get(
+        f"https://{HOST_A}/rest/api/v1/device",
+        json={
+            "data": {"device": {"id": DEVICE_ID_A, "name": HOSTNAME_A}},
+            "status": "ok",
+        },
+    )
+
+    result = await add_manually(
+        hass,
+        {
+            **USER_INPUT,
+            CONF_HOST: host,
+            CONF_PORT: port,
+            CONF_VERIFY_SSL: verify,
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {
+        **USER_INPUT,
+        CONF_PORT: 443,
+        CONF_SSL: True,
+        CONF_VERIFY_SSL: verify,
+    }
+
+
+async def test_zeroconf_https_port(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A device announced on port 443 is added with SSL, no verification.
+
+    Args:
+        hass: The Home Assistant instance.
+        aioclient_mock: The HTTP client mock.
+
+    Returns:
+        None.
+    """
+    aioclient_mock.get(
+        f"https://{HOST_A}/rest/api/v1/device",
+        json={
+            "data": {"device": {"id": DEVICE_ID_A, "name": HOSTNAME_A}},
+            "status": "ok",
+        },
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_ZEROCONF},
+        data=zeroconf_info(HOSTNAME_A, HOST_A, 443),
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], CREDENTIALS
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_SSL] is True
+    assert result["data"][CONF_VERIFY_SSL] is False
+    assert result["data"][CONF_PORT] == 443
+
+
+@pytest.mark.parametrize(
+    ("value", "default_port", "expected"),
+    [
+        ("https://pixelix.local/", 80, ("pixelix.local", 443, True)),
+        ("https://pixelix.local:8443", 80, ("pixelix.local", 8443, True)),
+        ("pixelix.local", 443, ("pixelix.local", 443, True)),
+    ],
+)
+def test_parse_host_https_prefix(
+    value: str, default_port: int, expected: tuple[str, int, bool]
+) -> None:
+    """An https address selects SSL, its default port is 443.
+
+    Args:
+        value: The host as it was entered.
+        default_port: The port of the port field.
+        expected: The expected host, port and SSL flag.
+
+    Returns:
+        None.
+    """
+    assert _parse_host(value, default_port) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "default_port", "expected"),
+    [
+        ("http://pixelix.local/", 80, ("pixelix.local", 80, False)),
+        ("pixelix.local:8080", 80, ("pixelix.local", 8080, False)),
+        ("http://pixelix.local", 8080, ("pixelix.local", 8080, False)),
+    ],
+)
+def test_parse_host_http_keeps_plain(
+    value: str, default_port: int, expected: tuple[str, int, bool]
+) -> None:
+    """A plain address stays plain.
+
+    Args:
+        value: The host as it was entered.
+        default_port: The port of the port field.
+        expected: The expected host, port and SSL flag.
+
+    Returns:
+        None.
+    """
+    assert _parse_host(value, default_port) == expected
+
+
+@pytest.mark.parametrize(
+    ("ssl", "verify", "port", "announced", "expected_ssl", "expected_port"),
+    [
+        # A plain entry is upgraded if the device announces HTTPS.
+        (False, False, 80, 443, True, 443),
+        # A secured entry is never downgraded by a plain announcement, its
+        # port and certificate check stay.
+        (True, True, 443, 80, True, 443),
+        (True, False, 8443, 80, True, 8443),
+        # The certificate check is not changed by an upgrade or the same port.
+        (True, True, 443, 443, True, 443),
+        (False, True, 80, 443, True, 443),
+    ],
+)
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+async def test_zeroconf_rediscovery_keeps_security(
+    hass: HomeAssistant,
+    ssl: bool,
+    verify: bool,
+    port: int,
+    announced: int,
+    expected_ssl: bool,
+    expected_port: int,
+) -> None:
+    """Discovery only upgrades to SSL and never changes the certificate check.
+
+    Args:
+        hass: The Home Assistant instance.
+        ssl: The SSL flag of the existing entry.
+        verify: The certificate check of the existing entry.
+        port: The port of the existing entry.
+        announced: The port which the mDNS announcement contains.
+        expected_ssl: The SSL flag of the entry after the discovery.
+        expected_port: The port of the entry after the discovery.
+
+    Returns:
+        None.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        unique_id=normalize_name(HOSTNAME_A),
+        data={
+            **USER_INPUT,
+            CONF_PORT: port,
+            CONF_SSL: ssl,
+            CONF_VERIFY_SSL: verify,
+        },
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_ZEROCONF},
+        data=zeroconf_info(HOSTNAME_A, HOST_B, announced),
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_HOST] == HOST_B
+    assert entry.data[CONF_SSL] is expected_ssl
+    assert entry.data[CONF_PORT] == expected_port
+    assert entry.data[CONF_VERIFY_SSL] is verify
+
+
+@pytest.mark.parametrize(
     ("host", "port"),
     [
         (f"http://{HOST_A}", 80),
-        (f"HTTPS://{HOST_A}/", 80),
         (f"http://{HOST_A}/rest/api/v1/", 80),
         (f" {HOST_A} ", 80),
         (f"{HOST_A}:80", 80),
@@ -184,7 +392,12 @@ async def test_manual_flow_normalizes_host(
     result = await add_manually(hass, {**USER_INPUT, CONF_HOST: host})
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == {**USER_INPUT, CONF_PORT: port}
+    assert result["data"] == {
+        **USER_INPUT,
+        CONF_PORT: port,
+        CONF_SSL: False,
+        CONF_VERIFY_SSL: False,
+    }
     # The flow and the setup of the entry contact the normalized address.
     assert aioclient_mock.mock_calls
     assert all(

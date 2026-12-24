@@ -54,7 +54,7 @@ Sources: [config/board.ini](../../../config/board.ini) (`board:ulanzi-tc002-LED-
 - Cross-compiled with Zig into a static musl executable, so it does not depend on the libraries of the stock root filesystem; only the audio helper uses the stock glibc.
 - The stock system stays installed and is the fallback; a backup of `res` is required before the installer flashes.
 - 52x16 pixels, the only target with this resolution (the [native simulator](native.md) `native-LED-52x16` has the same layout for development).
-- No TLS stack: the REST plugins reach plain HTTP endpoints only, the MQTT broker must be a plain one.
+- TLS client: the REST plugins reach `https://` endpoints and the MQTT broker may use TLS, see the [native simulator](native.md) for the details of the client.
 
 ## Optimisation
 

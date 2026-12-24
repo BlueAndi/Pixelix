@@ -50,7 +50,7 @@ Examples:
   - client certificate: ...
   - client key: ...
 
-MQTT is available in the native environment too, which runs Pixelix on the host. Note, the host has no TLS stack, therefore only a plain broker can be reached. Enabling "use TLS" there will let every connection attempt fail with a corresponding warning in the log.
+MQTT is available in the native environment too, which runs Pixelix on the host. TLS brokers can be used there as well, the host provides the same TLS client (`WiFiClientSecure`) as the other targets. The same rule for the root CA certificate applies: it must be provided, an empty field lets the connection fail.
 
 ## Topic Model
 

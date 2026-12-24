@@ -131,14 +131,14 @@ public:
      *
      * @return Number of available bytes.
      */
-    int available() final;
+    int available() override;
 
     /**
      * Read a single byte.
      *
      * @return Byte or -1 if nothing is available.
      */
-    int read() final;
+    int read() override;
 
     /**
      * Read the given number of bytes.
@@ -155,7 +155,7 @@ public:
      *
      * @return Byte or -1 if nothing is available.
      */
-    int peek() final;
+    int peek() override;
 
     /**
      * Write a single byte.
@@ -164,7 +164,7 @@ public:
      *
      * @return Number of written bytes.
      */
-    size_t write(uint8_t data) final;
+    size_t write(uint8_t data) override;
 
     /**
      * Write the given number of bytes.
@@ -174,7 +174,7 @@ public:
      *
      * @return Number of written bytes.
      */
-    size_t write(const uint8_t* buffer, size_t size) final;
+    size_t write(const uint8_t* buffer, size_t size) override;
 
     /**
      * Wait until all data is sent. The socket sends it on its own, therefore

@@ -53,6 +53,9 @@ MAX_UINT32 = 4294967295
 # Default of the web server port. A device may use another one.
 DEFAULT_PORT = 80
 
+# Port of the web server if the device serves the web interface over HTTPS.
+HTTPS_PORT = 443
+
 # Default web login of a Pixelix device.
 DEFAULT_USERNAME = "luke"
 DEFAULT_PASSWORD = "skywalker"

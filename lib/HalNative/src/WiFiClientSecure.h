@@ -29,10 +29,9 @@
  * @brief  TCP client with TLS for the native environment
  * @author Andreas Merkle <web@blue-andi.de>
  *
- * Counterpart of the Arduino WiFiClientSecure. The host has no TLS stack
- * available, therefore a connection attempt fails. Everything which uses a
- * plain connection works, e.g. HTTP and MQTT, only the TLS secured variants
- * HTTPS and MQTTS do not. See the note in connect().
+ * Counterpart of the Arduino WiFiClientSecure, based on mbedTLS. It is used
+ * for HTTPS and MQTTS. The certificate of the server is verified like on the
+ * ESP32, unless setInsecure() is used.
  *
  * @addtogroup HAL_NATIVE
  *
@@ -50,6 +49,7 @@
  * Includes
  *****************************************************************************/
 #include <stdint.h>
+#include <string>
 #include "WiFiClient.h"
 
 /******************************************************************************
@@ -61,42 +61,89 @@
  *****************************************************************************/
 
 /**
- * TCP client with TLS, which is not supported on the host.
+ * TCP client with TLS. The socket stays non-blocking, the handshake and every
+ * read and write wait on it until the configured timeouts elapse.
+ *
+ * An instance is used by one thread at a time.
  */
 class WiFiClientSecure : public WiFiClient
 {
 public:
 
+    /** The mbedTLS objects of a connection, see the implementation. */
+    struct TlsState;
+
     /**
      * Constructs a client, which is not connected yet.
      */
-    WiFiClientSecure() :
-        WiFiClient()
-    {
-    }
+    WiFiClientSecure();
 
     /**
      * Destroys the client and closes the connection.
      */
-    ~WiFiClientSecure()
-    {
-    }
+    virtual ~WiFiClientSecure();
 
     /**
-     * Connect to the given host.
+     * Connect to the given host and perform the TLS handshake.
      *
-     * The host has no TLS stack, therefore it always fails. The reason is
-     * logged once, so the user knows why a secured connection doesn't work.
+     * The host name is sent as server name indication and is checked against
+     * the certificate of the server, if the certificate is verified.
      *
      * @param[in] host  Host name or address.
      * @param[in] port  Port of the host.
      *
-     * @return Always 0, the connection can not be established.
+     * @return If successful connected, it will return 1 otherwise 0. In case
+     *         of a failure the reason is logged and the socket is closed.
      */
-    int connect(const char* host, uint16_t port) final;
+    int connect(const char* host, uint16_t port) override;
 
     /* The overloads of the base class shall not be hidden by the one above. */
     using WiFiClient::connect;
+
+    /**
+     * Is the client connected?
+     *
+     * @return If connected, it will return 1 otherwise 0.
+     */
+    uint8_t connected() override;
+
+    /**
+     * Close the connection. The peer is notified, if possible.
+     */
+    void stop() override;
+
+    /**
+     * Get the number of bytes, which can be read without blocking.
+     *
+     * @return Number of available bytes.
+     */
+    int available() override;
+
+    /**
+     * Read the given number of bytes. It waits for data until the timeout elapses.
+     *
+     * @param[out] buffer   Data buffer
+     * @param[in]  size     Data buffer size in byte
+     *
+     * @return Number of read bytes or -1 in case of an error.
+     */
+    int read(uint8_t* buffer, size_t size) override;
+
+    /* The other overloads of the base class shall not be hidden by the one above. */
+    using WiFiClient::read;
+
+    /**
+     * Write the given number of bytes.
+     *
+     * @param[in] buffer    Data buffer
+     * @param[in] size      Data buffer size in byte
+     *
+     * @return Number of written bytes.
+     */
+    size_t write(const uint8_t* buffer, size_t size) override;
+
+    /* The other overloads of the base class shall not be hidden by the one above. */
+    using WiFiClient::write;
 
     /**
      * Set the max. time to wait for data resp. for a connection.
@@ -113,67 +160,77 @@ public:
     }
 
     /**
-     * Set the max. time to wait for the TLS handshake.
-     *
-     * There is no TLS at all, therefore there is nothing to configure.
+     * Set the max. time to wait for the TLS handshake. Default is 120 s.
      *
      * @param[in] timeout   Timeout in s.
      */
     void setHandshakeTimeout(uint32_t timeout)
     {
-        (void)timeout;
+        m_handshakeTimeout = timeout * 1000U;
     }
 
     /**
      * Don't verify the certificate of the server.
-     *
-     * There is no TLS at all, therefore there is nothing to configure.
      */
-    void setInsecure()
-    {
-        /* Nothing to do. */
-    }
+    void setInsecure();
 
     /**
-     * Set the certificate of the certificate authority.
+     * Set the certificate of the certificate authority and verify the server
+     * certificate with it. Without any certificate authority a verification
+     * fails, like on the ESP32.
      *
-     * There is no TLS at all, therefore there is nothing to configure.
-     *
-     * @param[in] rootCA    Certificate in PEM format.
+     * @param[in] rootCA    Certificate in PEM format. It is copied.
      */
-    void setCACert(const char* rootCA)
-    {
-        (void)rootCA;
-    }
+    void setCACert(const char* rootCA);
 
     /**
      * Set the client certificate.
      *
-     * There is no TLS at all, therefore there is nothing to configure.
-     *
-     * @param[in] clientCa  Certificate in PEM format.
+     * @param[in] clientCa  Certificate in PEM format. It is copied.
      */
-    void setCertificate(const char* clientCa)
-    {
-        (void)clientCa;
-    }
+    void setCertificate(const char* clientCa);
 
     /**
      * Set the private key of the client certificate.
      *
-     * There is no TLS at all, therefore there is nothing to configure.
-     *
-     * @param[in] privateKey    Private key in PEM format.
+     * @param[in] privateKey    Private key in PEM format. It is copied.
      */
-    void setPrivateKey(const char* privateKey)
-    {
-        (void)privateKey;
-    }
+    void setPrivateKey(const char* privateKey);
 
 private:
 
+    /** Default max. time to wait for the TLS handshake in ms. */
+    static const uint32_t DEFAULT_HANDSHAKE_TIMEOUT = 120000U;
+
+    TlsState*             m_tls;              /**< The TLS objects, nullptr if not connected. */
+    uint32_t              m_handshakeTimeout; /**< Max. time to wait for the TLS handshake in ms. */
+    bool                  m_isInsecure;       /**< Don't verify the server certificate. */
+    std::string           m_caCert;           /**< Certificate authority in PEM format. */
+    std::string           m_clientCert;       /**< Client certificate in PEM format. */
+    std::string           m_clientKey;        /**< Client private key in PEM format. */
+
     WiFiClientSecure(const WiFiClientSecure& client);
     WiFiClientSecure& operator=(const WiFiClientSecure& client);
+
+    /**
+     * Setup the TLS objects and perform the handshake on the connected socket.
+     *
+     * @param[in] host  Host name, used as server name indication.
+     * @param[in] port  Port of the host, used for logging.
+     *
+     * @return If successful, it will return true otherwise false.
+     */
+    bool handshake(const char* host, uint16_t port);
+
+    /**
+     * Release the TLS objects.
+     */
+    void release();
+
+    /**
+     * Read one byte without waiting. A byte is kept in m_peeked.
+     */
+    void probe();
 };
 
 /******************************************************************************
