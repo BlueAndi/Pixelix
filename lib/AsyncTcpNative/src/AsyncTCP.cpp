@@ -868,6 +868,10 @@ void AsyncServer::end()
     {
         AsyncTcpLoop::getInstance().unregisterServer(this);
 
+        /* Without the shutdown the port stays in use on Linux while the event
+         * loop is in select(), so a begin() right after end() fails to bind.
+         */
+        SocketCompat::shutdownSocket(static_cast<SocketCompat::Socket>(m_socket));
         SocketCompat::closeSocket(static_cast<SocketCompat::Socket>(m_socket));
         m_socket = -1;
     }

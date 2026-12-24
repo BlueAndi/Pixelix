@@ -161,6 +161,27 @@ static inline void closeSocket(Socket sock)
 }
 
 /**
+ * Shut down both directions of the given socket, without closing it.
+ *
+ * On Linux a listening socket, which another thread still watches with
+ * select(), keeps listening after close() until that select() returns.
+ * A shutdown stops listening at once and wakes up the select().
+ *
+ * @param[in] sock  The socket.
+ */
+static inline void shutdownSocket(Socket sock)
+{
+    if (INVALID_SOCKET_HANDLE != sock)
+    {
+#ifdef _WIN32
+        (void)shutdown(sock, SD_BOTH);
+#else  /* _WIN32 */
+        (void)shutdown(sock, SHUT_RDWR);
+#endif /* _WIN32 */
+    }
+}
+
+/**
  * Set the given socket to non-blocking mode.
  *
  * @param[in] sock  The socket.
