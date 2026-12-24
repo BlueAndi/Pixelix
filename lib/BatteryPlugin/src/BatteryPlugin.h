@@ -84,16 +84,6 @@ public:
     }
 
     /**
-     * Enumeration to choose the page to be displayed.
-     */
-    enum PageDisplay
-    {
-        TEMPERATURE = 0, /**< Display Temperature in degree Celsius. */
-        HUMIDITY,        /**< Display humidity in %. */
-        PAGE_MAX         /**< Number of pages, use for simple switch (by using a PAGE_MAX as modulo operator) */
-    };
-
-    /**
      * Destroys the plugin.
      */
     ~BatteryPlugin()

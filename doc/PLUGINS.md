@@ -93,7 +93,12 @@ Dedicated plugins are plugins which only serves one single purpose thy are only 
 
 ### BatteryPlugin
 
-This plugin displays the battery symbol with state of charge bar.
+This plugin displays a battery symbol with a state of charge bar and the state of charge in percent. It uses the first sensor which provides the state of charge.
+
+* The bar and the text change their color from red (0 %) over yellow (50 %) to green (100 %).
+* The battery symbol is shown horizontal. If the display offers more height than width for the symbol, e.g. 52x16, it is shown vertical.
+* A critical state of charge (10 % or less) is signaled by a blinking red border.
+* If no battery sensor is available, a gray battery symbol with `--%` is shown.
 
 ### ChicagoBusTrackerPlugin
 

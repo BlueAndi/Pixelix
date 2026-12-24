@@ -115,7 +115,16 @@ void BatteryPlugin::update(YAGfx& gfx)
 {
     MutexGuard<MutexRecursive> guard(m_mutex);
 
-    m_view.setStateOfCharge(m_stateOfCharge);
+    if (nullptr == m_socSensorCh)
+    {
+        m_view.setStateOfChargeUnknown();
+    }
+    else
+    {
+        /* Limit before narrowing to avoid a wrap-around. */
+        m_view.setStateOfCharge(static_cast<uint8_t>((100U < m_stateOfCharge) ? 100U : m_stateOfCharge));
+    }
+
     m_view.update(gfx);
 }
 

@@ -43,16 +43,12 @@
 /******************************************************************************
  * Includes
  *****************************************************************************/
-#include <CanvasViewBase.hpp>
+#include <CanvasTextViewBase.hpp>
+#include <SimpleTimer.hpp>
 
 /******************************************************************************
  * Macros
  *****************************************************************************/
-
-/**
- * Divide and round at compile time.
- */
-#define DIVIDE_AND_ROUND(_dividend, _divisor) (((_dividend) + (_divisor) / 2U) / (_divisor))
 
 /******************************************************************************
  * Types and Classes
@@ -64,8 +60,13 @@ namespace _BatteryPlugin
 
 /**
  * BatteryPlugin view.
+ *
+ * It shows a battery symbol in the canvas and the state of charge in percent
+ * as text. The battery symbol is drawn horizontal with the pole on the right
+ * side, except the canvas is higher than wide. Then it is drawn vertical with
+ * the pole on the top.
  */
-class View : public CanvasViewBase
+class View : public CanvasTextViewBase
 {
 public:
 
@@ -73,8 +74,12 @@ public:
      * Construct the view.
      */
     View() :
-        CanvasViewBase(),
-        m_stateOfCharge(0U)
+        CanvasTextViewBase(),
+        m_isAvailable(false),
+        m_stateOfCharge(0U),
+        m_isBlinkOn(true),
+        m_isDirty(true),
+        m_blinkTimer()
     {
     }
 
@@ -93,21 +98,8 @@ public:
      */
     void init(uint16_t width, uint16_t height) final
     {
-        CanvasViewBase::init(width, height);
-
-        /* Draw battery symbol body. */
-        m_canvasWidget.drawRectangle(
-            SPACE_LEFT_AND_RIGHT + BATTERY_POLE_WIDTH,
-            SPACE_TOP_AND_BOTTOM,
-            BATTERY_WIDTH,
-            BATTERY_HEIGHT,
-            ColorDef::WHITE);
-        m_canvasWidget.fillRect(
-            SPACE_LEFT_AND_RIGHT,
-            SPACE_TOP_AND_BOTTOM + 2U * BATTERY_BORDER,
-            BATTERY_POLE_WIDTH,
-            BATTERY_POLE_HEIGHT,
-            ColorDef::WHITE);
+        CanvasTextViewBase::init(width, height);
+        m_isDirty = true;
     }
 
     /**
@@ -115,103 +107,215 @@ public:
      *
      * @param[in] gfx   Graphic functionality to draw on the underlying canvas.
      */
-    void update(YAGfx& gfx) final
-    {
-        CanvasViewBase::update(gfx);
-        drawStateOfCharge(gfx);
-    }
+    void update(YAGfx& gfx) final;
 
     /**
      * Set the state-of-charge in percent.
+     * Values greater than 100 % are limited to 100 %.
      *
-     * @param[in] soc   State-of-charge in percent
+     * @param[in] soc   State-of-charge in percent [0; 100]
      */
-    void setStateOfCharge(uint8_t soc)
-    {
-        m_stateOfCharge = soc;
-    }
+    void setStateOfCharge(uint8_t soc);
+
+    /**
+     * Set the state-of-charge unknown, e.g. because no battery sensor is
+     * available.
+     */
+    void setStateOfChargeUnknown();
 
 private:
 
     /**
-     * Bitmap width in pixels.
+     * Is the battery symbol drawn vertical?
      */
-    static const uint16_t BATTERY_SYMBOL_WIDTH  = CONFIG_LED_MATRIX_WIDTH;
+    static const bool IS_VERTICAL        = CANVAS_HEIGHT > CANVAS_WIDTH;
 
     /**
-     * Bitmap height in pixels.
+     * Canvas size in pixel along the battery axis (body to pole).
      */
-    static const uint16_t BATTERY_SYMBOL_HEIGHT = CONFIG_LED_MATRIX_HEIGHT;
+    static const uint16_t CANVAS_LENGTH  = (true == IS_VERTICAL) ? CANVAS_HEIGHT : CANVAS_WIDTH;
 
     /**
-     * Space left and right to the border in pixel.
-     * It shall be 12.5 % of the widget width.
+     * Canvas size in pixel across the battery axis.
      */
-    static const uint16_t SPACE_LEFT_AND_RIGHT  = DIVIDE_AND_ROUND(BATTERY_SYMBOL_WIDTH, 8U);
+    static const uint16_t CANVAS_CROSS   = (true == IS_VERTICAL) ? CANVAS_WIDTH : CANVAS_HEIGHT;
 
     /**
-     * Space top and bottom to the border in pixel.
-     * It shall be 12.5 % of the widget width.
+     * Free space in pixel along the battery axis.
+     * It shall be about 8 % of the canvas, at least 1 pixel.
      */
-    static const uint16_t SPACE_TOP_AND_BOTTOM  = DIVIDE_AND_ROUND(BATTERY_SYMBOL_HEIGHT, 8U);
+    static const uint16_t MARGIN_LENGTH  = (12U > CANVAS_LENGTH) ? 1U : (CANVAS_LENGTH / 12U);
 
     /**
-     * Battery border in pixel.
+     * Battery pole length in pixel.
+     * It shall be about 8 % of the canvas, at least 1 pixel.
      */
-    static const uint16_t BATTERY_BORDER        = 1U;
+    static const uint16_t POLE_LENGTH    = (12U > CANVAS_LENGTH) ? 1U : (CANVAS_LENGTH / 12U);
+
+    /**
+     * Battery body length in pixel.
+     */
+    static const uint16_t BODY_LENGTH    = CANVAS_LENGTH - MARGIN_LENGTH - POLE_LENGTH;
+
+    /**
+     * Battery body size across the axis in pixel.
+     * It is limited to 60 % of the body length to keep the battery shape.
+     */
+    static const uint16_t BODY_CROSS_MAX = (BODY_LENGTH * 6U) / 10U;
+
+    /**
+     * Battery body size across the axis in pixel.
+     */
+    static const uint16_t BODY_CROSS     = ((CANVAS_CROSS - 2U) < BODY_CROSS_MAX) ? (CANVAS_CROSS - 2U) : BODY_CROSS_MAX;
+
+    /**
+     * Battery pole size across the axis in pixel, a third of the body.
+     */
+    static const uint16_t POLE_CROSS_RAW = (BODY_CROSS + 1U) / 3U;
+
+    /**
+     * Battery pole size across the axis in pixel.
+     * It has the same parity as the body to be centered exactly.
+     */
+    static const uint16_t POLE_CROSS     = ((POLE_CROSS_RAW % 2U) == (BODY_CROSS % 2U)) ? POLE_CROSS_RAW : (POLE_CROSS_RAW + 1U);
+
+    /**
+     * Battery border thickness in pixel.
+     */
+    static const uint16_t BORDER         = (16U > BODY_CROSS) ? 1U : 2U;
+
+    /**
+     * Gap in pixel between border and state of charge bar.
+     */
+    static const uint16_t BAR_GAP        = (1U == BORDER) ? 0U : 1U;
+
+    /**
+     * Battery body x-coordinate in pixel.
+     */
+    static const int16_t BODY_X          = (true == IS_VERTICAL) ? ((CANVAS_WIDTH - BODY_CROSS) / 2U) : (MARGIN_LENGTH / 2U);
+
+    /**
+     * Battery body y-coordinate in pixel.
+     */
+    static const int16_t BODY_Y          = (true == IS_VERTICAL) ? ((MARGIN_LENGTH / 2U) + POLE_LENGTH) : ((CANVAS_HEIGHT - BODY_CROSS) / 2U);
+
+    /**
+     * Battery body width in pixel.
+     */
+    static const uint16_t BODY_WIDTH     = (true == IS_VERTICAL) ? BODY_CROSS : BODY_LENGTH;
+
+    /**
+     * Battery body height in pixel.
+     */
+    static const uint16_t BODY_HEIGHT    = (true == IS_VERTICAL) ? BODY_LENGTH : BODY_CROSS;
+
+    /**
+     * Battery pole x-coordinate in pixel.
+     */
+    static const int16_t POLE_X          = (true == IS_VERTICAL) ? ((CANVAS_WIDTH - POLE_CROSS) / 2U) : (BODY_X + BODY_LENGTH);
+
+    /**
+     * Battery pole y-coordinate in pixel.
+     */
+    static const int16_t POLE_Y          = (true == IS_VERTICAL) ? (MARGIN_LENGTH / 2U) : ((CANVAS_HEIGHT - POLE_CROSS) / 2U);
 
     /**
      * Battery pole width in pixel.
-     * It shall be 5 % of the widget width.
      */
-    static const uint16_t BATTERY_POLE_WIDTH    = DIVIDE_AND_ROUND(BATTERY_SYMBOL_WIDTH, 20U);
+    static const uint16_t POLE_WIDTH     = (true == IS_VERTICAL) ? POLE_CROSS : POLE_LENGTH;
 
     /**
      * Battery pole height in pixel.
      */
-    static const uint16_t BATTERY_POLE_HEIGHT   = BATTERY_SYMBOL_HEIGHT - 2U * (SPACE_TOP_AND_BOTTOM + 2U * BATTERY_BORDER);
+    static const uint16_t POLE_HEIGHT    = (true == IS_VERTICAL) ? POLE_LENGTH : POLE_CROSS;
 
     /**
-     * Battery width in pixel.
+     * State of charge bar inset from the body in pixel.
      */
-    static const uint16_t BATTERY_WIDTH         = BATTERY_SYMBOL_WIDTH - 2U * SPACE_LEFT_AND_RIGHT - BATTERY_POLE_WIDTH;
+    static const uint16_t BAR_INSET      = BORDER + BAR_GAP;
 
     /**
-     * Battery height in pixel.
+     * State of charge bar x-coordinate in pixel.
      */
-    static const uint16_t BATTERY_HEIGHT        = BATTERY_SYMBOL_HEIGHT - 2U * SPACE_TOP_AND_BOTTOM;
+    static const int16_t BAR_X           = BODY_X + BAR_INSET;
 
     /**
-     * State of capacity bar x-coordinate in pixel.
+     * State of charge bar y-coordinate in pixel.
      */
-    static const int16_t SOC_BAR_X              = SPACE_LEFT_AND_RIGHT + BATTERY_POLE_WIDTH + BATTERY_BORDER;
+    static const int16_t BAR_Y           = BODY_Y + BAR_INSET;
 
     /**
-     * State of capacity bar y-coordinate in pixel.
+     * State of charge bar width in pixel.
      */
-    static const int16_t SOC_BAR_Y              = SPACE_TOP_AND_BOTTOM + BATTERY_BORDER;
+    static const uint16_t BAR_WIDTH      = BODY_WIDTH - 2U * BAR_INSET;
 
     /**
-     * State of capacity bar width in pixel.
+     * State of charge bar height in pixel.
      */
-    static const uint16_t SOC_BAR_WIDTH         = BATTERY_WIDTH - 2U * BATTERY_BORDER;
+    static const uint16_t BAR_HEIGHT     = BODY_HEIGHT - 2U * BAR_INSET;
 
     /**
-     * State of capacity bar height in pixel.
+     * State of charge bar length along the battery axis in pixel, at 100 %.
      */
-    static const uint16_t SOC_BAR_HEIGHT        = BATTERY_HEIGHT - 2U * BATTERY_BORDER;
+    static const uint16_t BAR_LENGTH     = (true == IS_VERTICAL) ? BAR_HEIGHT : BAR_WIDTH;
 
+    /**
+     * Max. state of charge in %.
+     */
+    static const uint8_t SOC_MAX         = 100U;
+
+    /**
+     * Up to this state of charge in % the battery is critical and its border blinks.
+     */
+    static const uint8_t SOC_CRITICAL    = 10U;
+
+    /**
+     * Blink period half in ms (on or off phase).
+     */
+    static const uint32_t BLINK_PERIOD   = 500U;
+
+    bool                  m_isAvailable;   /**< Is the state of charge available? */
     uint8_t               m_stateOfCharge; /**< Battery state of charge in %. */
+    bool                  m_isBlinkOn;     /**< Blink phase: true for on, false for off. */
+    bool                  m_isDirty;       /**< Shall the canvas and text be drawn again? */
+    SimpleTimer           m_blinkTimer;    /**< Timer used for blinking in critical state. */
 
     View(const View& other);
     View& operator=(const View& other);
 
     /**
-     * Draw the state of charge on the display.
-     *
-     * @param[in] gfx   Display graphics interface
+     * Handle the blink phase in critical state.
      */
-    void drawStateOfCharge(YAGfx& gfx) const;
+    void handleBlink();
+
+    /**
+     * Draw the battery symbol into the canvas and set the text.
+     */
+    void draw();
+
+    /**
+     * Draw the battery body border and the pole.
+     *
+     * @param[in] color Border and pole color
+     */
+    void drawBorder(const Color& color);
+
+    /**
+     * Draw the state of charge bar.
+     *
+     * @param[in] color Bar color
+     */
+    void drawBar(const Color& color);
+
+    /**
+     * Get the color of the state of charge. It changes from red (0 %) over
+     * yellow (50 %) to green (100 %).
+     *
+     * @param[in] soc   State of charge in percent [0; 100]
+     *
+     * @return Color
+     */
+    static Color getSocColor(uint8_t soc);
 };
 
 } // namespace _BatteryPlugin
