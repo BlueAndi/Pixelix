@@ -21,6 +21,8 @@
     }, {
         "name": "HalInterface"
     }, {
+        "name": "MbedTls"
+    }, {
         "name": "TopicHandlerService"
     }],
     "frameworks": "*",
