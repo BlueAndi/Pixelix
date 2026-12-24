@@ -191,10 +191,10 @@ uint8_t WiFiClientSecure::connected()
 {
     uint8_t isConnected = 0U;
 
-    /* The isHandshaken checks in connected(), available(), read(), write() and probe() are only a
-     * mitigation against the use of a session by another task, while the handshake is still in
-     * progress (MqttService changes the settings from the web server task). It is not a fix, the
-     * callers must serialize the access to a client.
+    /* The isHandshaken checks in connected(), available(), read(), write() and probe() are a
+     * defense in depth against the use of a session by another task, while the handshake is
+     * still in progress. The callers must serialize the access to a client, e.g. the MqttService
+     * applies changed settings in its own process() cycle and never from the task, which sets them.
      */
     if ((nullptr != m_tls) &&
         (true == m_tls->isHandshaken))

@@ -189,6 +189,7 @@ private:
     String               m_deviceId;                          /**< Device id. */
     MqttSetting          m_settings[MAX_MQTT_COUNT];          /**< MQTT settings. */
     bool                 m_hasSettingsChanged;                /**< Has any MQTT setting changed since last request? */
+    bool                 m_isReconnectRequested;              /**< Shall the broker connections be set up again with the changed settings? Protected by m_mutex. */
     MqttBrokerConnection m_brokerConnections[MAX_MQTT_COUNT]; /**< MQTT broker connections. */
     bool                 m_isSettingsTopicRegistered;         /**< Is settings topic registered? */
     bool                 m_isRunning;                         /**< Is service running? */
@@ -202,6 +203,7 @@ private:
         m_deviceId(),
         m_settings(),
         m_hasSettingsChanged(true),
+        m_isReconnectRequested(false),
         m_brokerConnections(),
         m_isSettingsTopicRegistered(false),
         m_isRunning(false)
@@ -259,7 +261,9 @@ private:
     bool hasTopicChanged(const String& topic);
 
     /**
-     * Set MQTT settings.
+     * Set MQTT settings. It may be called from any task, e.g. the web server
+     * or the MQTT receive callback. It never touches the broker connections,
+     * they are set up again with the changed settings in the next process() cycle.
      *
      * @param[in] topic The topic name.
      * @param[in] value The JSON value.
@@ -269,7 +273,16 @@ private:
     bool setTopic(const String& topic, const JsonObjectConst& value);
 
     /**
-     * Connect all MQTT broker connections.
+     * Take a pending reconnect request, which the settings topic raised.
+     * The request is cleared.
+     *
+     * @return If a reconnect was requested, it will return true otherwise false.
+     */
+    bool takeReconnectRequest();
+
+    /**
+     * Connect all MQTT broker connections with the current settings.
+     * It does not block, the connection establishment takes place in process().
      */
     void connectAllBrokers();
 
