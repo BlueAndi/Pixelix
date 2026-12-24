@@ -207,21 +207,41 @@ void PixelMcu::run()
 
 bool PixelMcu::pollBattery(bool isQueryError)
 {
-    uint8_t stateOfCharge = 0U;
-    bool    isReceived    = false;
+    uint8_t  stateOfCharge = 0U;
+    uint16_t rawVoltage    = 0U;
+    bool     isReceived    = false;
+    bool     isChanged     = false;
 
     {
         std::lock_guard<std::mutex> lock(m_sessionMutex);
 
-        isReceived = m_mcuSession.queryBattery(stateOfCharge);
+        isReceived = m_mcuSession.queryBattery(stateOfCharge, rawVoltage);
     }
 
     if (true == isReceived)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
 
+        isChanged          = (false == m_hasStateOfCharge) || (stateOfCharge != m_stateOfCharge);
         m_stateOfCharge    = stateOfCharge;
         m_hasStateOfCharge = true;
+    }
+
+    if (true == isReceived)
+    {
+        /* The raw voltage helps to judge the state of charge reported by the MCU.
+         * The scale to mV is taken from another implementation and not verified.
+         */
+        const uint32_t voltageMilliVolt = (static_cast<uint32_t>(rawVoltage) * RAW_VOLTAGE_TO_MV_NUM + (RAW_VOLTAGE_TO_MV_DEN / 2U)) / RAW_VOLTAGE_TO_MV_DEN;
+
+        if (true == isChanged)
+        {
+            LOG_INFO("Battery: %u %%, raw voltage %u (approx. %u mV).", stateOfCharge, rawVoltage, voltageMilliVolt);
+        }
+        else
+        {
+            LOG_DEBUG("Battery: %u %%, raw voltage %u (approx. %u mV).", stateOfCharge, rawVoltage, voltageMilliVolt);
+        }
     }
 
     /* Log only the changes, to avoid flooding the log. */

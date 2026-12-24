@@ -159,7 +159,7 @@ static const uint8_t BATTERY_QUERY[]         = { 0xFFU, 0x55U, 0x03U, 0x00U, 0x0
  */
 static const uint8_t BATTERY_REPLY[]         = { 0xFFU, 0x55U, 0x03U, 0x03U, 0x4BU, 0x0CU, 0x1CU, 0x01U, 0xCDU };
 
-/** Battery reply with an invalid state of charge of 101 %. */
+/** Battery reply with a state of charge of 101 %, raw voltage 0x0C1C. */
 static const uint8_t BATTERY_REPLY_SOC_101[] = { 0xFFU, 0x55U, 0x03U, 0x03U, 0x65U, 0x0CU, 0x1CU, 0x01U, 0xE7U };
 
 /** Battery reply with the state of charge only, the raw voltage is missing. */
@@ -400,12 +400,14 @@ static void testSessionQueryBatterySuccess()
     FakePort   port;
     McuSession session(port, port);
     uint8_t    stateOfCharge = 0U;
+    uint16_t   rawVoltage    = 0U;
 
     port.script(UNSOLICITED, sizeof(UNSOLICITED));
     port.script(BATTERY_REPLY, sizeof(BATTERY_REPLY));
 
-    TEST_ASSERT_TRUE(session.queryBattery(stateOfCharge));
+    TEST_ASSERT_TRUE(session.queryBattery(stateOfCharge, rawVoltage));
     TEST_ASSERT_EQUAL_UINT8(75U, stateOfCharge);
+    TEST_ASSERT_EQUAL_UINT16(0x0C1CU, rawVoltage);
     TEST_ASSERT_EQUAL_UINT32(1U, port.writeCnt);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(BATTERY_QUERY, port.lastTx, sizeof(BATTERY_QUERY));
 }
@@ -416,9 +418,11 @@ static void testSessionQueryBatteryTimeout()
     FakePort   port;
     McuSession session(port, port);
     uint8_t    stateOfCharge = 42U;
+    uint16_t   rawVoltage    = 4242U;
 
-    TEST_ASSERT_FALSE(session.queryBattery(stateOfCharge));
+    TEST_ASSERT_FALSE(session.queryBattery(stateOfCharge, rawVoltage));
     TEST_ASSERT_EQUAL_UINT8(42U, stateOfCharge);
+    TEST_ASSERT_EQUAL_UINT16(4242U, rawVoltage);
     TEST_ASSERT_EQUAL_UINT32(1U, port.writeCnt);
     TEST_ASSERT_EQUAL_UINT32(McuSession::REPLY_TIMEOUT_MS, port.now);
 }
@@ -429,24 +433,28 @@ static void testSessionQueryBatteryIgnoresOtherReply()
     FakePort   port;
     McuSession session(port, port);
     uint8_t    stateOfCharge = 42U;
+    uint16_t   rawVoltage    = 4242U;
 
     port.script(VERSION_REPLY, sizeof(VERSION_REPLY));
 
-    TEST_ASSERT_FALSE(session.queryBattery(stateOfCharge));
+    TEST_ASSERT_FALSE(session.queryBattery(stateOfCharge, rawVoltage));
     TEST_ASSERT_EQUAL_UINT8(42U, stateOfCharge);
+    TEST_ASSERT_EQUAL_UINT16(4242U, rawVoltage);
 }
 
-/** A state of charge above 100 % is rejected. */
-static void testSessionQueryBatteryRejectsInvalidSoc()
+/** A state of charge above 100 % is limited to 100 %, not rejected. */
+static void testSessionQueryBatteryLimitsSoc()
 {
     FakePort   port;
     McuSession session(port, port);
     uint8_t    stateOfCharge = 42U;
+    uint16_t   rawVoltage    = 0U;
 
     port.script(BATTERY_REPLY_SOC_101, sizeof(BATTERY_REPLY_SOC_101));
 
-    TEST_ASSERT_FALSE(session.queryBattery(stateOfCharge));
-    TEST_ASSERT_EQUAL_UINT8(42U, stateOfCharge);
+    TEST_ASSERT_TRUE(session.queryBattery(stateOfCharge, rawVoltage));
+    TEST_ASSERT_EQUAL_UINT8(McuSession::SOC_MAX, stateOfCharge);
+    TEST_ASSERT_EQUAL_UINT16(0x0C1CU, rawVoltage);
 }
 
 /** A reply with an unexpected length is rejected. */
@@ -455,11 +463,13 @@ static void testSessionQueryBatteryRejectsShortReply()
     FakePort   port;
     McuSession session(port, port);
     uint8_t    stateOfCharge = 42U;
+    uint16_t   rawVoltage    = 4242U;
 
     port.script(BATTERY_REPLY_SHORT, sizeof(BATTERY_REPLY_SHORT));
 
-    TEST_ASSERT_FALSE(session.queryBattery(stateOfCharge));
+    TEST_ASSERT_FALSE(session.queryBattery(stateOfCharge, rawVoltage));
     TEST_ASSERT_EQUAL_UINT8(42U, stateOfCharge);
+    TEST_ASSERT_EQUAL_UINT16(4242U, rawVoltage);
 }
 
 /**
@@ -495,7 +505,7 @@ int main(int argc, char** argv)
     RUN_TEST(testSessionQueryBatterySuccess);
     RUN_TEST(testSessionQueryBatteryTimeout);
     RUN_TEST(testSessionQueryBatteryIgnoresOtherReply);
-    RUN_TEST(testSessionQueryBatteryRejectsInvalidSoc);
+    RUN_TEST(testSessionQueryBatteryLimitsSoc);
     RUN_TEST(testSessionQueryBatteryRejectsShortReply);
 
     return UNITY_END();

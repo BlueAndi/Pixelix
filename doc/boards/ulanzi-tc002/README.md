@@ -133,7 +133,7 @@ The pixel MCU measures the battery. The battery plugin shows its state of charge
 
 - **Measured:** MCU firmware V1.0.17 answers the query, the REST API reported 72 % (`/rest/api/v1/sensors/3/soc`) and the battery plugin showed it on the 52x16 panel. No frame transmission error was logged while the battery was polled.
 
-- **Query:** `queryBatteryPower` (`03`) on `/dev/ttyS1`, see the command table below. The reply payload is 3 bytes: the state of charge in %, then the 16-bit big endian raw voltage. Pixelix uses the state of charge only; a reply with another length or a value above 100 % is rejected (`lib/Tc002Core/src/McuSession.*`).
+- **Query:** `queryBatteryPower` (`03`) on `/dev/ttyS1`, see the command table below. The reply payload is 3 bytes: the state of charge in %, then the 16-bit big endian raw voltage. Pixelix shows the state of charge; a reply with another length is rejected, a value above 100 % is limited to 100 % (`lib/Tc002Core/src/McuSession.*`). A changed state of charge is logged on info level together with the raw voltage and the voltage in mV (scaled by 1.3235294, not verified), every reply on debug level (`lib/HalTc002/src/PixelMcu.cpp`).
 - **Serial port:** `lib/HalTc002/src/PixelMcu.*` is the only user of the serial port. It initializes the MCU for the display driver and polls the battery every 30 s in an own thread, because a request blocks up to 500 ms without a reply. The sensor (`SensorMcuBattery`) returns the last received value and never blocks; until the first reply it is 0 %.
 - **Open:** how the state of charge follows charging and discharging over a longer time. If the percent value turns out to be unusable, the raw voltage (one implementation scales it by 1.3235294 to mV) is the fallback.
 

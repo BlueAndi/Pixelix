@@ -94,7 +94,7 @@ bool McuSession::begin()
     return isSuccessful;
 }
 
-bool McuSession::queryBattery(uint8_t& stateOfCharge)
+bool McuSession::queryBattery(uint8_t& stateOfCharge, uint16_t& rawVoltage)
 {
     bool           isSuccessful = false;
     uint8_t        request[McuProtocol::FRAME_OVERHEAD];
@@ -113,14 +113,18 @@ bool McuSession::queryBattery(uint8_t& stateOfCharge)
     {
         /* No reply. */
     }
-    else if ((McuProtocol::BATTERY_REPLY_LEN != parser.getPayloadLen()) || (SOC_MAX < parser.getPayload()[0U]))
+    else if (McuProtocol::BATTERY_REPLY_LEN != parser.getPayloadLen())
     {
         /* Unexpected reply, rejected. */
     }
     else
     {
-        stateOfCharge = parser.getPayload()[0U];
-        isSuccessful  = true;
+        const uint8_t* payload = parser.getPayload();
+
+        /* A state of charge above 100 % is limited, not rejected, so the shown value doesn't get stale. */
+        stateOfCharge          = (SOC_MAX < payload[0U]) ? SOC_MAX : payload[0U];
+        rawVoltage             = static_cast<uint16_t>((static_cast<uint16_t>(payload[1U]) << 8U) | static_cast<uint16_t>(payload[2U]));
+        isSuccessful           = true;
     }
 
     return isSuccessful;

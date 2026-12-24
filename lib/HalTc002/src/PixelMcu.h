@@ -73,6 +73,12 @@ public:
     /** Battery poll period in ms. */
     static constexpr uint32_t BATTERY_POLL_PERIOD_MS = 30000U;
 
+    /** Numerator of the raw voltage to mV scale (45 / 34 = 1.3235294). */
+    static constexpr uint32_t RAW_VOLTAGE_TO_MV_NUM  = 45U;
+
+    /** Denominator of the raw voltage to mV scale (45 / 34 = 1.3235294). */
+    static constexpr uint32_t RAW_VOLTAGE_TO_MV_DEN  = 34U;
+
     /**
      * Constructs the pixel MCU. No device is accessed yet.
      */
@@ -137,7 +143,8 @@ private:
     void run();
 
     /**
-     * Query the battery state of charge and store it.
+     * Query the battery state of charge and store it. A changed state of charge
+     * is logged together with the raw voltage, every reply on debug level.
      *
      * @param[in] isQueryError  Did the previous query fail? Used to log only changes.
      *

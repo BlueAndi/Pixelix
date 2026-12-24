@@ -108,14 +108,15 @@ public:
 
     /**
      * Query the battery state of charge once. Blocks up to REPLY_TIMEOUT_MS.
-     * A reply with an unexpected length or a state of charge above SOC_MAX
-     * is rejected.
+     * A reply with an unexpected length is rejected. A state of charge above
+     * SOC_MAX is limited to SOC_MAX.
      *
      * @param[out] stateOfCharge    State of charge in % [0; 100], only written on success.
+     * @param[out] rawVoltage       Raw battery voltage as reported by the MCU, only written on success.
      *
      * @return If a valid battery reply was received, it returns true otherwise false.
      */
-    bool queryBattery(uint8_t& stateOfCharge);
+    bool queryBattery(uint8_t& stateOfCharge, uint16_t& rawVoltage);
 
 private:
 
