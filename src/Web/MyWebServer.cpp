@@ -46,6 +46,10 @@
 #include <HttpStatus.h>
 #include <HttpsRedirect.h>
 
+#if (0 != CONFIG_WEB_HTTPS)
+#include <HttpsDecision.hpp>
+#endif /* (0 != CONFIG_WEB_HTTPS) */
+
 /******************************************************************************
  * Compiler Switches
  *****************************************************************************/
@@ -93,8 +97,16 @@ static AsyncWebServer gHttpServer(WebConfig::WEBSERVER_PORT);
 static AsyncWebServer gHttpsServer(WebConfig::WEBSERVER_HTTPS_PORT);
 
 /**
- * Are the web pages served over HTTPS? Decided once by init(), because the web
- * pages are registered on the server, which serves them.
+ * Which server serves the web pages and the REST API? Decided once by
+ * prepare(), before the first handler (e.g. a REST topic of a service) is
+ * registered, because every handler is registered on the server, which serves
+ * it. It never changes afterwards.
+ */
+static HttpsDecision gHttpsDecision;
+
+/**
+ * Are the web pages served over HTTPS? Set by init(): the decision, except in
+ * captive portal mode, which serves plain HTTP only.
  */
 static bool gIsHttpsActive = false;
 
@@ -128,19 +140,44 @@ static const size_t MIN_FREE_BLOCK_FOR_REQUEST = 12U * 1024U;
  * External Functions
  *****************************************************************************/
 
+#if (0 != CONFIG_WEB_HTTPS)
+
+void MyWebServer::prepare()
+{
+    if (true == gHttpsDecision.isDecided())
+    {
+        /* A handler was registered before, the server can't change anymore. */
+        if (true == gHttpsDecision.isImplicit())
+        {
+            LOG_ERROR("Web server used before it was prepared, HTTPS disabled.");
+        }
+    }
+    /* The TLS credentials are required, before the first handler is registered. */
+    else if (false == gHttpsDecision.decide(WebTlsCredentials::ensure()))
+    {
+        LOG_ERROR("HTTPS disabled, no usable TLS credentials.");
+    }
+    else
+    {
+        LOG_INFO("Web pages and REST API are served over HTTPS.");
+    }
+}
+
+#endif /* (0 != CONFIG_WEB_HTTPS) */
+
 void MyWebServer::init(bool initCaptivePortal)
 {
+#if (0 != CONFIG_WEB_HTTPS)
+    /* Usually done already, before the services registered their handlers. */
+    prepare();
+#endif /* (0 != CONFIG_WEB_HTTPS) */
+
     if (false == initCaptivePortal)
     {
 #if (0 != CONFIG_WEB_HTTPS)
-        /* The TLS credentials are required, before the web pages are registered. */
-        gIsHttpsActive = WebTlsCredentials::ensure();
+        gIsHttpsActive = gHttpsDecision.isHttps();
 
-        if (false == gIsHttpsActive)
-        {
-            LOG_ERROR("HTTPS disabled, no usable TLS credentials.");
-        }
-        else
+        if (true == gIsHttpsActive)
         {
             /* The HTTP server only redirects to the HTTPS server. */
             gHttpServer.onNotFound(redirectToHttps);
@@ -164,7 +201,10 @@ void MyWebServer::init(bool initCaptivePortal)
     else
     {
 #if (0 != CONFIG_WEB_HTTPS)
-        /* Captive portal detection works over HTTP only. */
+        /* Captive portal detection works over HTTP only. The HTTPS server
+         * doesn't begin, therefore the handlers which were registered on it
+         * (e.g. REST topics of the services) are not available.
+         */
         gIsHttpsActive = false;
 #endif /* (0 != CONFIG_WEB_HTTPS) */
 
@@ -323,7 +363,8 @@ static AsyncWebServer& getPageServer()
     AsyncWebServer* server = &gHttpServer;
 
 #if (0 != CONFIG_WEB_HTTPS)
-    if (true == gIsHttpsActive)
+    /* The server never changes after the first use. */
+    if (true == gHttpsDecision.use())
     {
         server = &gHttpsServer;
     }

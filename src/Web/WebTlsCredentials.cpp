@@ -62,11 +62,12 @@
  * Prototypes
  *****************************************************************************/
 
-static bool areCredentialsUsable();
-static bool generate(const String& hostname);
-static bool writeFile(const char* path, const String& content, bool isPrivate);
-static bool install(const String& certPem, const String& keyPem);
-static void releaseBuffer(uint8_t* buffer, size_t size);
+static bool   areCredentialsUsable();
+static String readHostname();
+static bool   generate(const String& hostname);
+static bool   writeFile(const char* path, const String& content, bool isPrivate);
+static bool   install(const String& certPem, const String& keyPem);
+static void   releaseBuffer(uint8_t* buffer, size_t size);
 
 /******************************************************************************
  * Local Variables
@@ -103,7 +104,7 @@ bool WebTlsCredentials::ensure()
 
     if (false == isUsable)
     {
-        String hostname = SettingsService::getInstance().getHostname().getValueFromRam();
+        String hostname = readHostname();
 
         LOG_WARNING("No usable TLS credentials, generate a self-signed certificate.");
 
@@ -216,6 +217,31 @@ static bool areCredentialsUsable()
     releaseBuffer(keyBuffer, static_cast<size_t>(keySize));
 
     return isUsable;
+}
+
+/**
+ * Read the configured hostname from the persistent settings. The credentials
+ * are ensured before the services start, therefore the RAM mirror of the
+ * settings may still contain the default value.
+ *
+ * @return Hostname
+ */
+static String readHostname()
+{
+    SettingsService& settings = SettingsService::getInstance();
+    String           hostname;
+
+    if (true == settings.open(true))
+    {
+        hostname = settings.getHostname().getValue();
+        settings.close();
+    }
+    else
+    {
+        hostname = settings.getHostname().getValueFromRam();
+    }
+
+    return hostname;
 }
 
 /**

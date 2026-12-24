@@ -173,23 +173,32 @@ void InitState::entry(StateMachine& sm)
         errorId = ErrorState::ERROR_ID_BAD_FS;
         isError = true;
     }
-    /* Start all services */
-    else if (false == Services::startAll())
-    {
-        LOG_FATAL("Starting services failed.");
-        errorId = ErrorState::ERROR_ID_SERVICE;
-        isError = true;
-    }
     else
     {
-        /* Initialize clock driver */
-        initClockDrv();
+        /* Prepare the web server before any service starts, because the
+         * services and the sensors register their REST topics on it and the
+         * server, which serves them (HTTP or HTTPS), must not change afterwards.
+         */
+        MyWebServer::prepare();
 
-        /* Initialize sensors */
-        SensorDataProvider::getInstance().begin();
+        /* Start all services */
+        if (false == Services::startAll())
+        {
+            LOG_FATAL("Starting services failed.");
+            errorId = ErrorState::ERROR_ID_SERVICE;
+            isError = true;
+        }
+        else
+        {
+            /* Initialize clock driver */
+            initClockDrv();
 
-        /* Prepare everything for the plugins. */
-        PluginMgr::getInstance().begin();
+            /* Initialize sensors */
+            SensorDataProvider::getInstance().begin();
+
+            /* Prepare everything for the plugins. */
+            PluginMgr::getInstance().begin();
+        }
     }
 
     /* Continue only if there is no error yet. */
