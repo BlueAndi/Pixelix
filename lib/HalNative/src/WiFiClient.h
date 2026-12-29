@@ -86,7 +86,7 @@ public:
      *
      * @return If successful connected, it will return 1 otherwise 0.
      */
-    virtual int connect(const char* host, uint16_t port);
+    int connect(const char* host, uint16_t port) override;
 
     /**
      * Connect to the given host.
@@ -119,12 +119,12 @@ public:
      *
      * @return If connected, it will return 1 otherwise 0.
      */
-    virtual uint8_t connected();
+    uint8_t connected() override;
 
     /**
      * Close the connection.
      */
-    virtual void stop();
+    void stop() override;
 
     /**
      * Get the number of bytes, which can be read without blocking.
@@ -148,7 +148,7 @@ public:
      *
      * @return Number of read bytes or -1 in case of an error.
      */
-    virtual int read(uint8_t* buffer, size_t size);
+    int read(uint8_t* buffer, size_t size) override;
 
     /**
      * Get the next byte without removing it from the receive buffer.
