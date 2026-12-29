@@ -85,6 +85,7 @@ class FontConfig:
     output: str
     exclude: list[tuple[int, int]] = field(default_factory=list)
     alias: dict[int, int] = field(default_factory=dict)
+    override: dict[int, list[int]] = field(default_factory=dict)
 
 
 @dataclass
@@ -112,11 +113,12 @@ class BdfGlyph:
 
 @dataclass
 class BdfFont:
-    """A BDF font."""
+    """A BDF font, modified lists the code points whose bitmap was replaced by apply_overrides."""
 
     ascent: int
     descent: int
     glyphs: dict[int, BdfGlyph]
+    modified: list[int] = field(default_factory=list)
 
 
 ###############################################################################
@@ -173,6 +175,29 @@ def _parse_alias(aliases: dict[str, str]) -> dict[int, int]:
     return result
 
 
+def _parse_override(overrides: dict[str, list[str]]) -> dict[int, list[int]]:
+    """Parse the glyph override map of a font, e.g. {"0x34": ["A0", "A0", "E0", "20", "20"]}.
+
+    Args:
+        overrides: Code point as text to the bitmap rows as hexadecimal text, in the BDF BITMAP format.
+
+    Returns:
+        Code point to bitmap rows.
+
+    Raises:
+        ValueError: A code point or a row is not a hexadecimal number.
+    """
+    result: dict[int, list[int]] = {}
+
+    for key, rows in overrides.items():
+        try:
+            result[int(key, 16)] = [int(row, 16) for row in rows]
+        except ValueError as exc:
+            raise ValueError(f"Invalid override '{key}': {rows}, expected e.g. '0x34': ['A0', 'E0', '20'].") from exc
+
+    return result
+
+
 def load_config(path: Path) -> FontsConfig:
     """Load the font configuration.
 
@@ -183,7 +208,7 @@ def load_config(path: Path) -> FontsConfig:
         The configuration.
 
     Raises:
-        ValueError: The configuration contains an invalid exclude range or alias.
+        ValueError: The configuration contains an invalid exclude range, alias or override.
     """
     data = json.loads(path.read_text(encoding="utf-8"))
     sources: dict[str, SourceConfig] = {}
@@ -208,6 +233,7 @@ def load_config(path: Path) -> FontsConfig:
                 output=font["output"],
                 exclude=[_parse_exclude(item) for item in font.get("exclude", [])],
                 alias=_parse_alias(font.get("alias", {})),
+                override=_parse_override(font.get("override", {})),
             )
         )
 
@@ -281,6 +307,40 @@ def parse_bdf(path: Path) -> BdfFont:
                 font.glyphs[encoding] = glyph
 
     return font
+
+
+def apply_overrides(font: BdfFont, overrides: dict[int, list[int]]) -> BdfFont:
+    """Replace the bitmaps of glyphs, the bounding box and the advance of every glyph stay unchanged.
+
+    Args:
+        font: The BDF font, it is not modified.
+        overrides: Code point to bitmap rows, left aligned in whole bytes like BdfGlyph.rows.
+
+    Returns:
+        A copy of the font with the replaced bitmaps and their code points in modified.
+
+    Raises:
+        ValueError: A code point has no glyph, the number of rows differs from the glyph height or a row is wider than the glyph.
+    """
+    glyphs = dict(font.glyphs)
+
+    for codepoint, rows in overrides.items():
+        if codepoint not in glyphs:
+            raise ValueError(f"Override U+{codepoint:04X}: the font has no glyph to override.")
+
+        glyph = glyphs[codepoint]
+        row_bits = ((glyph.width + 7) // 8) * 8
+        width_mask = ((1 << glyph.width) - 1) << (row_bits - glyph.width)
+
+        if len(rows) != glyph.height:
+            raise ValueError(f"Override U+{codepoint:04X}: {len(rows)} rows, the glyph has {glyph.height}.")
+
+        if any((row & ~width_mask) != 0 for row in rows):
+            raise ValueError(f"Override U+{codepoint:04X}: a row is wider than the glyph width {glyph.width}.")
+
+        glyphs[codepoint] = dataclasses.replace(glyph, rows=list(rows))
+
+    return dataclasses.replace(font, glyphs=glyphs, modified=sorted(set(font.modified) | set(overrides)))
 
 
 def select_codepoints(font: BdfFont, excludes: list[tuple[int, int]]) -> list[int]:
@@ -416,17 +476,27 @@ def _check_byte_range(value: int, low: int, high: int, what: str, codepoint: int
         raise ValueError(f"U+{codepoint:04X}: {what} {value} is not in {low}..{high}.")
 
 
-def _license_block(name: str, source: SourceConfig) -> str:
+def _license_block(name: str, source: SourceConfig, modified: list[int]) -> str:
     """Create the license block of a generated header.
 
     Args:
         name: Font name.
         source: Upstream of the BDF file, including the verbatim text of its license.
+        modified: Sorted code points whose glyph bitmap differs from the BDF file.
 
     Returns:
-        The comment, which contains the attribution and the license text.
+        The comment, which contains the attribution, the modified glyphs and the license text.
     """
     license_lines = [f" * {line}".rstrip() for line in _comment_text(source.license_text.strip()).splitlines()]
+    modified_lines: list[str] = []
+
+    if len(modified) > 0:
+        modified_lines = [
+            " *",
+            " * Glyphs which differ from the BDF file:",
+            *[f" * - {_comment_text(_glyph_label(codepoint))}" for codepoint in modified],
+        ]
+
     lines = [
         f"/* {_comment_text(name)}: Unicode bitmap font, generated from a BDF file.",
         " *",
@@ -436,6 +506,7 @@ def _license_block(name: str, source: SourceConfig) -> str:
         f" * Commit:    {_comment_text(source.commit)}",
         f" * Copyright: {_comment_text(source.copyright)}",
         ' * The BDF files carry the comment "CC-BY".',
+        *modified_lines,
         " *",
         " * The license of the source, verbatim:",
         " *",
@@ -526,6 +597,7 @@ def render_header(
     Raises:
         ValueError: The bitmap is too large, a value does not fit, there is no fallback glyph or an alias is invalid.
     """
+
     if len(codepoints) > _MAX_GLYPHS:
         raise ValueError(f"{name}: {len(codepoints)} glyphs, maximum is {_MAX_GLYPHS}.")
 
@@ -549,7 +621,7 @@ def render_header(
     guard = f"{name.upper()}_H"
 
     lines = [
-        _license_block(name, source),
+        _license_block(name, source, [cp for cp in font.modified if cp in codepoints]),
         "/*******************************************************************************",
         "    DESCRIPTION",
         "*******************************************************************************/",
@@ -636,12 +708,12 @@ def generate_font(root: Path, config: FontsConfig, font_config: FontConfig) -> s
         Summary line with the sizes of the generated font.
 
     Raises:
-        ValueError: The font refers to an unknown source or can not be generated.
+        ValueError: The font refers to an unknown source, has an invalid override or can not be generated.
     """
     if font_config.source not in config.sources:
         raise ValueError(f"{font_config.name}: unknown source '{font_config.source}'.")
 
-    font = parse_bdf(root / font_config.bdf)
+    font = apply_overrides(parse_bdf(root / font_config.bdf), font_config.override)
     codepoints = select_codepoints(font, font_config.exclude)
     source = config.sources[font_config.source]
     source = dataclasses.replace(source, license_text=read_license(root, source))

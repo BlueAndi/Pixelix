@@ -31,6 +31,9 @@
       "source": "matrix-fonts",
       "bdf": "bdf/matrix-fonts/MatrixLight6.bdf",
       "output": "src/MatrixLight6.h",
+      "override": {
+        "0x34": ["A0", "A0", "E0", "20", "20"]
+      },
       "exclude": [
         "0x1100-0x11FF",
         "0x3000-0x9FFF",

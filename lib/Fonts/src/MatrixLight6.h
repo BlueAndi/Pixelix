@@ -7,6 +7,9 @@
  * Copyright: Copyright (c) 2026 Trip5
  * The BDF files carry the comment "CC-BY".
  *
+ * Glyphs which differ from the BDF file:
+ * - U+0034 '4'
+ *
  * The license of the source, verbatim:
  *
  * MIT License
@@ -107,7 +110,7 @@ static const uint8_t MatrixLight6Bitmaps[] PROGMEM = {
     0x4E, /* U+0032 '2' */
     0xC7,
     0x1C, /* U+0033 '3' */
-    0x77,
+    0xB7,
     0x92, /* U+0034 '4' */
     0xF3,
     0x1C, /* U+0035 '5' */

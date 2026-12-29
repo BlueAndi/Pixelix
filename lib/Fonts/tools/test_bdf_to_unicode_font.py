@@ -360,6 +360,61 @@ def test_load_config_parses_alias_and_repository(tmp_path: Path) -> None:
         gen.load_config(path)
 
 
+def test_override_replaces_bitmap_only() -> None:
+    """An override replaces the rows of a glyph, its box and advance stay, the font itself is not modified."""
+    font = BdfFont(5, 1, {0x34: BdfGlyph(3, 2, 0, 1, 4, [0x60, 0xA0])})
+    result = gen.apply_overrides(font, {0x34: [0xA0, 0xE0]})
+
+    assert result.glyphs[0x34] == BdfGlyph(3, 2, 0, 1, 4, [0xA0, 0xE0])
+    assert result.modified == [0x34]
+    assert font.glyphs[0x34].rows == [0x60, 0xA0]
+    assert len(font.modified) == 0
+
+
+def test_override_errors() -> None:
+    """An override for a missing glyph, with a wrong row count or with too wide rows is an error."""
+    font = BdfFont(5, 1, {0x34: BdfGlyph(3, 2, 0, 1, 4, [0x60, 0xA0])})
+
+    for bad in ({0x35: [0xA0, 0xE0]}, {0x34: [0xA0]}, {0x34: [0xA0, 0xF0]}):
+        with pytest.raises(ValueError):
+            gen.apply_overrides(font, bad)
+
+
+def test_override_is_listed_in_header() -> None:
+    """A modified glyph is named in the attribution block of the header."""
+    font = _font([0x20, 0x3F])
+    plain = gen.render_header(font, [0x20, 0x3F], "TestFont", _SOURCE)
+    modified = gen.render_header(gen.apply_overrides(font, {0x3F: font.glyphs[0x3F].rows}), [0x20, 0x3F], "TestFont", _SOURCE)
+
+    assert "Glyphs which differ from the BDF file:" not in plain
+    assert " * - U+003F '?'" in modified
+
+
+def test_load_config_parses_override(tmp_path: Path) -> None:
+    """Override keys and rows are hexadecimal."""
+    path = _write_config(tmp_path, ["A"])
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["fonts"][0]["override"] = {"0x34": ["A0", "E0"]}
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    assert gen.load_config(path).fonts[0].override == {0x34: [0xA0, 0xE0]}
+
+    data["fonts"][0]["override"] = {"0x34": ["xy"]}
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        gen.load_config(path)
+
+
+def test_committed_matrixlight6_four_is_open() -> None:
+    """The 4 of MatrixLight6 has two vertical strokes on top, so it can not be mistaken for a 9."""
+    config = gen.load_config(_FONTS_CONFIG)
+    font_config = next(item for item in config.fonts if item.name == "MatrixLight6")
+    font = gen.apply_overrides(gen.parse_bdf(_FONTS_ROOT / font_config.bdf), font_config.override)
+
+    assert font.glyphs[0x34].rows == [0xA0, 0xA0, 0xE0, 0x20, 0x20]
+
+
 def test_committed_fonts_resolve_space_like_characters() -> None:
     """The configured aliases of both fonts are valid for the real BDF files."""
     config = gen.load_config(_FONTS_CONFIG)
@@ -439,7 +494,7 @@ def test_committed_font_headers_are_up_to_date() -> None:
     config = gen.load_config(_FONTS_CONFIG)
 
     for font_config in config.fonts:
-        font = gen.parse_bdf(_FONTS_ROOT / font_config.bdf)
+        font = gen.apply_overrides(gen.parse_bdf(_FONTS_ROOT / font_config.bdf), font_config.override)
         codepoints = gen.select_codepoints(font, font_config.exclude)
         source = config.sources[font_config.source]
         source = dataclasses.replace(source, license_text=gen.read_license(_FONTS_ROOT, source))
