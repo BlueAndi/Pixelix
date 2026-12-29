@@ -135,6 +135,7 @@ The sensor topic path is valid if the sensor is available!
 - Humidity in %: &lt;HOSTNAME&gt;/sensors/1/humidity/state
 - Illuminance in lx: &lt;HOSTNAME&gt;/sensors/2/illuminance/state
 - Battery SOC in %: &lt;HOSTNAME&gt;/sensors/3/soc/state
+- External power supply present (`true`/`false`): &lt;HOSTNAME&gt;/sensors/9/externalPower/state
 
 ## Issues, Ideas And Bugs
 

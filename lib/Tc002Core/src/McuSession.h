@@ -118,6 +118,66 @@ public:
      */
     bool queryBattery(uint8_t& stateOfCharge, uint16_t& rawVoltage);
 
+    /**
+     * Query the USB state once. Blocks up to REPLY_TIMEOUT_MS.
+     * A reply with an unexpected length is rejected.
+     *
+     * @param[out] usbState Raw USB state as reported by the MCU, only written on success.
+     *
+     * @return If a valid USB state reply was received, it returns true otherwise false.
+     */
+    bool queryUsbState(uint8_t& usbState);
+
+    /**
+     * Send the USB state query, without waiting for the reply. The reply is
+     * received like any other frame, see receiveFrame().
+     *
+     * @return If the query was sent, it returns true otherwise false.
+     */
+    bool sendUsbStateQuery();
+
+    /**
+     * Send the battery query, without waiting for the reply. The reply is
+     * received like any other frame, see receiveFrame().
+     *
+     * @return If the query was sent, it returns true otherwise false.
+     */
+    bool sendBatteryQuery();
+
+    /**
+     * Receive the next frame of any command. The MCU sends the USB state and
+     * the battery state on its own, about every 600 ms. Blocks up to the
+     * given time. A partially received frame is kept in the parser and
+     * completed by the next call.
+     *
+     * @param[in] parser    Frame parser, which holds the frame on success.
+     * @param[in] timeoutMs Max. time to wait in ms.
+     *
+     * @return If a complete frame was received, it returns true otherwise false.
+     */
+    bool receiveFrame(McuFrameParser& parser, uint32_t timeoutMs);
+
+    /**
+     * Decode a USB state frame.
+     *
+     * @param[in]  parser   Frame parser with a complete frame.
+     * @param[out] usbState Raw USB state as reported by the MCU, only written on success.
+     *
+     * @return If it is a valid USB state frame, it returns true otherwise false.
+     */
+    static bool decodeUsbState(const McuFrameParser& parser, uint8_t& usbState);
+
+    /**
+     * Decode a battery frame. A state of charge above SOC_MAX is limited to SOC_MAX.
+     *
+     * @param[in]  parser           Frame parser with a complete frame.
+     * @param[out] stateOfCharge    State of charge in % [0; 100], only written on success.
+     * @param[out] rawVoltage       Raw battery voltage as reported by the MCU, only written on success.
+     *
+     * @return If it is a valid battery frame, it returns true otherwise false.
+     */
+    static bool decodeBattery(const McuFrameParser& parser, uint8_t& stateOfCharge, uint16_t& rawVoltage);
+
 private:
 
     ISerialPort& m_port;    /**< Serial port. */

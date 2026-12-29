@@ -165,6 +165,15 @@ static const uint8_t BATTERY_REPLY_SOC_101[] = { 0xFFU, 0x55U, 0x03U, 0x03U, 0x6
 /** Battery reply with the state of charge only, the raw voltage is missing. */
 static const uint8_t BATTERY_REPLY_SHORT[]   = { 0xFFU, 0x55U, 0x03U, 0x01U, 0x4BU, 0x01U, 0xA3U };
 
+/** Query USB state request, FF 55 02 00 01 56. */
+static const uint8_t USB_STATE_QUERY[]       = { 0xFFU, 0x55U, 0x02U, 0x00U, 0x01U, 0x56U };
+
+/** USB state reply: 0x01. Constructed from the documented framing. */
+static const uint8_t USB_STATE_REPLY[]       = { 0xFFU, 0x55U, 0x02U, 0x01U, 0x01U, 0x01U, 0x58U };
+
+/** USB state reply with 2 bytes instead of 1. */
+static const uint8_t USB_STATE_REPLY_LONG[]  = { 0xFFU, 0x55U, 0x02U, 0x02U, 0x01U, 0x00U, 0x01U, 0x59U };
+
 /******************************************************************************
  * Public Methods
  *****************************************************************************/
@@ -472,6 +481,133 @@ static void testSessionQueryBatteryRejectsShortReply()
     TEST_ASSERT_EQUAL_UINT16(4242U, rawVoltage);
 }
 
+/** USB state query matches the documented bytes. */
+static void testBuildUsbStateQuery()
+{
+    uint8_t buffer[8U];
+
+    TEST_ASSERT_EQUAL_UINT32(sizeof(USB_STATE_QUERY), McuProtocol::buildUsbStateQuery(buffer, sizeof(buffer)));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(USB_STATE_QUERY, buffer, sizeof(USB_STATE_QUERY));
+}
+
+/** Unsolicited frames are skipped and the USB state is returned. */
+static void testSessionQueryUsbStateSuccess()
+{
+    FakePort   port;
+    McuSession session(port, port);
+    uint8_t    usbState = 0U;
+
+    port.script(UNSOLICITED, sizeof(UNSOLICITED));
+    port.script(USB_STATE_REPLY, sizeof(USB_STATE_REPLY));
+
+    TEST_ASSERT_TRUE(session.queryUsbState(usbState));
+    TEST_ASSERT_EQUAL_UINT8(0x01U, usbState);
+    TEST_ASSERT_EQUAL_UINT32(1U, port.writeCnt);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(USB_STATE_QUERY, port.lastTx, sizeof(USB_STATE_QUERY));
+}
+
+/** Without any reply, the query is sent once and the output is left untouched. */
+static void testSessionQueryUsbStateTimeout()
+{
+    FakePort   port;
+    McuSession session(port, port);
+    uint8_t    usbState = 42U;
+
+    TEST_ASSERT_FALSE(session.queryUsbState(usbState));
+    TEST_ASSERT_EQUAL_UINT8(42U, usbState);
+    TEST_ASSERT_EQUAL_UINT32(1U, port.writeCnt);
+    TEST_ASSERT_EQUAL_UINT32(McuSession::REPLY_TIMEOUT_MS, port.now);
+}
+
+/** A battery reply is not taken as USB state reply. */
+static void testSessionQueryUsbStateIgnoresOtherReply()
+{
+    FakePort   port;
+    McuSession session(port, port);
+    uint8_t    usbState = 42U;
+
+    port.script(BATTERY_REPLY, sizeof(BATTERY_REPLY));
+
+    TEST_ASSERT_FALSE(session.queryUsbState(usbState));
+    TEST_ASSERT_EQUAL_UINT8(42U, usbState);
+}
+
+/** A reply with an unexpected length is rejected. */
+static void testSessionQueryUsbStateRejectsLongReply()
+{
+    FakePort   port;
+    McuSession session(port, port);
+    uint8_t    usbState = 42U;
+
+    port.script(USB_STATE_REPLY_LONG, sizeof(USB_STATE_REPLY_LONG));
+
+    TEST_ASSERT_FALSE(session.queryUsbState(usbState));
+    TEST_ASSERT_EQUAL_UINT8(42U, usbState);
+}
+
+/** Frames are received in their order, whatever command they have. */
+static void testSessionReceiveFrameInOrder()
+{
+    FakePort       port;
+    McuSession     session(port, port);
+    McuFrameParser parser;
+
+    port.script(USB_STATE_REPLY, sizeof(USB_STATE_REPLY));
+    port.script(BATTERY_REPLY, sizeof(BATTERY_REPLY));
+
+    TEST_ASSERT_TRUE(session.receiveFrame(parser, McuSession::REPLY_TIMEOUT_MS));
+    TEST_ASSERT_EQUAL_UINT8(McuProtocol::CMD_USB_STATE, parser.getCmd());
+    TEST_ASSERT_TRUE(session.receiveFrame(parser, McuSession::REPLY_TIMEOUT_MS));
+    TEST_ASSERT_EQUAL_UINT8(McuProtocol::CMD_BATTERY, parser.getCmd());
+    TEST_ASSERT_FALSE(session.receiveFrame(parser, 100U));
+    TEST_ASSERT_EQUAL_UINT32(0U, port.writeCnt);
+}
+
+/** The decoders accept only their own command with the expected length. */
+static void testSessionDecodeFrames()
+{
+    FakePort       port;
+    McuSession     session(port, port);
+    McuFrameParser parser;
+    uint8_t        usbState      = 42U;
+    uint8_t        stateOfCharge = 42U;
+    uint16_t       rawVoltage    = 4242U;
+
+    port.script(USB_STATE_REPLY, sizeof(USB_STATE_REPLY));
+    port.script(BATTERY_REPLY_SOC_101, sizeof(BATTERY_REPLY_SOC_101));
+    port.script(USB_STATE_REPLY_LONG, sizeof(USB_STATE_REPLY_LONG));
+
+    TEST_ASSERT_TRUE(session.receiveFrame(parser, McuSession::REPLY_TIMEOUT_MS));
+    TEST_ASSERT_FALSE(McuSession::decodeBattery(parser, stateOfCharge, rawVoltage));
+    TEST_ASSERT_TRUE(McuSession::decodeUsbState(parser, usbState));
+    TEST_ASSERT_EQUAL_UINT8(0x01U, usbState);
+
+    TEST_ASSERT_TRUE(session.receiveFrame(parser, McuSession::REPLY_TIMEOUT_MS));
+    TEST_ASSERT_FALSE(McuSession::decodeUsbState(parser, usbState));
+    TEST_ASSERT_TRUE(McuSession::decodeBattery(parser, stateOfCharge, rawVoltage));
+    TEST_ASSERT_EQUAL_UINT8(McuSession::SOC_MAX, stateOfCharge);
+    TEST_ASSERT_EQUAL_UINT16(0x0C1CU, rawVoltage);
+
+    usbState = 42U;
+    TEST_ASSERT_TRUE(session.receiveFrame(parser, McuSession::REPLY_TIMEOUT_MS));
+    TEST_ASSERT_FALSE(McuSession::decodeUsbState(parser, usbState));
+    TEST_ASSERT_EQUAL_UINT8(42U, usbState);
+}
+
+/** The queries are sent without waiting for a reply. */
+static void testSessionSendQueries()
+{
+    FakePort   port;
+    McuSession session(port, port);
+
+    TEST_ASSERT_TRUE(session.sendUsbStateQuery());
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(USB_STATE_QUERY, port.lastTx, sizeof(USB_STATE_QUERY));
+    TEST_ASSERT_TRUE(session.sendBatteryQuery());
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(BATTERY_QUERY, port.lastTx, sizeof(BATTERY_QUERY));
+    TEST_ASSERT_EQUAL_UINT32(2U, port.writeCnt);
+    TEST_ASSERT_EQUAL_UINT32(0U, port.now);
+}
+
 /**
  * Main entry point.
  *
@@ -507,6 +643,14 @@ int main(int argc, char** argv)
     RUN_TEST(testSessionQueryBatteryIgnoresOtherReply);
     RUN_TEST(testSessionQueryBatteryLimitsSoc);
     RUN_TEST(testSessionQueryBatteryRejectsShortReply);
+    RUN_TEST(testBuildUsbStateQuery);
+    RUN_TEST(testSessionQueryUsbStateSuccess);
+    RUN_TEST(testSessionQueryUsbStateTimeout);
+    RUN_TEST(testSessionQueryUsbStateIgnoresOtherReply);
+    RUN_TEST(testSessionQueryUsbStateRejectsLongReply);
+    RUN_TEST(testSessionReceiveFrameInOrder);
+    RUN_TEST(testSessionDecodeFrames);
+    RUN_TEST(testSessionSendQueries);
 
     return UNITY_END();
 }

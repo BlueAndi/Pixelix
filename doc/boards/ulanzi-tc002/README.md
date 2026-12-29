@@ -129,13 +129,17 @@ The TC002 has no buzzer but a speaker (`SP01`) at the audio block of the SSD210.
 
 ## Battery (verified on a device, 2026-12-22)
 
-The pixel MCU measures the battery. The battery plugin shows its state of charge.
+The pixel MCU measures the battery and reports whether the clock is externally powered. The battery plugin shows the state of charge and animates the charging while external power is present.
 
 - **Measured:** MCU firmware V1.0.17 answers the query, the REST API reported 72 % (`/rest/api/v1/sensors/3/soc`) and the battery plugin showed it on the 52x16 panel. No frame transmission error was logged while the battery was polled.
 
 - **Query:** `queryBatteryPower` (`03`) on `/dev/ttyS1`, see the command table below. The reply payload is 3 bytes: the state of charge in %, then the 16-bit big endian raw voltage. Pixelix shows the state of charge; a reply with another length is rejected, a value above 100 % is limited to 100 % (`lib/Tc002Core/src/McuSession.*`). A changed state of charge is logged on info level together with the raw voltage and the voltage in mV (scaled by 1.3235294, not verified), every reply on debug level (`lib/HalTc002/src/PixelMcu.cpp`).
-- **Serial port:** `lib/HalTc002/src/PixelMcu.*` is the only user of the serial port. It initializes the MCU for the display driver and polls the battery every 30 s in an own thread, because a request blocks up to 500 ms without a reply. The sensor (`SensorMcuBattery`) returns the last received value and never blocks; until the first reply it is 0 %.
-- **Open:** how the state of charge follows charging and discharging over a longer time. If the percent value turns out to be unusable, the raw voltage (one implementation scales it by 1.3235294 to mV) is the fallback.
+- **Serial port:** `lib/HalTc002/src/PixelMcu.*` is the only user of the serial port. It initializes the MCU for the display driver and then reads the serial port continuously in an own thread: the MCU sends the USB state and the battery state on its own (see "Streamed states" below), and every received frame updates the stored values. A state is queried only if it was not received for 3 s; a warning is logged once if it is missing for 10 s. The sensor (`SensorMcuBattery`) returns the last received values and never blocks; until the first frame it is 0 % and not externally powered.
+- **External power (verified on a device, 2026-12-26):** `queryUsbState` (`02`) replies 1 byte: `0x01` while the clock is externally powered, `0x00` without. Measured with the charging dock: every removal changed it to `0x00` within one poll, every insertion back to `0x01`, and the raw voltage dropped by about 70 (about 90 mV) on removal and rose again on insertion. Pixelix logs every change on info level ("External power: yes/no") and provides it as sensor channel `externalPower` (REST `/rest/api/v1/sensors/9/externalPower`, MQTT and Home Assistant binary sensor). The stock app queries the byte only once and caches it, so it can't serve as reference for the live behaviour.
+- **Streamed states (verified on a device, 2026-12-29):** the MCU (V1.0.17) sends USB state (`02`) and battery (`03`) frames on its own, alternating, each about every 600 ms (48 to 57 bytes per 2 s), without being asked. The stock app evaluates every received frame in its receive callback, which is why it queries the USB state only once. A reader which only takes one reply per query gets the oldest queued frame: the queue grows by about two frames per state and query, the values lag behind by minutes and look frozen. Pixelix read this way until 2026-12-29; this caused the stale values observed before (e.g. the raw voltage stayed at 2976 for more than 2 minutes after the removal from the dock and jumped to 2921 after a restart, which read the queue empty while waiting for the version reply). Since every frame is evaluated, every insertion and removal is reported within about a second.
+- **Charge state:** the stock app reports charging as `usbState == 1` and `GPIO_24 != 1` (sysfs `/sys/class/gpio/gpio24/value`, direction `in`). `GPIO_24` read 0 with a nearly empty battery, with and without external power; its meaning (probably "charge complete") is not verified and Pixelix doesn't use it.
+- **State of charge after a deep discharge:** after the battery ran empty, the MCU reported 0 % for a long time although the raw voltage rose from about 2150 to 2720 on the charging dock; then it counted up again (1 % at raw 2722). The battery plugin therefore showed a critical state of charge while charging, until the charging animation was added. These values were read with the lagging method described in "Streamed states", so the duration is not reliable.
+- **Open:** how the state of charge follows charging and discharging over a longer time. If the percent value turns out to be unusable, the raw voltage (one implementation scales it by 1.3235294 to mV) is the fallback. Whether the USB-C port of the clock also reports external power: in two tests with a confirmed lost USB data connection the byte stayed `0x01`, but the clock may still have been in the dock and the values were stale (see "Streamed states").
 
 ## Researched facts (not yet verified on a device)
 
@@ -151,14 +155,14 @@ The pixel MCU measures the battery. The battery plugin shows its state of charge
 | Checksum | 16-bit sum of all bytes from the `FF` header up to and including the last payload byte (checksum bytes excluded), sent big-endian (high byte first). Sum unsigned bytes. | verified in source code |
 | ACK for commands without data reply | `FF 55 FE 00 02 52` (command `FE`, length 0, checksum `0x0252`). The vendor demo waits for exactly this after `04` and `10`. | verified in source code |
 | Replies | Same framing, same command byte as the request (the vendor demo compares `recv[2] == send[2]` for 01, 02, 03, 11) | verified in source code |
-| Unsolicited frames | The MCU streams mic reports (command `01`) on its own when auto mic report is enabled; the parser must resynchronise and skip them | verified in source code |
+| Unsolicited frames | The MCU streams mic reports (command `01`) on its own when auto mic report is enabled; the parser must resynchronise and skip them. It also streams USB state (`02`) and battery (`03`) frames about every 600 ms each, see "Battery". | verified in source code (01), verified on device (02, 03) |
 
 #### Command IDs
 
 | Cmd | Name | Request payload | Reply payload | Confidence |
 | --- | --- | --- | --- | --- |
 | `01` | queryMicValue | none | 2 bytes, 16-bit big-endian level | verified in source code |
-| `02` | queryUsbState | none | 1 byte | verified in source code |
+| `02` | queryUsbState | none | 1 byte: `0x01` externally powered, `0x00` not | verified on device |
 | `03` | queryBatteryPower | none | 3 bytes: percent, then 16-bit big-endian raw voltage (one implementation scales raw by 1.3235294 to millivolts) | verified in source code |
 | `04` | setAutoMicReport | 1 byte (0 or 1) | ACK `FE` | verified in source code |
 | `10` | powerOff | none | ACK `FE` | verified in source code |

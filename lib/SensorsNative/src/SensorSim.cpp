@@ -59,6 +59,7 @@ static uint32_t getFreeHeap();
 static uint32_t getMinFreeHeap();
 static uint32_t getMaxAllocHeap();
 static uint64_t getUptime();
+static bool     isExternalPower();
 
 /******************************************************************************
  * Local Variables
@@ -117,6 +118,18 @@ uint32_t SensorSimChannelUInt32::getValue()
     return m_offset + value;
 }
 
+bool SensorSimChannelBool::getValue()
+{
+    bool value = false;
+
+    if (nullptr != m_getValueFunc)
+    {
+        value = m_getValueFunc();
+    }
+
+    return value;
+}
+
 uint64_t SensorSimChannelUInt64::getValue()
 {
     uint64_t value = 0ULL;
@@ -139,7 +152,8 @@ SensorSim::SensorSim() :
     m_minFreeHeapChannel(ISensorChannel::TYPE_MIN_FREE_HEAP_BYTES, getMinFreeHeap),
     m_maxAllocHeapChannel(ISensorChannel::TYPE_MAX_ALLOC_HEAP_BYTES, getMaxAllocHeap),
     m_signalStrengthChannel(ISensorChannel::TYPE_SIGNAL_STRENGTH_DBM, -80, -40, SIGNAL_STRENGTH_PERIOD_MS, 0U),
-    m_uptimeChannel(ISensorChannel::TYPE_UPTIME_S, getUptime)
+    m_uptimeChannel(ISensorChannel::TYPE_UPTIME_S, getUptime),
+    m_externalPowerChannel(ISensorChannel::TYPE_EXTERNAL_POWER, isExternalPower)
 {
 }
 
@@ -183,6 +197,10 @@ ISensorChannel* SensorSim::getChannel(uint8_t index)
 
     case 8U:
         channel = &m_uptimeChannel;
+        break;
+
+    case 9U:
+        channel = &m_externalPowerChannel;
         break;
 
     default:
@@ -297,4 +315,15 @@ static uint32_t getMaxAllocHeap()
 static uint64_t getUptime()
 {
     return static_cast<uint64_t>(millis()) / 1000ULL;
+}
+
+/**
+ * Get whether the simulated device is externally powered. It is, while the
+ * simulated state of charge rises (first half of its period).
+ *
+ * @return If externally powered, it will return true otherwise false.
+ */
+static bool isExternalPower()
+{
+    return ((millis() % STATE_OF_CHARGE_PERIOD_MS) < (STATE_OF_CHARGE_PERIOD_MS / 2U));
 }

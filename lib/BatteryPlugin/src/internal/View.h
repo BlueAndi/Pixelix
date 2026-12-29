@@ -65,6 +65,10 @@ namespace _BatteryPlugin
  * as text. The battery symbol is drawn horizontal with the pole on the right
  * side, except the canvas is higher than wide. Then it is drawn vertical with
  * the pole on the top.
+ *
+ * If the device is externally powered, the bar grows step by step from the
+ * state of charge to full, to show that the battery is charging. A critical
+ * state of charge then doesn't blink.
  */
 class View : public CanvasTextViewBase
 {
@@ -79,7 +83,10 @@ public:
         m_stateOfCharge(0U),
         m_isBlinkOn(true),
         m_isDirty(true),
-        m_blinkTimer()
+        m_blinkTimer(),
+        m_isExternalPower(false),
+        m_chargeStep(0U),
+        m_chargeTimer()
     {
     }
 
@@ -122,6 +129,14 @@ public:
      * available.
      */
     void setStateOfChargeUnknown();
+
+    /**
+     * Set whether the device is externally powered. If so, the charging is
+     * animated.
+     *
+     * @param[in] isExternalPower   Is the device externally powered?
+     */
+    void setExternalPower(bool isExternalPower);
 
 private:
 
@@ -274,11 +289,19 @@ private:
      */
     static const uint32_t BLINK_PERIOD   = 500U;
 
-    bool                  m_isAvailable;   /**< Is the state of charge available? */
-    uint8_t               m_stateOfCharge; /**< Battery state of charge in %. */
-    bool                  m_isBlinkOn;     /**< Blink phase: true for on, false for off. */
-    bool                  m_isDirty;       /**< Shall the canvas and text be drawn again? */
-    SimpleTimer           m_blinkTimer;    /**< Timer used for blinking in critical state. */
+    /**
+     * Charging animation period in ms per step. A step grows the bar by one pixel.
+     */
+    static const uint32_t CHARGE_PERIOD  = 150U;
+
+    bool                  m_isAvailable;     /**< Is the state of charge available? */
+    uint8_t               m_stateOfCharge;   /**< Battery state of charge in %. */
+    bool                  m_isBlinkOn;       /**< Blink phase: true for on, false for off. */
+    bool                  m_isDirty;         /**< Shall the canvas and text be drawn again? */
+    SimpleTimer           m_blinkTimer;      /**< Timer used for blinking in critical state. */
+    bool                  m_isExternalPower; /**< Is the device externally powered? */
+    uint16_t              m_chargeStep;      /**< Charging animation: additional bar length in pixel. */
+    SimpleTimer           m_chargeTimer;     /**< Timer used for the charging animation. */
 
     View(const View& other);
     View& operator=(const View& other);
@@ -287,6 +310,27 @@ private:
      * Handle the blink phase in critical state.
      */
     void handleBlink();
+
+    /**
+     * Handle the charging animation step, if externally powered.
+     */
+    void handleCharge();
+
+    /**
+     * Is the charging animated? That's the case if the device is externally
+     * powered and the battery is not full.
+     *
+     * @return If animated, it will return true otherwise false.
+     */
+    bool isChargeAnimated() const;
+
+    /**
+     * Get the length of the state of charge bar along the battery axis.
+     * A nearly empty battery has at least 1 pixel.
+     *
+     * @return Bar length in pixel [0; BAR_LENGTH]
+     */
+    uint16_t getBarLength() const;
 
     /**
      * Draw the battery symbol into the canvas and set the text.
@@ -303,9 +347,10 @@ private:
     /**
      * Draw the state of charge bar.
      *
-     * @param[in] color Bar color
+     * @param[in] color     Bar color
+     * @param[in] length    Bar length along the battery axis in pixel [0; BAR_LENGTH]
      */
-    void drawBar(const Color& color);
+    void drawBar(const Color& color, uint16_t length);
 
     /**
      * Get the color of the state of charge. It changes from red (0 %) over

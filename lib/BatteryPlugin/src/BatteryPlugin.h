@@ -77,8 +77,11 @@ public:
         m_view(),
         m_mutex(),
         m_sensorUpdateTimer(),
+        m_externalPowerUpdateTimer(),
         m_socSensorCh(nullptr),
-        m_stateOfCharge(0U)
+        m_externalPowerSensorCh(nullptr),
+        m_stateOfCharge(0U),
+        m_isExternalPower(false)
     {
         (void)m_mutex.create();
     }
@@ -150,13 +153,21 @@ private:
     /**
      * Read sensor only every 10s.
      */
-    static const uint32_t SENSOR_UPDATE_PERIOD = SIMPLE_TIMER_SECONDS(10U);
+    static const uint32_t SENSOR_UPDATE_PERIOD         = SIMPLE_TIMER_SECONDS(10U);
 
-    _BatteryPlugin::View  m_view;              /**< View with all widgets. */
-    MutexRecursive        m_mutex;             /**< Mutex to protect against concurrent access. */
-    SimpleTimer           m_sensorUpdateTimer; /**< Time used for cyclic sensor reading. */
-    ISensorChannel*       m_socSensorCh;       /**< Battery sensor SOC channel. */
-    uint32_t              m_stateOfCharge;     /**< Last read state of charge in [0; 100] %. */
+    /**
+     * Read the external power state every second, so plugging in is shown quickly.
+     */
+    static const uint32_t EXTERNAL_POWER_UPDATE_PERIOD = SIMPLE_TIMER_SECONDS(1U);
+
+    _BatteryPlugin::View  m_view;                     /**< View with all widgets. */
+    MutexRecursive        m_mutex;                    /**< Mutex to protect against concurrent access. */
+    SimpleTimer           m_sensorUpdateTimer;        /**< Time used for cyclic sensor reading. */
+    SimpleTimer           m_externalPowerUpdateTimer; /**< Time used for cyclic external power reading. */
+    ISensorChannel*       m_socSensorCh;              /**< Battery sensor SOC channel. */
+    ISensorChannel*       m_externalPowerSensorCh;    /**< External power channel, nullptr if not available. */
+    uint32_t              m_stateOfCharge;            /**< Last read state of charge in [0; 100] %. */
+    bool                  m_isExternalPower;          /**< Last read external power state. */
 };
 
 /******************************************************************************

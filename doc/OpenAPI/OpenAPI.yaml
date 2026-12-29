@@ -2964,6 +2964,31 @@ paths:
           $ref: "#/components/responses/InternalServerError"
       security:
         - pixelixAuth: []
+  /sensors/9/externalPower:
+    get:
+      tags:
+        - Sensor
+      summary: Get external power state
+      description: |
+        Get whether the device is externally powered, e.g. by the charging dock of the Ulanzi TC002.
+        Only available if a sensor provides it.
+
+        Example:
+        ```bash
+        $ curl -u luke:skywalker -X GET http://pixelix-FFFFFFFF/rest/api/v1/sensors/9/externalPower
+        ```
+      operationId: getExternalPower
+      responses:
+        "200":
+          description: Ok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExternalPower"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      security:
+        - pixelixAuth: []
   /setting:
     get:
       tags:
@@ -4081,6 +4106,25 @@ components:
             state:
               type: string
               example: off
+        status:
+          type: string
+          description: The request result.
+          example: ok
+    ExternalPower:
+      type: object
+      required:
+        - data
+        - status
+      properties:
+        data:
+          type: object
+          required:
+            - value
+          properties:
+            value:
+              type: string
+              enum: ["true", "false"]
+              example: "true"
         status:
           type: string
           description: The request result.

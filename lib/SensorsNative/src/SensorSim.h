@@ -406,6 +406,85 @@ private:
 };
 
 /**
+ * Sensor channel, which provides a boolean value by a callback.
+ */
+class SensorSimChannelBool : public SensorChannelBool
+{
+public:
+
+    /**
+     * Function which provides the sensor channel value.
+     */
+    typedef bool (*GetValueFunc)(void);
+
+    /**
+     * Constructs a sensor channel.
+     *
+     * @param[in] channelType   The type of the sensor channel.
+     * @param[in] getValueFunc  Function which provides the value. May be nullptr.
+     */
+    SensorSimChannelBool(Type channelType, GetValueFunc getValueFunc) :
+        SensorChannelBool(),
+        m_channelType(channelType),
+        m_getValueFunc(getValueFunc)
+    {
+    }
+
+    /**
+     * Destroys the sensor channel.
+     */
+    ~SensorSimChannelBool()
+    {
+    }
+
+    /**
+     * Get sensor channel type.
+     *
+     * @return Sensor channel type
+     */
+    Type getType() const final
+    {
+        return m_channelType;
+    }
+
+    /**
+     * Get the value.
+     *
+     * @return Sensor value
+     */
+    bool getValue() final;
+
+    /**
+     * Get the correction offset. Not supported for a boolean value.
+     *
+     * @return Always false.
+     */
+    bool getOffset() const final
+    {
+        return false;
+    }
+
+    /**
+     * Set correction offset. Not supported for a boolean value.
+     *
+     * @param[in] offset    Not used.
+     */
+    void setOffset(bool offset) final
+    {
+        (void)offset;
+    }
+
+private:
+
+    const Type         m_channelType;  /**< Type of the sensor channel. */
+    const GetValueFunc m_getValueFunc; /**< Function which provides the value. */
+
+    SensorSimChannelBool();
+    SensorSimChannelBool(const SensorSimChannelBool& channel);
+    SensorSimChannelBool& operator=(const SensorSimChannelBool& channel);
+};
+
+/**
  * Simulated sensor, which provides every sensor channel the REST API and the
  * MQTT API know about. It replaces the physical sensors on the host.
  */
@@ -414,7 +493,7 @@ class SensorSim : public ISensor
 public:
 
     /** Number of provided sensor channels. */
-    static const uint8_t CHANNEL_COUNT = 9U;
+    static const uint8_t CHANNEL_COUNT = 10U;
 
     /**
      * Constructs the simulated sensor.
@@ -497,6 +576,7 @@ private:
     SensorSimChannelUInt32  m_maxAllocHeapChannel;   /**< Max. allocatable heap in [byte]. */
     SensorSimChannelInt32   m_signalStrengthChannel; /**< WiFi signal strength in [dBm]. */
     SensorSimChannelUInt64  m_uptimeChannel;         /**< Uptime in [s]. */
+    SensorSimChannelBool    m_externalPowerChannel;  /**< External power supply present. */
 
     SensorSim(const SensorSim& sensor);
     SensorSim& operator=(const SensorSim& sensor);

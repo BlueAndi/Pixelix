@@ -58,7 +58,7 @@
  * available heap memory, lowest level of available heap memory since boot and
  * largest block of heap memory that can be allocated.
  */
-#define SENSOR_TOPICS_COUNT (9U)
+#define SENSOR_TOPICS_COUNT (10U)
 
 /******************************************************************************
  * Types and classes
@@ -129,11 +129,15 @@ static const SensorTopic gSensorTopics[SENSOR_TOPICS_COUNT] = {
         SENSOR_UPDATE_PERIOD_FAST },
     { ISensorChannel::TYPE_UPTIME_S,
         "/extra/uptime.json",
+        SENSOR_UPDATE_PERIOD_FAST },
+    { ISensorChannel::TYPE_EXTERNAL_POWER,
+        "/extra/externalPower.json",
         SENSOR_UPDATE_PERIOD_FAST }
 };
 
 /** The runtime sensor topic data. */
 static SensorTopicRunData gSensorLastValue[SENSOR_TOPICS_COUNT] = {
+    { String(), 0U },
     { String(), 0U },
     { String(), 0U },
     { String(), 0U },

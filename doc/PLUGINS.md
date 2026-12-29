@@ -98,6 +98,7 @@ This plugin displays a battery symbol with a state of charge bar and the state o
 * The bar and the text change their color from red (0 %) over yellow (50 %) to green (100 %).
 * The battery symbol is shown horizontal. If the display offers more height than width for the symbol, e.g. 52x16, it is shown vertical.
 * A critical state of charge (10 % or less) is signaled by a blinking red border.
+* If a sensor reports an external power supply (channel `externalPower`, e.g. the charging dock of the Ulanzi TC002 or the simulated sensor of the native build), the bar grows step by step from the state of charge to full to show that the battery is charging. A critical state of charge doesn't blink then.
 * If no battery sensor is available, a gray battery symbol with `--%` is shown.
 
 ### ChicagoBusTrackerPlugin

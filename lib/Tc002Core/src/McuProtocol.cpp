@@ -104,6 +104,11 @@ size_t McuProtocol::buildBatteryQuery(uint8_t* buffer, size_t size)
     return buildFrame(CMD_BATTERY, nullptr, 0U, buffer, size);
 }
 
+size_t McuProtocol::buildUsbStateQuery(uint8_t* buffer, size_t size)
+{
+    return buildFrame(CMD_USB_STATE, nullptr, 0U, buffer, size);
+}
+
 /******************************************************************************
  * Protected Methods
  *****************************************************************************/

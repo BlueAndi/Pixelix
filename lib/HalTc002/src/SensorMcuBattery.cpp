@@ -73,12 +73,28 @@ uint32_t McuBatteryChannelSoC::getValue()
     return static_cast<uint32_t>(stateOfCharge) + m_offset;
 }
 
+bool McuBatteryChannelExternalPower::getValue()
+{
+    bool isExternalPower = false;
+
+    /* If the pixel MCU did not report yet, it stays false. */
+    if (nullptr != m_pixelMcu)
+    {
+        (void)m_pixelMcu->getExternalPower(isExternalPower);
+    }
+
+    return isExternalPower;
+}
+
 void SensorMcuBattery::begin()
 {
     /* The board is resolved here and not during the static initialization,
      * so it is not constructed before the application starts.
      */
-    m_socChannel.setPixelMcu(&Board::getInstance().getPixelMcu());
+    const PixelMcu* pixelMcu = &Board::getInstance().getPixelMcu();
+
+    m_socChannel.setPixelMcu(pixelMcu);
+    m_externalPowerChannel.setPixelMcu(pixelMcu);
     m_isAvailable = true;
 }
 
@@ -92,6 +108,10 @@ ISensorChannel* SensorMcuBattery::getChannel(uint8_t index)
         {
         case CHANNEL_ID_SOC:
             channel = &m_socChannel;
+            break;
+
+        case CHANNEL_ID_EXTERNAL_POWER:
+            channel = &m_externalPowerChannel;
             break;
 
         default:

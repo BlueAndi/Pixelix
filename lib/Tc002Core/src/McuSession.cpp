@@ -113,21 +113,109 @@ bool McuSession::queryBattery(uint8_t& stateOfCharge, uint16_t& rawVoltage)
     {
         /* No reply. */
     }
-    else if (McuProtocol::BATTERY_REPLY_LEN != parser.getPayloadLen())
+    else
     {
-        /* Unexpected reply, rejected. */
+        isSuccessful = decodeBattery(parser, stateOfCharge, rawVoltage);
+    }
+
+    return isSuccessful;
+}
+
+bool McuSession::queryUsbState(uint8_t& usbState)
+{
+    bool           isSuccessful = false;
+    uint8_t        request[McuProtocol::FRAME_OVERHEAD];
+    const size_t   requestSize = McuProtocol::buildUsbStateQuery(request, sizeof(request));
+    McuFrameParser parser;
+
+    if (0U == requestSize)
+    {
+        /* Can't happen, the request buffer fits a frame without payload. */
+    }
+    else if (false == m_port.write(request, requestSize))
+    {
+        /* Serial port error, nothing to wait for. */
+    }
+    else if (false == waitForReply(parser, McuProtocol::CMD_USB_STATE))
+    {
+        /* No reply. */
     }
     else
+    {
+        isSuccessful = decodeUsbState(parser, usbState);
+    }
+
+    return isSuccessful;
+}
+
+bool McuSession::sendUsbStateQuery()
+{
+    uint8_t      request[McuProtocol::FRAME_OVERHEAD];
+    const size_t requestSize = McuProtocol::buildUsbStateQuery(request, sizeof(request));
+
+    return (0U < requestSize) && (true == m_port.write(request, requestSize));
+}
+
+bool McuSession::sendBatteryQuery()
+{
+    uint8_t      request[McuProtocol::FRAME_OVERHEAD];
+    const size_t requestSize = McuProtocol::buildBatteryQuery(request, sizeof(request));
+
+    return (0U < requestSize) && (true == m_port.write(request, requestSize));
+}
+
+bool McuSession::receiveFrame(McuFrameParser& parser, uint32_t timeoutMs)
+{
+    bool           isReceived = false;
+    const uint32_t start      = m_delay.nowMs();
+    uint32_t       elapsed    = 0U;
+
+    while ((false == isReceived) && (timeoutMs > elapsed))
+    {
+        uint8_t      byte = 0U;
+        const size_t cnt  = m_port.read(&byte, sizeof(byte), timeoutMs - elapsed);
+
+        if ((0U < cnt) && (true == parser.push(byte)))
+        {
+            isReceived = true;
+        }
+
+        elapsed = m_delay.nowMs() - start;
+    }
+
+    return isReceived;
+}
+
+bool McuSession::decodeUsbState(const McuFrameParser& parser, uint8_t& usbState)
+{
+    bool isValid = false;
+
+    if ((McuProtocol::CMD_USB_STATE == parser.getCmd()) &&
+        (McuProtocol::USB_STATE_REPLY_LEN == parser.getPayloadLen()))
+    {
+        usbState = parser.getPayload()[0U];
+        isValid  = true;
+    }
+
+    return isValid;
+}
+
+bool McuSession::decodeBattery(const McuFrameParser& parser, uint8_t& stateOfCharge, uint16_t& rawVoltage)
+{
+    bool isValid = false;
+
+    if ((McuProtocol::CMD_BATTERY == parser.getCmd()) &&
+        (McuProtocol::BATTERY_REPLY_LEN == parser.getPayloadLen()))
     {
         const uint8_t* payload = parser.getPayload();
 
         /* A state of charge above 100 % is limited, not rejected, so the shown value doesn't get stale. */
         stateOfCharge          = (SOC_MAX < payload[0U]) ? SOC_MAX : payload[0U];
         rawVoltage             = static_cast<uint16_t>((static_cast<uint16_t>(payload[1U]) << 8U) | static_cast<uint16_t>(payload[2U]));
-        isSuccessful           = true;
+        isValid                = true;
     }
 
-    return isSuccessful;
+    return isValid;
 }
 
 /******************************************************************************

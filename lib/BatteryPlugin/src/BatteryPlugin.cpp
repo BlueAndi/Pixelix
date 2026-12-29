@@ -78,6 +78,12 @@ void BatteryPlugin::start(uint16_t width, uint16_t height)
     {
         m_socSensorCh = sensorDataProv.getSensor(sensorIdx)->getChannel(channelIdx);
     }
+
+    /* The external power state is optional, e.g. the charging dock of the Ulanzi TC002. */
+    if (true == sensorDataProv.find(sensorIdx, channelIdx, ISensorChannel::TYPE_EXTERNAL_POWER, ISensorChannel::DATA_TYPE_BOOL))
+    {
+        m_externalPowerSensorCh = sensorDataProv.getSensor(sensorIdx)->getChannel(channelIdx);
+    }
 }
 
 void BatteryPlugin::stop()
@@ -85,6 +91,7 @@ void BatteryPlugin::stop()
     MutexGuard<MutexRecursive> guard(m_mutex);
 
     m_sensorUpdateTimer.stop();
+    m_externalPowerUpdateTimer.stop();
 }
 
 void BatteryPlugin::process(bool isConnected)
@@ -109,6 +116,22 @@ void BatteryPlugin::process(bool isConnected)
 
         m_sensorUpdateTimer.start(SENSOR_UPDATE_PERIOD);
     }
+
+    if ((false == m_externalPowerUpdateTimer.isTimerRunning()) ||
+        (true == m_externalPowerUpdateTimer.isTimeout()))
+    {
+        if (nullptr != m_externalPowerSensorCh)
+        {
+            if (ISensorChannel::DATA_TYPE_BOOL == m_externalPowerSensorCh->getDataType())
+            {
+                SensorChannelBool* channel = static_cast<SensorChannelBool*>(m_externalPowerSensorCh);
+
+                m_isExternalPower          = channel->getValue();
+            }
+        }
+
+        m_externalPowerUpdateTimer.start(EXTERNAL_POWER_UPDATE_PERIOD);
+    }
 }
 
 void BatteryPlugin::update(YAGfx& gfx)
@@ -124,6 +147,8 @@ void BatteryPlugin::update(YAGfx& gfx)
         /* Limit before narrowing to avoid a wrap-around. */
         m_view.setStateOfCharge(static_cast<uint8_t>((100U < m_stateOfCharge) ? 100U : m_stateOfCharge));
     }
+
+    m_view.setExternalPower(m_isExternalPower);
 
     m_view.update(gfx);
 }

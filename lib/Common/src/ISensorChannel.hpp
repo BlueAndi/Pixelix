@@ -89,7 +89,8 @@ public:
         TYPE_MIN_FREE_HEAP_BYTES,        /**< Size in [bytes] */
         TYPE_MAX_ALLOC_HEAP_BYTES,       /**< Size in [bytes] */
         TYPE_SIGNAL_STRENGTH_DBM,        /**< Signal strength in [dBm] */
-        TYPE_UPTIME_S                    /**< Uptime in [s] */
+        TYPE_UPTIME_S,                   /**< Uptime in [s] */
+        TYPE_EXTERNAL_POWER              /**< External power supply present [true/false] */
     };
 
     /**
@@ -175,6 +176,10 @@ public:
 
         case ISensorChannel::TYPE_UPTIME_S:
             name = "uptime";
+            break;
+
+        case ISensorChannel::TYPE_EXTERNAL_POWER:
+            name = "externalPower";
             break;
 
         default:

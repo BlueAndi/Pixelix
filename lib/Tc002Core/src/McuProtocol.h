@@ -62,20 +62,26 @@ class McuProtocol
 {
 public:
 
+    /** Command: Query the USB state. */
+    static constexpr uint8_t CMD_USB_STATE      = 0x02U;
+
     /** Command: Query the battery state. */
-    static constexpr uint8_t CMD_BATTERY      = 0x03U;
+    static constexpr uint8_t CMD_BATTERY        = 0x03U;
 
     /** Command: Query the MCU version. */
-    static constexpr uint8_t CMD_VERSION      = 0x11U;
+    static constexpr uint8_t CMD_VERSION        = 0x11U;
 
     /** Maximum payload length in bytes. */
-    static constexpr size_t MAX_PAYLOAD       = 32U;
+    static constexpr size_t MAX_PAYLOAD         = 32U;
 
     /** Size of the frame overhead (header, command, length, checksum) in bytes. */
-    static constexpr size_t FRAME_OVERHEAD    = 6U;
+    static constexpr size_t FRAME_OVERHEAD      = 6U;
 
     /** Payload length of the battery reply in bytes: state of charge in %, then the 16-bit big endian raw voltage. */
-    static constexpr size_t BATTERY_REPLY_LEN = 3U;
+    static constexpr size_t BATTERY_REPLY_LEN   = 3U;
+
+    /** Payload length of the USB state reply in bytes. */
+    static constexpr size_t USB_STATE_REPLY_LEN = 1U;
 
     /**
      * Build a frame.
@@ -109,6 +115,16 @@ public:
      * @return Frame size in bytes. If the buffer is too small, it returns 0.
      */
     static size_t buildBatteryQuery(uint8_t* buffer, size_t size);
+
+    /**
+     * Build the query USB state frame.
+     *
+     * @param[out] buffer   Frame buffer
+     * @param[in]  size     Frame buffer size in bytes
+     *
+     * @return Frame size in bytes. If the buffer is too small, it returns 0.
+     */
+    static size_t buildUsbStateQuery(uint8_t* buffer, size_t size);
 
 private:
 

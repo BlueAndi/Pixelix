@@ -138,6 +138,85 @@ private:
 };
 
 /**
+ * External power channel of the battery sensor.
+ */
+class McuBatteryChannelExternalPower : public SensorChannelBool
+{
+public:
+
+    /**
+     * Constructs the external power channel of the battery sensor.
+     */
+    McuBatteryChannelExternalPower() :
+        m_pixelMcu(nullptr)
+    {
+    }
+
+    /**
+     * Destroys the external power channel of the battery sensor.
+     */
+    ~McuBatteryChannelExternalPower()
+    {
+    }
+
+    /**
+     * Get sensor channel type.
+     *
+     * @return Sensor channel type
+     */
+    Type getType() const final
+    {
+        return ISensorChannel::TYPE_EXTERNAL_POWER;
+    }
+
+    /**
+     * Is the device externally powered, e.g. by the charging dock? It returns
+     * what the pixel MCU reported last and doesn't block. Before the first
+     * report it is false.
+     *
+     * @return If externally powered, it will return true otherwise false.
+     */
+    bool getValue() final;
+
+    /**
+     * Set the pixel MCU, which provides the external power state.
+     *
+     * @param[in] pixelMcu  Pixel MCU
+     */
+    void setPixelMcu(const PixelMcu* pixelMcu)
+    {
+        m_pixelMcu = pixelMcu;
+    }
+
+    /**
+     * Get the correction offset. Not supported for a boolean value.
+     *
+     * @return Always false.
+     */
+    bool getOffset() const final
+    {
+        return false;
+    }
+
+    /**
+     * Set correction offset. Not supported for a boolean value.
+     *
+     * @param[in] offset    Not used.
+     */
+    void setOffset(bool offset) final
+    {
+        (void)offset;
+    }
+
+private:
+
+    const PixelMcu* m_pixelMcu; /**< Pixel MCU, which provides the external power state. */
+
+    McuBatteryChannelExternalPower(const McuBatteryChannelExternalPower& channel);
+    McuBatteryChannelExternalPower& operator=(const McuBatteryChannelExternalPower& channel);
+};
+
+/**
  * Battery sensor of the Ulanzi TC002. The pixel MCU measures the battery and
  * reports its state of charge, see PixelMcu.
  */
@@ -150,7 +229,8 @@ public:
      */
     SensorMcuBattery() :
         m_isAvailable(false),
-        m_socChannel()
+        m_socChannel(),
+        m_externalPowerChannel()
     {
     }
 
@@ -224,12 +304,14 @@ private:
      */
     enum ChannelId
     {
-        CHANNEL_ID_SOC = 0, /**< Id of SOC channel. */
-        CHANNEL_ID_MAX      /**< Max. number of supported channels. */
+        CHANNEL_ID_SOC = 0,        /**< Id of SOC channel. */
+        CHANNEL_ID_EXTERNAL_POWER, /**< Id of external power channel. */
+        CHANNEL_ID_MAX             /**< Max. number of supported channels. */
     };
 
-    bool                 m_isAvailable; /**< Is the sensor available? */
-    McuBatteryChannelSoC m_socChannel;  /**< State of charge channel. */
+    bool                           m_isAvailable;          /**< Is the sensor available? */
+    McuBatteryChannelSoC           m_socChannel;           /**< State of charge channel. */
+    McuBatteryChannelExternalPower m_externalPowerChannel; /**< External power channel. */
 
     SensorMcuBattery(const SensorMcuBattery& sensor);
     SensorMcuBattery& operator=(const SensorMcuBattery& sensor);

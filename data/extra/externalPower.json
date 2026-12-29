@@ -1,0 +1,13 @@
+[
+    {
+        "component": "binary_sensor",
+        "discovery": {
+            "name": "External Power",
+            "dev_cla": "plug",
+            "ent_cat": "diagnostic",
+            "val_tpl": "{{ value_json.value }}",
+            "pl_on": "true",
+            "pl_off": "false"
+        }
+    }
+]
