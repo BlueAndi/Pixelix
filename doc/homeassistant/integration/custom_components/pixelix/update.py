@@ -223,6 +223,35 @@ class PixelixFirmwareUpdate(CoordinatorEntity[PixelixCatalogCoordinator], Update
         """
         del version, backup, kwargs
 
+        lock = self._entry.runtime_data.install_lock
+        if self._attr_in_progress or lock.locked():
+            raise HomeAssistantError("Another installation or restore is running on this device.")
+
+        # Claim the device before the first await, so a second call is refused.
+        self._attr_in_progress = True
+        self._attr_update_percentage = None
+        self.async_write_ha_state()
+        try:
+            async with lock:
+                await self._async_prepare_and_install()
+        finally:
+            self._attr_in_progress = False
+            self._attr_update_percentage = None
+            self.async_write_ha_state()
+
+    async def _async_prepare_and_install(self) -> None:
+        """Read the device, select the images and run the installer.
+
+        Args:
+            self: The entity instance.
+
+        Returns:
+            None.
+
+        Raises:
+            HomeAssistantError: The device is not reachable, there are no
+                images for it or the installation failed.
+        """
         client = self._client
         try:
             device_id = await client.async_get_device_id()
@@ -237,15 +266,7 @@ class PixelixFirmwareUpdate(CoordinatorEntity[PixelixCatalogCoordinator], Update
         if release is None or target is None or target not in release.targets:
             raise HomeAssistantError(f"No firmware images of this release for {target}.")
 
-        self._attr_in_progress = True
-        self._attr_update_percentage = None
-        self.async_write_ha_state()
-        try:
-            await self._async_run_installer(release, target, device_id)
-        finally:
-            self._attr_in_progress = False
-            self._attr_update_percentage = None
-            self.async_write_ha_state()
+        await self._async_run_installer(release, target, device_id)
 
     @property
     def _client(self) -> PixelixClient:
@@ -339,6 +360,7 @@ class PixelixFirmwareUpdate(CoordinatorEntity[PixelixCatalogCoordinator], Update
             DOMAIN,
             f"{ISSUE_INSTALL_FAILED}_{self._entry.entry_id}",
             is_fixable=False,
+            is_persistent=True,
             severity=ir.IssueSeverity.ERROR,
             translation_key=ISSUE_INSTALL_FAILED,
             translation_placeholders={
@@ -354,6 +376,7 @@ class PixelixFirmwareUpdate(CoordinatorEntity[PixelixCatalogCoordinator], Update
                 DOMAIN,
                 f"{ISSUE_RESTORE_PENDING}_{self._entry.entry_id}",
                 is_fixable=True,
+                is_persistent=True,
                 severity=ir.IssueSeverity.ERROR,
                 translation_key=ISSUE_RESTORE_PENDING,
                 translation_placeholders={"name": self._entry.title},
@@ -381,7 +404,7 @@ class PixelixFirmwareUpdate(CoordinatorEntity[PixelixCatalogCoordinator], Update
 
         registry = dr.async_get(self.hass)
         identifier = self._entry.unique_id or self._entry.entry_id
-        device = registry.async_get_device(identifiers={(DOMAIN, identifier)})
+        device = registry.async_get_device_by_identifier((DOMAIN, identifier), self._entry.entry_id)
         if device is not None and client.sw_version is not None:
             registry.async_update_device(device.id, sw_version=client.sw_version)
 

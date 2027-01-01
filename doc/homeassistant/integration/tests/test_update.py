@@ -48,7 +48,7 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import (
 )
 
 from custom_components.pixelix import repairs
-from custom_components.pixelix.api import PixelixAuthError, PixelixConnectionError
+from custom_components.pixelix.api import PixelixAuthError, PixelixClient, PixelixConnectionError
 from custom_components.pixelix.catalog import Catalog, FirmwareImages, Release
 from custom_components.pixelix.const import (
     CONF_INCLUDE_PRERELEASES,
@@ -56,6 +56,7 @@ from custom_components.pixelix.const import (
     RELEASE_URL,
 )
 from custom_components.pixelix.installer import InstallStage, PixelixInstallError
+from custom_components.pixelix.update import PixelixFirmwareUpdate
 
 from .helpers import (
     DEVICE_ID_A,
@@ -182,6 +183,22 @@ async def setup_update(
     return entry, entity_id
 
 
+def get_entity(hass: HomeAssistant, entity_id: str) -> PixelixFirmwareUpdate:
+    """Get the update entity object.
+
+    Args:
+        hass: The Home Assistant test instance.
+        entity_id: The entity id of the update entity.
+
+    Returns:
+        The entity of the update platform.
+    """
+    entity = hass.data["entity_components"]["update"].get_entity(entity_id)
+    assert isinstance(entity, PixelixFirmwareUpdate)
+
+    return entity
+
+
 async def call_install(hass: HomeAssistant, entity_id: str) -> None:
     """Call the update.install action.
 
@@ -281,10 +298,11 @@ async def test_unsupported_target_offers_no_update(
     assert "off" == state.state
 
     aioclient_mock.mock_calls.clear()
-    with patched_installer() as installer_class, pytest.raises(HomeAssistantError):
-        await call_install(hass, entity_id)
+    with patched_installer() as installer_class, pytest.raises(HomeAssistantError, match="No firmware images"):
+        await get_entity(hass, entity_id).async_install(None, False)
 
     installer_class.assert_not_called()
+    assert aioclient_mock.mock_calls
     assert all(str(url).endswith("/device") for _, url, _, _ in aioclient_mock.mock_calls)
 
 
@@ -517,6 +535,7 @@ async def test_restore_failure_creates_fixable_issue(
     assert HOST_A in install_issue.translation_placeholders["url"]
     assert restore_issue is not None
     assert restore_issue.is_fixable
+    assert {"entry_id": entry.entry_id} == restore_issue.data
     assert "restore_pending" == restore_issue.translation_key
     assert {"name": entry.title} == restore_issue.translation_placeholders
 
@@ -620,3 +639,211 @@ async def test_restore_repair_flow_aborts_on_failure(
     assert FlowResultType.ABORT == result["type"]
     assert "restore_failed" == result["reason"]
     assert ir.async_get(hass).async_get_issue(DOMAIN, f"restore_pending_{entry.entry_id}") is not None
+
+
+async def test_second_install_is_refused(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_fetch: AsyncMock,
+) -> None:
+    """A second installation is refused while one runs and the installer is built once.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        catalog_fetch: The mock of the catalog download.
+
+    Returns:
+        None.
+    """
+    _, entity_id = await setup_update(hass, aioclient_mock, catalog_fetch, Catalog(STABLE, STABLE))
+    finish = asyncio.Event()
+    started = asyncio.Event()
+
+    async def run(*_args: Any) -> None:
+        """Block until the test lets the installation finish.
+
+        Args:
+            _args: The release, target and device id.
+
+        Returns:
+            None.
+        """
+        started.set()
+        await finish.wait()
+
+    with patched_installer(async_install=AsyncMock(side_effect=run)) as installer_class:
+        first = hass.async_create_task(call_install(hass, entity_id))
+        await started.wait()
+
+        with pytest.raises(HomeAssistantError):
+            await call_install(hass, entity_id)
+        with pytest.raises(HomeAssistantError, match="Another installation"):
+            await get_entity(hass, entity_id).async_install(None, False)
+
+        finish.set()
+        await first
+
+    installer_class.assert_called_once()
+
+
+async def test_entity_claims_device_before_first_await(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_fetch: AsyncMock,
+) -> None:
+    """The entity is in progress before it reads the device, so a parallel call is refused.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        catalog_fetch: The mock of the catalog download.
+
+    Returns:
+        None.
+    """
+    _, entity_id = await setup_update(hass, aioclient_mock, catalog_fetch, Catalog(STABLE, STABLE))
+    entity = get_entity(hass, entity_id)
+
+    finish = asyncio.Event()
+
+    async def read_device_id() -> str:
+        """Answer the device request as soon as the test lets it finish.
+
+        Returns:
+            The device id.
+        """
+        await finish.wait()
+
+        return DEVICE_ID_A
+
+    with (
+        patched_installer() as installer_class,
+        patch.object(PixelixClient, "async_get_device_id", AsyncMock(side_effect=read_device_id)),
+    ):
+        first = hass.async_create_task(entity.async_install(None, False))
+        await asyncio.sleep(0)
+        assert entity.in_progress
+        with pytest.raises(HomeAssistantError, match="Another installation"):
+            await entity.async_install(None, False)
+        finish.set()
+        await first
+
+    installer_class.assert_called_once()
+    assert not entity.in_progress
+
+
+async def test_issues_are_persistent(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_fetch: AsyncMock,
+) -> None:
+    """The issues of a failed installation survive a restart of Home Assistant.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        catalog_fetch: The mock of the catalog download.
+
+    Returns:
+        None.
+    """
+    entry, entity_id = await setup_update(hass, aioclient_mock, catalog_fetch, Catalog(STABLE, STABLE))
+    error = PixelixInstallError("x", InstallStage.RESTORE)
+
+    with patched_installer(async_install=AsyncMock(side_effect=error)), pytest.raises(HomeAssistantError):
+        await call_install(hass, entity_id)
+
+    registry = ir.async_get(hass)
+    for key in ("install_failed", "restore_pending"):
+        issue = registry.async_get_issue(DOMAIN, f"{key}_{entry.entry_id}")
+        assert issue is not None
+        assert issue.is_persistent
+
+
+async def test_restore_repair_flow_is_busy(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_fetch: AsyncMock,
+) -> None:
+    """The repair flow aborts while an installation or restore runs.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        catalog_fetch: The mock of the catalog download.
+
+    Returns:
+        None.
+    """
+    entry, _ = await setup_update(hass, aioclient_mock, catalog_fetch, Catalog(STABLE, STABLE))
+    create_restore_issues(hass, entry)
+    flow = await start_restore_flow(hass, entry)
+
+    async with entry.runtime_data.install_lock:
+        with patched_installer() as installer_class:
+            result = await flow.async_step_confirm({})
+
+    assert FlowResultType.ABORT == result["type"]
+    assert "busy" == result["reason"]
+    installer_class.assert_not_called()
+    assert ir.async_get(hass).async_get_issue(DOMAIN, f"restore_pending_{entry.entry_id}") is not None
+
+
+async def test_restore_repair_flow_without_backup(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_fetch: AsyncMock,
+) -> None:
+    """Without a stored backup the flow aborts and removes the obsolete issues.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        catalog_fetch: The mock of the catalog download.
+
+    Returns:
+        None.
+    """
+    entry, _ = await setup_update(hass, aioclient_mock, catalog_fetch, Catalog(STABLE, STABLE))
+    create_restore_issues(hass, entry)
+    flow = await start_restore_flow(hass, entry)
+
+    with patched_installer(async_restore_backup=AsyncMock(return_value=False)):
+        result = await flow.async_step_confirm({})
+
+    assert FlowResultType.ABORT == result["type"]
+    assert "no_backup" == result["reason"]
+    registry = ir.async_get(hass)
+    assert registry.async_get_issue(DOMAIN, f"install_failed_{entry.entry_id}") is None
+    assert registry.async_get_issue(DOMAIN, f"restore_pending_{entry.entry_id}") is None
+
+
+async def test_restore_repair_flow_without_loaded_entry(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_fetch: AsyncMock,
+) -> None:
+    """The flow aborts if the entry is missing or not loaded.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        catalog_fetch: The mock of the catalog download.
+
+    Returns:
+        None.
+    """
+    entry, _ = await setup_update(hass, aioclient_mock, catalog_fetch, Catalog(STABLE, STABLE))
+    missing = await repairs.async_create_fix_flow(hass, "restore_pending_x", {"entry_id": "unknown"})
+    missing.hass = hass
+
+    assert "restore_failed" == (await missing.async_step_confirm({}))["reason"]
+
+    flow = await start_restore_flow(hass, entry)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    result = await flow.async_step_confirm({})
+
+    assert FlowResultType.ABORT == result["type"]
+    assert "restore_failed" == result["reason"]

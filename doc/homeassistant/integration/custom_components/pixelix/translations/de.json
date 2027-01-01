@@ -94,7 +94,9 @@
                     }
                 },
                 "abort": {
-                    "restore_failed": "Die Konfiguration konnte nicht wiederhergestellt werden. Prüfe, ob das Gerät erreichbar ist und Pixelix ausführt, und versuche es erneut."
+                    "restore_failed": "Die Konfiguration konnte nicht wiederhergestellt werden. Prüfe, ob das Gerät erreichbar ist und Pixelix ausführt, und versuche es erneut.",
+                    "busy": "Auf dem Gerät läuft bereits eine Installation oder Wiederherstellung. Versuche es erneut, wenn sie beendet ist.",
+                    "no_backup": "Es ist keine Konfigurationssicherung gespeichert, es gibt nichts wiederherzustellen."
                 }
             }
         }

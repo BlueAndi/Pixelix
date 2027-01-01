@@ -30,6 +30,7 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from typing import Any
 
 # Home Assistant and voluptuous are provided by the HA runtime only.
@@ -103,6 +104,8 @@ class PixelixRuntimeData:
     hostname: str | None = None
     mqtt_online: bool = False
     mqtt_unsubscribe: Callable[[], None] | None = None
+    # Only one installation or restore may run on a device at a time.
+    install_lock: asyncio.Lock = dataclass_field(default_factory=asyncio.Lock)
 
 
 type PixelixConfigEntry = ConfigEntry[PixelixRuntimeData]

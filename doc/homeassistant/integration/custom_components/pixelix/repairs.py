@@ -26,6 +26,7 @@
 # Imports
 ###############################################################################
 import logging
+from typing import TYPE_CHECKING
 
 # Home Assistant and voluptuous are provided by the HA runtime only.
 # pylint: disable=import-error
@@ -38,6 +39,9 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .api import PixelixAuthError, PixelixError
 from .update import create_installer, delete_issues
+
+if TYPE_CHECKING:
+    from . import PixelixConfigEntry
 
 ###############################################################################
 # Variables
@@ -101,9 +105,26 @@ class PixelixRestoreFlow(RepairsFlow):
                 description_placeholders={"name": entry.title},
             )
 
+        lock = entry.runtime_data.install_lock
+        if lock.locked():
+            return self.async_abort(reason="busy")
+
+        async with lock:
+            return await self._async_restore(entry)
+
+    async def _async_restore(self, entry: "PixelixConfigEntry") -> FlowResult:
+        """Restore the backup of a device.
+
+        Args:
+            self: The flow instance.
+            entry: The config entry of the device.
+
+        Returns:
+            The end of the flow, which is an abort if nothing was restored.
+        """
         installer = create_installer(self.hass, entry, _ignore_progress)
         try:
-            await installer.async_restore_backup()
+            restored = await installer.async_restore_backup()
         except PixelixAuthError:
             entry.async_start_reauth(self.hass)
             return self.async_abort(reason="restore_failed")
@@ -115,8 +136,11 @@ class PixelixRestoreFlow(RepairsFlow):
             )
             return self.async_abort(reason="restore_failed")
 
-        # Without a stored backup there is nothing left to restore.
         delete_issues(self.hass, entry)
+
+        if not restored:
+            # There is nothing left to restore, the issues are obsolete.
+            return self.async_abort(reason="no_backup")
 
         return self.async_create_entry(data={})
 

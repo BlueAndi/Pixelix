@@ -94,7 +94,9 @@
                     }
                 },
                 "abort": {
-                    "restore_failed": "The configuration could not be restored. Check that the device is reachable and runs Pixelix, then try again."
+                    "restore_failed": "The configuration could not be restored. Check that the device is reachable and runs Pixelix, then try again.",
+                    "busy": "Another installation or restore is running on the device. Try again when it has finished.",
+                    "no_backup": "No configuration backup is stored, there is nothing to restore."
                 }
             }
         }
