@@ -31,7 +31,9 @@ from unittest.mock import patch
 # Home Assistant and pytest are provided by the test environment only.
 # pylint: disable=import-error
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from pytest_homeassistant_custom_component.test_util.aiohttp import (
@@ -152,6 +154,83 @@ async def test_remove_entry_cleans_up(
     assert STORE_KEY not in hass_storage
     assert registry.async_get_issue(DOMAIN, f"update_interrupted_{ENTRY_ID}") is None
     assert registry.async_get_issue(DOMAIN, f"updater_unsupported_{ENTRY_ID}") is None
+
+
+async def test_remove_entry_waits_for_running_installation(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_storage: dict[str, Any],
+) -> None:
+    """A device removed during an installation is cleaned up after the installation.
+
+    The installation may still store its backup or create an issue after
+    the removal.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        hass_storage: The storage of the Home Assistant test instance.
+
+    Returns:
+        None.
+    """
+    mock_device_status(aioclient_mock, HOST_A, DEVICE_ID_A)
+    entry = await setup_entry(hass, entry_id=ENTRY_ID)
+    lock = get_install_lock(hass, ENTRY_ID)
+    await lock.acquire()
+
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    # The running installation stores its backup and its issue.
+    seed_backup(hass_storage, {"/configuration/a.json": b"1"}, device_id=DEVICE_ID_A)
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"update_interrupted_{ENTRY_ID}",
+        is_fixable=True,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key="update_interrupted",
+    )
+    lock.release()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert STORE_KEY not in hass_storage
+    assert ir.async_get(hass).async_get_issue(DOMAIN, f"update_interrupted_{ENTRY_ID}") is None
+
+
+async def test_reauthentication_during_installation(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """New credentials are stored at once, the reload waits for the running installation.
+
+    Args:
+        hass: Home Assistant test instance.
+        aioclient_mock: Mock aiohttp client.
+
+    Returns:
+        None.
+    """
+    mock_device_status(aioclient_mock, HOST_A, DEVICE_ID_A)
+    entry = await setup_entry(hass, entry_id=ENTRY_ID)
+    runtime_data = entry.runtime_data
+    result = await entry.start_reauth_flow(hass)
+    lock = get_install_lock(hass, entry.entry_id)
+    await lock.acquire()
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: "han", CONF_PASSWORD: "solo"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_PASSWORD] == "solo"
+    assert entry.runtime_data is runtime_data
+
+    lock.release()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.runtime_data is not runtime_data
 
 
 async def test_downloads_use_verified_session(

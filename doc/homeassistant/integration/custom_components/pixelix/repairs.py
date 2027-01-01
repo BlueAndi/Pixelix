@@ -117,12 +117,7 @@ class PixelixRecoveryFlow(RepairsFlow):
             return self.async_abort(reason="recovery_failed")
 
         if user_input is None:
-            issue = ir.async_get(self.hass).async_get_issue(DOMAIN, interrupted_issue_id(self._entry_id))
-            return self.async_show_form(
-                step_id="confirm",
-                data_schema=vol.Schema({}),
-                description_placeholders=dict(issue.translation_placeholders or {}) if issue is not None else {"name": entry.title},
-            )
+            return await self._async_show_confirm(entry)
 
         lock = get_install_lock(self.hass, self._entry_id)
         if lock.locked():
@@ -130,6 +125,40 @@ class PixelixRecoveryFlow(RepairsFlow):
 
         async with lock:
             return await self._async_recover(entry)
+
+    async def _async_show_confirm(self, entry: "PixelixConfigEntry") -> FlowResult:
+        """Show the confirmation with the placeholders of the issue.
+
+        If the issue is already gone, the placeholders are taken from the
+        stored backup, because the text needs the version and the URL.
+
+        Args:
+            self: The flow instance.
+            entry: The config entry of the device.
+
+        Returns:
+            The form, or the abort if nothing is left to finish.
+        """
+        issue = ir.async_get(self.hass).async_get_issue(DOMAIN, interrupted_issue_id(self._entry_id))
+        placeholders = dict(issue.translation_placeholders or {}) if issue is not None else {}
+
+        reason = "no_backup"
+
+        if not placeholders:
+            try:
+                backup = await BackupStore(self.hass, entry.entry_id).async_load_pending()
+            except BackupCorruptError:
+                backup = None
+                reason = "recovery_failed"
+            if backup is not None:
+                placeholders = interrupted_placeholders(entry.title, backup)
+
+        if not placeholders:
+            result = self.async_abort(reason=reason)
+        else:
+            result = self.async_show_form(step_id="confirm", data_schema=vol.Schema({}), description_placeholders=placeholders)
+
+        return result
 
     async def _async_recover(self, entry: "PixelixConfigEntry") -> FlowResult:
         """Finish the interrupted update of a device with its stored backup.

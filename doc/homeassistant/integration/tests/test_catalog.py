@@ -276,6 +276,8 @@ def test_parse_manifest_tc002_target() -> None:
         direct_target(files=[direct_file("program", -1), direct_file("data.tar")]),
         direct_target(files=[direct_file("program", True), direct_file("data.tar")]),
         direct_target(files=[direct_file("program"), {"name": "data.tar", "sha256": HASH, "url": "x"}]),
+        direct_target(files=[direct_file("program"), {"name": "data.tar", "url": "data.tar", "size": 300}]),
+        direct_target(files=[direct_file("program"), {"name": "data.tar", "sha256": HASH, "size": 300}]),
         direct_target(board=""),
         direct_target(board=None),
         direct_target(kind="other"),

@@ -274,10 +274,15 @@ class PixelixFirmwareUpdate(CoordinatorEntity[PixelixCatalogCoordinator], Update
 
         release = self._selected_release()
         target = client.hw_version
-        direct = None if release is None else find_direct_target(release, target)
-        if release is not None and target is not None and target in release.targets:
+
+        if release is None:
+            raise HomeAssistantError(f"No firmware images of this release for {target}.")
+
+        # An ESP32 target matches exactly, a directly updated board by its prefix.
+        direct = find_direct_target(release, target)
+        if target is not None and target in release.targets:
             await self._async_run_installer(release, target, device_id)
-        elif release is not None and direct is not None:
+        elif direct is not None:
             await self._async_run_direct_installer(release, direct[0], device_id)
         else:
             raise HomeAssistantError(f"No firmware images of this release for {target}.")

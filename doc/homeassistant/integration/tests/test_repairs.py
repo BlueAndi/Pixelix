@@ -46,6 +46,7 @@ from custom_components.pixelix.api import PixelixAuthError
 from custom_components.pixelix.const import DOMAIN
 from custom_components.pixelix.installer import InstallStage, PixelixInstallError
 from custom_components.pixelix.recovery import get_install_lock
+from custom_components.pixelix.repairs import PixelixRecoveryFlow
 
 from .fake_device import ENTRY_ID, STORE_KEY, TARGET, make_release, seed_backup
 from .helpers import DEVICE_ID_A, HOST_A, mock_device_status, setup_entry
@@ -223,6 +224,59 @@ async def test_recovery_flow_is_busy(
     assert "busy" == result["reason"]
     installer.async_install.assert_not_awaited()
     assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID) is not None
+
+
+async def test_recovery_flow_confirm_without_issue_uses_backup(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_storage: dict[str, Any],
+) -> None:
+    """The confirmation takes its placeholders from the backup, if the issue is already gone.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        hass_storage: The storage of the Home Assistant test instance.
+
+    Returns:
+        None.
+    """
+    entry, _ = await setup_interrupted(hass, aioclient_mock, hass_storage)
+    ir.async_delete_issue(hass, DOMAIN, ISSUE_ID)
+    flow = PixelixRecoveryFlow(ENTRY_ID)
+    flow.hass = hass
+
+    form = await flow.async_step_confirm()
+
+    assert FlowResultType.FORM == form["type"]
+    assert {"name": entry.title, "version": "11.0.0", "url": f"http://{HOST_A}"} == form["description_placeholders"]
+
+
+async def test_recovery_flow_confirm_without_issue_and_backup(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Without issue and backup the confirmation aborts, there is nothing to finish.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        hass_storage: The storage of the Home Assistant test instance.
+
+    Returns:
+        None.
+    """
+    await setup_interrupted(hass, aioclient_mock, hass_storage)
+    ir.async_delete_issue(hass, DOMAIN, ISSUE_ID)
+    del hass_storage[STORE_KEY]
+    flow = PixelixRecoveryFlow(ENTRY_ID)
+    flow.hass = hass
+
+    result = await flow.async_step_confirm()
+
+    assert FlowResultType.ABORT == result["type"]
+    assert "no_backup" == result["reason"]
 
 
 async def test_recovery_flow_without_backup(

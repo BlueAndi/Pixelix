@@ -47,6 +47,10 @@ from .const import REQUEST_TIMEOUT, REST_API_PATH, UPLOAD_TIMEOUT
 # Neither the web login nor the content of a notification is ever logged.
 _LOGGER = logging.getLogger(__name__)
 
+# The message of an HTTP 400 answer, with which some devices reject the web
+# login of an upload instead of HTTP 401.
+_UNAUTHORIZED_MESSAGE = "Unauthorized."
+
 ###############################################################################
 # Classes
 ###############################################################################
@@ -436,7 +440,7 @@ class PixelixClient:
         try:
             self._parse_response(status, body.decode("utf-8", errors="replace"))
         except PixelixRequestError as err:
-            if str(err) == "Unauthorized.":
+            if str(err) == _UNAUTHORIZED_MESSAGE:
                 raise PixelixAuthError("The web login was rejected.") from err
 
             raise

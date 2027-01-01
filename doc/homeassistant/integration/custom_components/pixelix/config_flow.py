@@ -71,6 +71,7 @@ from .const import (
     DOMAIN,
     HTTPS_PORT,
 )
+from .recovery import async_reload_after_install, get_install_lock
 from .validation import normalize_name
 
 ###############################################################################
@@ -367,13 +368,19 @@ class PixelixConfigFlow(ConfigFlow, domain=DOMAIN):
                 # Do not store the login of another device in this entry.
                 await self.async_set_unique_id(normalize_name(device_id))
                 self._abort_if_unique_id_mismatch(reason="wrong_device")
-                return self.async_update_reload_and_abort(
-                    entry,
-                    data_updates={
-                        CONF_USERNAME: user_input[CONF_USERNAME],
-                        CONF_PASSWORD: user_input[CONF_PASSWORD],
-                    },
+                data_updates = {
+                    CONF_USERNAME: user_input[CONF_USERNAME],
+                    CONF_PASSWORD: user_input[CONF_PASSWORD],
+                }
+                if not get_install_lock(self.hass, entry.entry_id).locked():
+                    return self.async_update_reload_and_abort(entry, data_updates=data_updates)
+                # A reload now would replace the client of the running installation.
+                self.hass.config_entries.async_update_entry(entry, data={**entry.data, **data_updates})
+                self.hass.async_create_background_task(
+                    async_reload_after_install(self.hass, entry.entry_id),
+                    f"pixelix reload {entry.entry_id}",
                 )
+                return self.async_abort(reason="reauth_successful")
             errors["base"] = error
 
         return self.async_show_form(

@@ -299,6 +299,9 @@ async def async_remove_entry(
 ) -> None:
     """Remove the configuration backup and the repair issues of a device.
 
+    A running installation or repair may still store the backup or create
+    an issue, therefore it is waited for in the background.
+
     Args:
         hass: The Home Assistant instance.
         entry: The removed config entry of the device.
@@ -306,9 +309,34 @@ async def async_remove_entry(
     Returns:
         None.
     """
-    await BackupStore(hass, entry.entry_id).async_remove()
-    delete_issues(hass, entry.entry_id)
-    hass.data.get(INSTALL_LOCKS_KEY, {}).pop(entry.entry_id, None)
+    lock = get_install_lock(hass, entry.entry_id)
+
+    if lock.locked():
+        _LOGGER.info("%s is removed after its running firmware update.", entry.title)
+        hass.async_create_background_task(
+            _async_remove_update_data(hass, entry.entry_id, lock),
+            f"pixelix remove {entry.entry_id}",
+        )
+    else:
+        await _async_remove_update_data(hass, entry.entry_id, lock)
+
+
+async def _async_remove_update_data(hass: HomeAssistant, entry_id: str, lock: asyncio.Lock) -> None:
+    """Remove the configuration backup, the repair issues and the install lock of a device.
+
+    Args:
+        hass: The Home Assistant instance.
+        entry_id: The id of the removed config entry.
+        lock: The install lock of the device, which is held meanwhile.
+
+    Returns:
+        None.
+    """
+    async with lock:
+        await BackupStore(hass, entry_id).async_remove()
+        delete_issues(hass, entry_id)
+
+    hass.data.get(INSTALL_LOCKS_KEY, {}).pop(entry_id, None)
 
 
 async def _async_options_updated(

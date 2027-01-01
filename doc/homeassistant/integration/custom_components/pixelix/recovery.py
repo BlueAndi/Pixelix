@@ -138,6 +138,23 @@ def create_direct_installer(
     return DirectInstaller(entry.runtime_data.client, async_get_clientsession(hass), progress)
 
 
+async def async_reload_after_install(hass: HomeAssistant, entry_id: str) -> None:
+    """Reload a config entry once no installation or repair runs on the device.
+
+    A reload during an installation would replace the client which the
+    installation uses.
+
+    Args:
+        hass: The Home Assistant instance.
+        entry_id: The id of the config entry of the device.
+
+    Returns:
+        None.
+    """
+    async with get_install_lock(hass, entry_id):
+        await hass.config_entries.async_reload(entry_id)
+
+
 def interrupted_issue_id(entry_id: str) -> str:
     """Get the id of the repair issue of an interrupted update.
 

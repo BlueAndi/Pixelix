@@ -168,6 +168,55 @@ async def test_install_missing_version_file_uploads_filesystem(
     assert progress == [10, 30, 50, 70, 100]
 
 
+async def test_install_without_images_for_board_uploads_nothing(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A release without images for the board stops the installation before any download.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+
+    Returns:
+        None.
+    """
+    device = FakeTc002Device(aioclient_mock)
+    release = make_direct_release(board="other-board")
+
+    with pytest.raises(PixelixInstallError, match="provides no images for") as error:
+        await create_direct_installer(hass, []).async_install(release, BOARD, TC002_DEVICE_ID)
+
+    assert error.value.stage is InstallStage.PREPARE
+    assert not device.uploads
+    assert upload_requests(aioclient_mock) == 0
+
+
+async def test_install_download_failure_uploads_nothing(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A failed download stops the installation before any upload.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+
+    Returns:
+        None.
+    """
+    device = FakeTc002Device(aioclient_mock)
+    release = make_direct_release()
+    images = release.direct_targets[BOARD]
+    aioclient_mock.get(images.program_url, status=404)
+    aioclient_mock.get(images.data_url, content=DATA_IMAGE)
+
+    with pytest.raises(PixelixInstallError, match="HTTP 404") as error:
+        await create_direct_installer(hass, []).async_install(release, BOARD, TC002_DEVICE_ID)
+
+    assert error.value.stage is InstallStage.PREPARE
+    assert not device.uploads
+    assert upload_requests(aioclient_mock) == 0
+
+
 async def test_install_checksum_mismatch_uploads_nothing(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:

@@ -47,7 +47,6 @@ from custom_components.pixelix.api import (
     PixelixRequestError,
     PixelixResponseError,
 )
-
 from custom_components.pixelix.const import UPLOAD_TIMEOUT
 
 from .helpers import (

@@ -521,23 +521,7 @@ async def test_e2e_tc002_install_success(
     Returns:
         None.
     """
-    release = make_direct_release()
-    catalog_fetch.return_value = Catalog(release, release)
-    mock_direct_images(aioclient_mock, release)
-    tc002 = FakeTc002Device(aioclient_mock)
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        entry_id=ENTRY_ID,
-        version=2,
-        unique_id=normalize_name(TC002_DEVICE_ID),
-        title="pixelix-CCCCCCCC",
-        data={CONF_HOST: TC002_HOST, CONF_PORT: 443, CONF_SSL: True, CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD},
-    )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    entity_id = er.async_get(hass).async_get_entity_id("update", DOMAIN, f"{entry.unique_id}_firmware")
-    assert entity_id is not None
+    tc002, entity_id = await setup_tc002(hass, aioclient_mock, catalog_fetch)
     state = hass.states.get(entity_id)
     assert state is not None
     assert "on" == state.state
