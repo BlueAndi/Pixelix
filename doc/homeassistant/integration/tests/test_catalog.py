@@ -38,7 +38,11 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import (
 
 from custom_components.pixelix.catalog import (
     CatalogError,
+    DirectImages,
+    Release,
     async_fetch_catalog,
+    find_direct_target,
+    has_target,
     normalize_version,
     parse_manifest,
 )
@@ -50,6 +54,8 @@ from custom_components.pixelix.const import CATALOG_URL
 ENVIRONMENT = "esp32doit-devkit-v1-LED-32x8"
 HASH = "AB" * 32
 BASE = "firmware/v11.0.0/" + ENVIRONMENT + "/"
+BOARD = "ulanzi-tc002"
+DIRECT_BASE = "firmware/v11.0.0/" + BOARD + "/"
 
 ###############################################################################
 # Classes
@@ -100,6 +106,45 @@ def target(
     return entry
 
 
+def direct_file(name: str, size: Any = 1234, sha256: Any = HASH) -> dict[str, Any]:
+    """Create the manifest entry of a file of a direct target.
+
+    Args:
+        name: The file name.
+        size: The size of the file.
+        sha256: The hash of the file.
+
+    Returns:
+        The file entry of a manifest.
+    """
+    return {"name": name, "size": size, "sha256": sha256, "url": DIRECT_BASE + name}
+
+
+def direct_target(
+    board: Any = BOARD,
+    files: list[dict[str, Any]] | None = None,
+    kind: str = "tc002-adb",
+) -> dict[str, Any]:
+    """Create a manifest target, which is installed directly.
+
+    Args:
+        board: The board.
+        files: The file entries, or None for a complete set.
+        kind: The kind of the target.
+
+    Returns:
+        The target entry of a manifest.
+    """
+    if files is None:
+        files = [
+            direct_file("program", 100),
+            direct_file("supervisor", 200),
+            direct_file("data.tar", 300, "cd" * 32),
+            direct_file("libpixelix-boot.so", 400),
+        ]
+    return {"kind": kind, "board": board, "files": files}
+
+
 def release(version: str, prerelease: bool = False) -> dict[str, Any]:
     """Create an entry of releases.json.
 
@@ -130,7 +175,7 @@ def mock_release(aioclient_mock: AiohttpClientMocker, version: str) -> None:
     """
     aioclient_mock.get(
         f"{CATALOG_URL}firmware/v{version}/manifest.json",
-        json={"version": version, "targets": [target()]},
+        json={"version": version, "targets": [target(), direct_target()]},
     )
 
 
@@ -186,7 +231,7 @@ def test_parse_manifest() -> None:
         None.
     """
     spiffs = target("other", [image("firmware.bin"), image("spiffs.bin")])
-    result = parse_manifest({"targets": [target(), spiffs]}, CATALOG_URL)
+    result, direct = parse_manifest({"targets": [target(), spiffs]}, CATALOG_URL)
 
     images = result[ENVIRONMENT]
     expected_base = "https://blueandi.github.io/Pixelix/" + BASE
@@ -196,6 +241,112 @@ def test_parse_manifest() -> None:
     assert images.filesystem_url == expected_base + "littlefs.bin"
     assert images.filesystem_sha256 == HASH.lower()
     assert result["other"].filesystem_file == "spiffs.bin"
+    assert not direct
+
+
+def test_parse_manifest_tc002_target() -> None:
+    """A complete TC002 target gives absolute urls, sizes and lower case hashes.
+
+    Returns:
+        None.
+    """
+    result, direct = parse_manifest({"targets": [target(), direct_target()]}, CATALOG_URL)
+
+    assert list(result) == [ENVIRONMENT]
+    expected_base = "https://blueandi.github.io/Pixelix/" + DIRECT_BASE
+    assert direct == {
+        BOARD: DirectImages(
+            expected_base + "program",
+            HASH.lower(),
+            100,
+            expected_base + "data.tar",
+            "cd" * 32,
+            300,
+        )
+    }
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        direct_target(files=[direct_file("data.tar")]),
+        direct_target(files=[direct_file("program")]),
+        direct_target(files=[direct_file("program", sha256="g" * 64), direct_file("data.tar")]),
+        direct_target(files=[direct_file("program"), direct_file("data.tar", sha256="a" * 63)]),
+        direct_target(files=[direct_file("program", -1), direct_file("data.tar")]),
+        direct_target(files=[direct_file("program", True), direct_file("data.tar")]),
+        direct_target(files=[direct_file("program"), {"name": "data.tar", "sha256": HASH, "url": "x"}]),
+        direct_target(board=""),
+        direct_target(board=None),
+        direct_target(kind="other"),
+    ],
+)
+def test_parse_manifest_tc002_incomplete_left_out(entry: dict[str, Any]) -> None:
+    """A TC002 target which is not installable is left out.
+
+    Args:
+        entry: The invalid target.
+
+    Returns:
+        None.
+    """
+    _, direct = parse_manifest({"targets": [entry]}, CATALOG_URL)
+
+    assert not direct
+
+
+@pytest.mark.parametrize(
+    ("hw_version", "found"),
+    [
+        ("ulanzi-tc002-LED-52x16", True),
+        ("ulanzi-tc002", True),
+        ("ulanzi-tc0021", False),
+        ("ulanzi-tc001-LED-32x8", False),
+        (None, False),
+    ],
+)
+def test_find_direct_target(hw_version: str | None, found: bool) -> None:
+    """A TC002 target matches the board and its layout variants only.
+
+    Args:
+        hw_version: The hwVersion of the device.
+        found: True if a target is expected.
+
+    Returns:
+        None.
+    """
+    _, direct = parse_manifest({"targets": [direct_target()]}, CATALOG_URL)
+    current = Release("11.0.0", "v11.0.0", False, {}, direct)
+
+    result = find_direct_target(current, hw_version)
+
+    assert result == ((BOARD, direct[BOARD]) if found else None)
+
+
+@pytest.mark.parametrize(
+    ("hw_version", "expected"),
+    [
+        (ENVIRONMENT, True),
+        (ENVIRONMENT + "-makapix", False),
+        ("esp32doit-devkit-v1", False),
+        ("ulanzi-tc002-LED-52x16", True),
+        (None, False),
+    ],
+)
+def test_has_target(hw_version: str | None, expected: bool) -> None:
+    """An ESP32 target matches exactly, a TC002 target by its board.
+
+    Args:
+        hw_version: The hwVersion of the device.
+        expected: True if the release is installable.
+
+    Returns:
+        None.
+    """
+    targets, direct = parse_manifest({"targets": [target(), direct_target()]}, CATALOG_URL)
+    current = Release("11.0.0", "v11.0.0", False, targets, direct)
+
+    assert has_target(current, hw_version) is expected
 
 
 def test_manifest_skips_incomplete_targets() -> None:
@@ -215,7 +366,7 @@ def test_manifest_skips_incomplete_targets() -> None:
         target("valid"),
     ]
 
-    result = parse_manifest({"targets": targets}, CATALOG_URL)
+    result, _ = parse_manifest({"targets": targets}, CATALOG_URL)
 
     assert list(result) == ["valid"]
 
@@ -262,6 +413,7 @@ async def test_fetch_catalog_stable_and_latest(
     assert catalog.stable is not None
     assert catalog.stable.version == "11.0.0"
     assert ENVIRONMENT in catalog.stable.targets
+    assert BOARD in catalog.stable.direct_targets
     assert aioclient_mock.call_count == 3
 
 

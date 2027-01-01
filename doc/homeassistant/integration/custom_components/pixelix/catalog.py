@@ -28,7 +28,7 @@
 import asyncio
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import urljoin
@@ -47,6 +47,12 @@ _LOGGER = logging.getLogger(__name__)
 # File name of the firmware image and the possible filesystem images.
 _FIRMWARE_FILE = "firmware.bin"
 _FILESYSTEM_FILES = ("littlefs.bin", "spiffs.bin")
+
+# Kind of a manifest target, which is installed directly on the device, and
+# the names of its files to install.
+_DIRECT_KIND = "tc002-adb"
+_PROGRAM_FILE = "program"
+_DATA_FILE = "data.tar"
 
 _SHA256_PATTERN = re.compile(r"[0-9a-fA-F]{64}")
 
@@ -71,6 +77,18 @@ class FirmwareImages:
 
 
 @dataclass(frozen=True)
+class DirectImages:
+    """The images of a release, which are uploaded directly to the device."""
+
+    program_url: str
+    program_sha256: str
+    program_size: int
+    data_url: str
+    data_sha256: str
+    data_size: int
+
+
+@dataclass(frozen=True)
 class Release:
     """A Pixelix release with the installable targets."""
 
@@ -78,6 +96,7 @@ class Release:
     tag: str
     prerelease: bool
     targets: dict[str, FirmwareImages]
+    direct_targets: dict[str, DirectImages] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -185,7 +204,72 @@ def _parse_target(target: Any, base_url: str) -> tuple[str, FirmwareImages] | No
     return result
 
 
-def parse_manifest(payload: Any, base_url: str) -> dict[str, FirmwareImages]:
+def _parse_files(files: Any, base_url: str) -> dict[str, tuple[str, str, int]]:
+    """Read the file entries of a direct target.
+
+    Args:
+        files: The decoded files of a target.
+        base_url: The base url, to which the file urls are relative.
+
+    Returns:
+        The absolute url, the lower case hash and the size by file name.
+        Entries with an invalid hash or size are left out.
+    """
+    result: dict[str, tuple[str, str, int]] = {}
+
+    if isinstance(files, list):
+        for entry in files:
+            if not isinstance(entry, dict):
+                continue
+            name = entry.get("name")
+            url = entry.get("url")
+            sha256 = entry.get("sha256")
+            size = entry.get("size")
+            if not isinstance(name, str) or not isinstance(url, str):
+                continue
+            if not isinstance(sha256, str) or _SHA256_PATTERN.fullmatch(sha256) is None:
+                continue
+            if not isinstance(size, int) or isinstance(size, bool) or 0 > size:
+                continue
+            result[name] = (urljoin(base_url, url), sha256.lower(), size)
+
+    return result
+
+
+def _parse_direct_target(target: Any, base_url: str) -> tuple[str, DirectImages] | None:
+    """Read one target of a manifest, which is installed directly.
+
+    Args:
+        target: The decoded target.
+        base_url: The base url, to which the file urls are relative.
+
+    Returns:
+        The board and its images, or None if the target is not installable.
+    """
+    result: tuple[str, DirectImages] | None = None
+
+    if isinstance(target, dict):
+        board = target.get("board")
+        files = _parse_files(target.get("files"), base_url)
+        if isinstance(board, str) and 0 < len(board) and _PROGRAM_FILE in files and _DATA_FILE in files:
+            program_url, program_sha256, program_size = files[_PROGRAM_FILE]
+            data_url, data_sha256, data_size = files[_DATA_FILE]
+            result = (
+                board,
+                DirectImages(
+                    program_url,
+                    program_sha256,
+                    program_size,
+                    data_url,
+                    data_sha256,
+                    data_size,
+                ),
+            )
+
+    return result
+
+
+def parse_manifest(payload: Any, base_url: str) -> tuple[dict[str, FirmwareImages], dict[str, DirectImages]]:
     """Read the installable targets of a release manifest.
 
     Args:
@@ -193,8 +277,9 @@ def parse_manifest(payload: Any, base_url: str) -> dict[str, FirmwareImages]:
         base_url: The base url, to which the image urls are relative.
 
     Returns:
-        The images by environment. Targets without a firmware or filesystem
-        image, or with an invalid hash, are left out.
+        The images by environment and the direct images by board. Targets
+        without the required images, or with an invalid hash or size, are
+        left out.
 
     Raises:
         CatalogError: The manifest has no list of targets.
@@ -204,12 +289,56 @@ def parse_manifest(payload: Any, base_url: str) -> dict[str, FirmwareImages]:
         raise CatalogError("The manifest has no list of targets")
 
     result: dict[str, FirmwareImages] = {}
+    direct: dict[str, DirectImages] = {}
     for target in targets:
-        parsed = _parse_target(target, base_url)
-        if parsed is not None:
-            result[parsed[0]] = parsed[1]
+        if isinstance(target, dict) and _DIRECT_KIND == target.get("kind"):
+            parsed_direct = _parse_direct_target(target, base_url)
+            if parsed_direct is not None:
+                direct[parsed_direct[0]] = parsed_direct[1]
+        else:
+            parsed = _parse_target(target, base_url)
+            if parsed is not None:
+                result[parsed[0]] = parsed[1]
+
+    return result, direct
+
+
+def find_direct_target(release: Release, hw_version: str | None) -> tuple[str, DirectImages] | None:
+    """Find the direct target of a release, which matches a device.
+
+    Args:
+        release: The release.
+        hw_version: The hwVersion of the device, or None.
+
+    Returns:
+        The board and the images of the first target, whose board is the
+        hwVersion or a prefix of it followed by a dash, or None.
+    """
+    result: tuple[str, DirectImages] | None = None
+
+    if hw_version is not None:
+        for board, images in release.direct_targets.items():
+            if hw_version == board or hw_version.startswith(board + "-"):
+                result = (board, images)
+                break
 
     return result
+
+
+def has_target(release: Release, hw_version: str | None) -> bool:
+    """Check if a release can be installed on a device.
+
+    Args:
+        release: The release.
+        hw_version: The hwVersion of the device, or None.
+
+    Returns:
+        True if an ESP32 target matches the hwVersion exactly or a direct
+        target matches it.
+    """
+    esp32 = hw_version is not None and hw_version in release.targets
+
+    return esp32 or find_direct_target(release, hw_version) is not None
 
 
 async def _async_get_json(session: aiohttp.ClientSession, url: str) -> Any:
@@ -263,12 +392,9 @@ async def _async_fetch_release(
     manifest_url = urljoin(base_url, manifest)
     payload = await _async_get_json(session, manifest_url)
 
-    return Release(
-        version,
-        tag,
-        entry.get("prerelease") is True,
-        parse_manifest(payload, base_url),
-    )
+    targets, direct_targets = parse_manifest(payload, base_url)
+
+    return Release(version, tag, entry.get("prerelease") is True, targets, direct_targets)
 
 
 async def async_fetch_catalog(
