@@ -26,8 +26,11 @@
 # Imports
 ###############################################################################
 from collections.abc import Iterator
+from unittest.mock import AsyncMock, patch
 
 import pytest
+
+from custom_components.pixelix.catalog import Catalog
 
 ###############################################################################
 # Variables
@@ -56,3 +59,20 @@ def auto_enable_custom_integrations(enable_custom_integrations: object) -> Itera
     del enable_custom_integrations
 
     yield
+
+
+@pytest.fixture(autouse=True)
+def catalog_fetch() -> Iterator[AsyncMock]:
+    """Replace the download of the release catalog by an empty catalog.
+
+    A test which needs a catalog sets ``return_value`` or ``side_effect`` of
+    the mock.
+
+    Yields:
+        The mock, which replaces async_fetch_catalog of the coordinator.
+    """
+    with patch(
+        "custom_components.pixelix.coordinator.async_fetch_catalog",
+        new=AsyncMock(return_value=Catalog(None, None)),
+    ) as mock:
+        yield mock

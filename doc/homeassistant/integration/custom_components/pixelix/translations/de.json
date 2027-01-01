@@ -57,5 +57,19 @@
             "reauth_successful": "Die Web-Anmeldedaten wurden aktualisiert.",
             "wrong_device": "Unter dieser Adresse meldet sich ein anderes Gerät mit einem anderen Hostnamen. Wurde der Hostname geändert, entferne das Gerät und füge es erneut hinzu."
         }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "title": "Pixelix-Optionen",
+                "description": "Wähle, welche Releases als Firmware-Update angeboten werden.",
+                "data": {
+                    "include_prereleases": "Vorabversionen einbeziehen"
+                },
+                "data_description": {
+                    "include_prereleases": "Biete auch Vorabversionen (Release Candidates) als Firmware-Update an. Ohne diese Option werden nur stabile Releases angeboten."
+                }
+            }
+        }
     }
 }

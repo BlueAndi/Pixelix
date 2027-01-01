@@ -50,6 +50,7 @@ from homeassistant.const import (
     CONF_SSL,
     CONF_USERNAME,
     CONF_VERIFY_SSL,
+    Platform,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import (
@@ -83,12 +84,15 @@ from .const import (
     MODEL,
     SERVICE_NOTIFY,
 )
+from .coordinator import async_get_catalog_coordinator
 from .validation import max_bytes, normalize_name
 
 ###############################################################################
 # Variables
 ###############################################################################
 _LOGGER = logging.getLogger(__name__)
+
+PLATFORMS = [Platform.UPDATE]
 
 
 @dataclass
@@ -244,6 +248,16 @@ async def async_setup_entry(
         **_device_name(registry, identifiers, client, entry),
         **_device_details(client),
     )
+
+    # The catalog is shared by all devices. An unreachable catalog does not
+    # block the setup, the next scheduled refresh retries.
+    coordinator = async_get_catalog_coordinator(hass)
+    if coordinator.data is None:
+        await coordinator.async_refresh()
+
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+
     return True
 
 
@@ -257,14 +271,27 @@ async def async_unload_entry(
         entry: The config entry of the device.
 
     Returns:
-        True, because there is nothing to release.
+        True if the platforms were unloaded.
     """
-    del hass
-
     if entry.runtime_data.mqtt_unsubscribe is not None:
         entry.runtime_data.mqtt_unsubscribe()
 
-    return True
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def _async_options_updated(
+    hass: HomeAssistant, entry: PixelixConfigEntry
+) -> None:
+    """Reload the config entry after its options were changed.
+
+    Args:
+        hass: The Home Assistant instance.
+        entry: The config entry of the device.
+
+    Returns:
+        None.
+    """
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_migrate_entry(

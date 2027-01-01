@@ -57,5 +57,19 @@
             "reauth_successful": "The web login was updated.",
             "wrong_device": "Another device with a different host name answers at this address. If the host name was changed, remove the device and add it again."
         }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "title": "Pixelix options",
+                "description": "Choose which releases are offered as firmware update.",
+                "data": {
+                    "include_prereleases": "Include pre-releases"
+                },
+                "data_description": {
+                    "include_prereleases": "Offer pre-releases (release candidates) as firmware update, too. Without it, only stable releases are offered."
+                }
+            }
+        }
     }
 }

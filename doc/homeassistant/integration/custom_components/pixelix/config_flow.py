@@ -32,7 +32,12 @@ from collections.abc import Mapping
 # pylint: disable=import-error
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -41,9 +46,11 @@ from homeassistant.const import (
     CONF_USERNAME,
     CONF_VERIFY_SSL,
 )
+from homeassistant.core import callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -57,6 +64,7 @@ from .api import (
     PixelixError,
 )
 from .const import (
+    CONF_INCLUDE_PRERELEASES,
     DEFAULT_PASSWORD,
     DEFAULT_PORT,
     DEFAULT_USERNAME,
@@ -129,6 +137,21 @@ class PixelixConfigFlow(ConfigFlow, domain=DOMAIN):
         self._port = DEFAULT_PORT
         self._ssl = False
         self._name = ""
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        """Get the options flow of a config entry.
+
+        Args:
+            config_entry: The config entry of the device.
+
+        Returns:
+            The options flow.
+        """
+        del config_entry
+
+        return PixelixOptionsFlow()
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -451,6 +474,39 @@ class PixelixConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return error, device_id, hostname
 
+
+class PixelixOptionsFlow(OptionsFlow):
+    """Change the options of a Pixelix device."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask whether pre-releases are offered as firmware update.
+
+        Args:
+            self: The options flow instance.
+            user_input: The form input. It is None for the first call,
+                which shows the form.
+
+        Returns:
+            The form, or the entry which stores the options.
+        """
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_INCLUDE_PRERELEASES,
+                        default=self.config_entry.options.get(
+                            CONF_INCLUDE_PRERELEASES, False
+                        ),
+                    ): BooleanSelector(),
+                }
+            ),
+        )
 
 ###############################################################################
 # Functions
