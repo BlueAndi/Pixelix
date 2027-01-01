@@ -729,7 +729,7 @@ class FirmwareInstaller:
         message = _UNSUPPORTED_UPDATER_MESSAGE.format(host=self._host)
 
         try:
-            await updater.async_activate_app_partition()
+            await updater.async_change_partition_legacy()
         except PixelixConnectionError:
             # The updater may restart before its answer is sent.
             _LOGGER.debug("%s did not confirm the return to Pixelix.", self._host)

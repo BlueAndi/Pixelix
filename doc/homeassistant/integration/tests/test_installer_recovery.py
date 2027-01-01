@@ -446,7 +446,8 @@ async def test_legacy_updater_is_left_unchanged(
 
     assert error.value.stage is InstallStage.SWITCH
     assert "PixelixUpdater v2.0.0 or newer (flash it via USB)" in str(error.value)
-    assert requested(aioclient_mock, "get", "/activateAppPartition")
+    assert requested(aioclient_mock, "get", "/change-partition")
+    assert not requested(aioclient_mock, "get", "/activateAppPartition")
     assert not device.uploads
     assert device.mode == "app"
     assert device.sw_version == OLD_SW_VERSION
@@ -513,8 +514,8 @@ async def test_legacy_updater_refusing_return_names_web_interface(
     monkeypatch.setattr(installer, "UPDATER_TIMEOUT", 0.01)
     monkeypatch.setattr(
         PixelixUpdaterClient,
-        "async_activate_app_partition",
-        AsyncMock(side_effect=PixelixUpdaterError("Refused.", "ACTIVATE_FAILED")),
+        "async_change_partition_legacy",
+        AsyncMock(side_effect=PixelixUpdaterError("Refused.", "HTTP_500")),
     )
     device = FakeDevice(aioclient_mock)
     device.legacy_updater = True

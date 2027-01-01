@@ -200,6 +200,45 @@ async def test_activate_app_partition(
     assert len(aioclient_mock.mock_calls) == 1
 
 
+async def test_change_partition_legacy(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """An updater older than v2.0.0 returns to the application with /change-partition.
+
+    Args:
+        hass: Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+
+    Returns:
+        None.
+    """
+    aioclient_mock.get(f"{UPDATER_URL}/change-partition", text="Partition switched. Restarting...")
+
+    await create_client(hass).async_change_partition_legacy()
+
+    assert len(aioclient_mock.mock_calls) == 1
+
+
+async def test_change_partition_legacy_refused(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A refused switch of an updater older than v2.0.0 is an updater error.
+
+    Args:
+        hass: Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+
+    Returns:
+        None.
+    """
+    aioclient_mock.get(f"{UPDATER_URL}/change-partition", status=500, text="App0 partition not found!")
+
+    with pytest.raises(PixelixUpdaterError) as excinfo:
+        await create_client(hass).async_change_partition_legacy()
+
+    assert excinfo.value.code == "HTTP_500"
+
+
 async def test_updater_error_code(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:

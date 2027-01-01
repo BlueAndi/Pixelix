@@ -390,7 +390,7 @@ async def test_old_updater_returns_device_and_blocks_offer(
     with pytest.raises(HomeAssistantError, match="v2.0.0"):
         await call_install(hass, entity_id)
 
-    assert requested(aioclient_mock, "get", "/activateAppPartition")
+    assert requested(aioclient_mock, "get", "/change-partition")
     assert not device.uploads
     assert device.mode == "app"
     assert device.sw_version == OLD_SW_VERSION

@@ -92,6 +92,7 @@ _UPDATER_ROUTES = (
     ("get", "/partitionSize"),
     ("post", "/upload.html"),
     ("get", "/activateAppPartition"),
+    ("get", "/change-partition"),
 )
 
 ###############################################################################
@@ -251,8 +252,15 @@ class FakeDevice:
         if self._is_booting() or self.mode != "updater" or not self.answers_in_updater:
             return _unreachable(method, url)
 
+        # An updater older than v2.0.0 returns to the application with
+        # /change-partition and answers it with plain text.
+        if self.legacy_updater and url.path == "/change-partition":
+            self._activate()
+            return AiohttpClientMockResponse(method, url, text="Partition switched. Restarting...")
+
         # The updater redirects every unknown path to its HTML start page.
-        if self.legacy_updater and url.path in ("/hostname", "/partitionSize"):
+        legacy_unknown = ("/hostname", "/partitionSize", "/activateAppPartition")
+        if url.path == "/change-partition" or (self.legacy_updater and url.path in legacy_unknown):
             return AiohttpClientMockResponse(
                 method,
                 url,

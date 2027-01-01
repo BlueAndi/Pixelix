@@ -237,6 +237,34 @@ class PixelixUpdaterClient:
         """
         await self._async_request("GET", "/activateAppPartition")
 
+    async def async_change_partition_legacy(self) -> None:
+        """Make an updater older than v2.0.0 boot the application.
+
+        Such an updater has no ``/activateAppPartition``, it switches with
+        ``/change-partition`` and answers with plain text instead of JSON.
+
+        Args:
+            self: The client instance.
+
+        Returns:
+            None.
+
+        Raises:
+            PixelixConnectionError: The updater is not reachable.
+            PixelixAuthError: The web login was rejected.
+            PixelixUpdaterError: The updater refused the switch.
+        """
+        status, _ = await async_send(
+            self._session,
+            "GET",
+            self._base_url.with_path("/change-partition"),
+            headers=self._headers,
+            timeout=REQUEST_TIMEOUT,
+        )
+
+        if status != HTTPStatus.OK:
+            raise PixelixUpdaterError(f"The updater answered with HTTP {status}.", f"HTTP_{status}")
+
     # pylint: disable-next=too-many-arguments
     async def _async_request(
         self,
