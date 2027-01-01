@@ -27,6 +27,7 @@
 ###############################################################################
 import logging
 from collections.abc import Callable
+from http import HTTPStatus
 
 # Home Assistant and its libraries are provided by the HA runtime only.
 # pylint: disable=import-error
@@ -38,6 +39,7 @@ from .api import (
     PixelixAuthError,
     PixelixClient,
     PixelixError,
+    PixelixRequestError,
     PixelixResponseError,
 )
 from .catalog import DirectImages, Release, normalize_version
@@ -58,6 +60,8 @@ _PROGRESS_FIRMWARE_UPLOADED = 70
 _PROGRESS_VERIFIED = 100
 
 _FILESYSTEM_NOT_APPLIED_MESSAGE = "The filesystem update was not applied."
+
+_NO_ANSWER_MESSAGE = "The device did not answer after the firmware update."
 
 _ROLLBACK_MESSAGE = (
     "The device runs version {version} instead of {release}. "
@@ -169,7 +173,7 @@ class DirectInstaller:
         self._progress(_PROGRESS_DOWNLOADED)
 
         self._stage = InstallStage.FLASH
-        if await self._client.async_get_filesystem_version() != release.version:
+        if await self._async_read_filesystem_version() != release.version:
             await self._async_upload(DirectUpdateKind.FILESYSTEM, data)
             self._progress(_PROGRESS_FILESYSTEM_UPLOADED)
             self._stage = InstallStage.VERIFY
@@ -222,6 +226,29 @@ class DirectInstaller:
             result.append(content)
 
         return result[0], result[1]
+
+    async def _async_read_filesystem_version(self) -> str | None:
+        """Read the version of the filesystem of the device.
+
+        A device without a version file has an unknown filesystem version,
+        therefore its filesystem is updated.
+
+        Args:
+            self: The installer instance.
+
+        Returns:
+            The version without a leading ``v``, or None if it is unknown.
+
+        Raises:
+            PixelixError: The request failed.
+        """
+        try:
+            return await self._client.async_get_filesystem_version()
+        except PixelixRequestError as err:
+            if err.status != HTTPStatus.NOT_FOUND:
+                raise
+            _LOGGER.debug("%s has no filesystem version.", self._host)
+            return None
 
     async def _async_upload(self, kind: DirectUpdateKind, content: bytes) -> None:
         """Upload an image to the device.
@@ -298,10 +325,13 @@ class DirectInstaller:
             None.
 
         Raises:
-            PixelixInstallError: The device does not run the release version
-                in time, or it is another device.
+            PixelixInstallError: The device does not answer or does not run
+                the release version in time, or it is another device.
             PixelixAuthError: The web login was rejected.
         """
+
+        answered = False
+        answered_version: str | None = None
 
         async def read_device_id() -> str:
             """Read the device id and accept only the release version.
@@ -313,20 +343,24 @@ class DirectInstaller:
                 PixelixResponseError: The device runs another version.
                 PixelixError: The request failed.
             """
+            nonlocal answered, answered_version
             reported_id = await self._client.async_get_device_id()
-            version = normalize_version(self._client.sw_version)
-            if version != release.version:
-                raise PixelixResponseError(f"The device runs version {version}.")
+            answered = True
+            answered_version = normalize_version(self._client.sw_version)
+            if answered_version != release.version:
+                raise PixelixResponseError(f"The device runs version {answered_version}.")
             return reported_id
 
         try:
             reported_id = await async_poll(
-                read_device_id, APP_TIMEOUT, "", InstallStage.VERIFY
+                read_device_id, APP_TIMEOUT, _NO_ANSWER_MESSAGE, InstallStage.VERIFY
             )
         except PixelixInstallError as err:
+            if not answered:
+                raise
             raise PixelixInstallError(
                 _ROLLBACK_MESSAGE.format(
-                    version=normalize_version(self._client.sw_version) or "unknown",
+                    version=answered_version or "unknown",
                     release=release.version,
                 ),
                 InstallStage.VERIFY,

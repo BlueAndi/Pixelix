@@ -137,6 +137,37 @@ async def test_install_skips_filesystem_at_release_version(
     assert progress == [10, 30, 50, 70, 100]
 
 
+async def test_install_missing_version_file_uploads_filesystem(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A device without a filesystem version gets the filesystem uploaded.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+
+    Returns:
+        None.
+    """
+    device = FakeTc002Device(aioclient_mock)
+    device.fs_version = None
+    release = make_direct_release()
+    mock_direct_images(aioclient_mock, release)
+    progress: list[int] = []
+
+    await create_direct_installer(hass, progress).async_install(
+        release, BOARD, TC002_DEVICE_ID
+    )
+
+    assert device.uploads == [
+        ("filesystem", DATA_IMAGE),
+        ("firmware", PROGRAM_IMAGE),
+    ]
+    assert device.fs_version == NEW_SW_VERSION
+    assert device.sw_version == NEW_SW_VERSION
+    assert progress == [10, 30, 50, 70, 100]
+
+
 async def test_install_checksum_mismatch_uploads_nothing(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
@@ -220,6 +251,65 @@ async def test_install_busy_fails_in_flash(
     assert not requested(aioclient_mock, "get", "/rest/api/v1/device")
 
 
+async def test_install_busy_on_firmware_fails_in_flash(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A refused firmware upload is not retried.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+
+    Returns:
+        None.
+    """
+    device = FakeTc002Device(aioclient_mock)
+    device.fs_version = NEW_SW_VERSION
+    device.busy = True
+    release = make_direct_release()
+    mock_direct_images(aioclient_mock, release)
+
+    with pytest.raises(PixelixInstallError) as error:
+        await create_direct_installer(hass, []).async_install(
+            release, BOARD, TC002_DEVICE_ID
+        )
+
+    assert error.value.stage is InstallStage.FLASH
+    assert error.value.updater_url is None
+    assert str(error.value) == BUSY_MESSAGE
+    assert upload_requests(aioclient_mock) == 1
+    assert not requested(aioclient_mock, "get", "/rest/api/v1/device")
+
+
+async def test_install_no_answer_after_firmware_fails_in_verify(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A device which does not answer after the firmware upload is reported as such.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+
+    Returns:
+        None.
+    """
+    device = FakeTc002Device(aioclient_mock)
+    device.fs_version = NEW_SW_VERSION
+    device.restart_refusals = 10**9
+    release = make_direct_release()
+    mock_direct_images(aioclient_mock, release)
+
+    with pytest.raises(PixelixInstallError) as error:
+        await create_direct_installer(hass, []).async_install(
+            release, BOARD, TC002_DEVICE_ID
+        )
+
+    assert error.value.stage is InstallStage.VERIFY
+    assert error.value.updater_url is None
+    assert str(error.value) == "The device did not answer after the firmware update."
+    assert device.uploads == [("firmware", PROGRAM_IMAGE)]
+
+
 async def test_install_rollback_fails_in_verify(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
@@ -248,7 +338,6 @@ async def test_install_rollback_fails_in_verify(
         f"The device runs version {OLD_SW_VERSION.removeprefix('v')} instead of 11.0.0. "
         "The supervisor may have rolled the firmware back."
     )
-    assert "rolled the firmware back" in str(error.value)
     assert device.sw_version == OLD_SW_VERSION
 
 
@@ -275,6 +364,7 @@ async def test_install_filesystem_not_applied_fails_in_verify(
         )
 
     assert error.value.stage is InstallStage.VERIFY
+    assert error.value.updater_url is None
     assert str(error.value) == "The filesystem update was not applied."
     assert device.uploads == [("filesystem", DATA_IMAGE)]
 

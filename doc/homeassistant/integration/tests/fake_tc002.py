@@ -25,7 +25,6 @@
 ###############################################################################
 # Imports
 ###############################################################################
-import hashlib
 import json
 from http import HTTPStatus
 from typing import Any
@@ -45,7 +44,7 @@ from custom_components.pixelix.catalog import DirectImages, Release
 from custom_components.pixelix.const import CATALOG_URL, REST_API_PATH
 from custom_components.pixelix.direct_installer import DirectInstaller
 
-from .fake_device import NEW_SW_VERSION, OLD_SW_VERSION, _unreachable
+from .fake_device import NEW_SW_VERSION, OLD_SW_VERSION, _sha256, _unreachable
 from .helpers import PASSWORD, USERNAME, form_fields
 
 ###############################################################################
@@ -92,7 +91,8 @@ class FakeTc002Device:
             None.
         """
         self.sw_version = OLD_SW_VERSION
-        self.fs_version = OLD_SW_VERSION
+        # None: the device has no /version.json.
+        self.fs_version: str | None = OLD_SW_VERSION
         self.hw_version = HW_VERSION
         self.device_id = TC002_DEVICE_ID
         self.uploads: list[tuple[str, bytes]] = []
@@ -159,7 +159,7 @@ class FakeTc002Device:
                 },
             )
         elif route == ("get", "/fs/file"):
-            if url.query.get("path") == "/version.json":
+            if url.query.get("path") == "/version.json" and self.fs_version is not None:
                 response = AiohttpClientMockResponse(
                     method,
                     url,
@@ -275,18 +275,6 @@ def _error(
         status=status,
         json={"status": "error", "error": {"msg": message}},
     )
-
-
-def _sha256(content: bytes) -> str:
-    """Calculate the hash of an image.
-
-    Args:
-        content: The content of the image.
-
-    Returns:
-        The SHA-256 as lower case hex string.
-    """
-    return hashlib.sha256(content).hexdigest()
 
 
 def make_direct_release(
