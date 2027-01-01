@@ -44,6 +44,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.entity_component import async_update_entity
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.test_util.aiohttp import (
@@ -403,6 +404,49 @@ async def test_old_updater_returns_device_and_blocks_offer(
     assert state is not None
     assert "off" == state.state
     assert "10.0.0" == state.attributes["latest_version"]
+
+
+async def test_e2e_old_updater_repair_replaces_interrupted_issue(
+    hass: HomeAssistant,
+    device: FakeDevice,
+    hass_storage: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A repair which meets an updater older than v2.0.0 ends the interrupted update.
+
+    The device got back to Pixelix by hand after an earlier attempt, the
+    repair then finds the old updater. The interrupted update is replaced by
+    the issue of the too old updater, so the repair is not offered forever.
+
+    Args:
+        hass: The Home Assistant test instance.
+        device: The simulated device.
+        hass_storage: The storage of the Home Assistant test instance.
+        monkeypatch: The pytest monkeypatch fixture.
+
+    Returns:
+        None.
+    """
+    monkeypatch.setattr(installer, "UPDATER_TIMEOUT", 0.01)
+    seed_backup(hass_storage, CONFIG_FILES)
+    device.legacy_updater = True
+    entity_id = await setup_device(hass)
+    assert get_issue(hass, INTERRUPTED_ISSUE) is not None
+
+    assert FlowResultType.ABORT == await run_repair(hass)
+
+    assert not device.uploads
+    assert device.mode == "app"
+    assert device.files == CONFIG_FILES
+    assert get_issue(hass, INTERRUPTED_ISSUE) is None
+    issue = get_issue(hass, UNSUPPORTED_ISSUE)
+    assert issue is not None
+    assert {"entry_id": ENTRY_ID, "sw_version": OLD_SW_VERSION} == issue.data
+    # The entity shows the blocked offer with its next poll.
+    await async_update_entity(hass, entity_id)
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert "off" == state.state
 
 
 async def setup_tc002(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, catalog_fetch: AsyncMock) -> tuple[FakeTc002Device, str]:

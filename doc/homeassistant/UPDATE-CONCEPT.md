@@ -91,7 +91,7 @@ The stored backup is the record of an update in progress. Besides the configurat
 | 1–3 | Unchanged, Pixelix running | Installation fails. A backup taken by this attempt is removed, the device still has its configuration. |
 | 4 | Pixelix refused the switch | The marker is reset, the backup of this attempt is removed. |
 | 4–5 | Updater of this device, another device or nothing answers | The fixable repair issue *update interrupted* is created. Nothing is uploaded to an updater whose hostname does not match. |
-| 5, updater older than v2.0.0 | Legacy updater without `/hostname` | The device is sent back with `activateAppPartition`, nothing is flashed. The issue *updater unsupported* is created and no update is offered until the firmware version changes (PixelixUpdater v2.0.0 or newer has to be flashed via USB). |
+| 5, updater older than v2.0.0 | Legacy updater without `/hostname` | The device is sent back with `activateAppPartition`, nothing is flashed. The issue *updater unsupported* is created and no update is offered until the firmware version changes (PixelixUpdater v2.0.0 or newer has to be flashed via USB). The same applies if the repair of an interrupted update finds it: the backup is obsolete, because such an updater never got an image, and the issue *update interrupted* is removed. |
 | 6 | Updater running, app partition possibly incomplete | `activateAppPartition` is **not** called. Issue *update interrupted*. |
 | 7–8 | New firmware not up within the timeout | Issue *update interrupted*. Recovery from a firmware which never starts depends on [open point 1](#open-points). |
 | 9 | New firmware running with default configuration | Issue *update interrupted*. |

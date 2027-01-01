@@ -635,8 +635,8 @@ class FirmwareInstaller:
 
         The backup is marked before the request, because from then on the
         configuration of the device may be lost. The mark is taken back if
-        Pixelix refuses the request or if the updater is too old, unless an
-        earlier attempt set it.
+        Pixelix refuses the request, unless an earlier attempt set it, and
+        always if the updater is too old.
 
         Args:
             self: The installer instance.
@@ -671,7 +671,7 @@ class FirmwareInstaller:
 
         # The device most likely runs the updater from now on.
         self._updater_url = updater.base_url
-        hostname = await self._async_poll_updater(updater, backup, marked_before)
+        hostname = await self._async_poll_updater(updater, backup)
 
         if not is_updater_of(hostname, device_id):
             self._updater_url = None
@@ -683,7 +683,7 @@ class FirmwareInstaller:
         return updater
 
     async def _async_poll_updater(
-        self, updater: PixelixUpdaterClient, backup: Backup, marked_before: bool
+        self, updater: PixelixUpdaterClient, backup: Backup
     ) -> str:
         """Wait until the updater answers with its hostname.
 
@@ -695,7 +695,6 @@ class FirmwareInstaller:
             self: The installer instance.
             updater: The client of the updater.
             backup: The stored configuration backup.
-            marked_before: Whether an earlier attempt marked the backup.
 
         Returns:
             The hostname of the updater.
@@ -737,22 +736,23 @@ class FirmwareInstaller:
             )
         except PixelixInstallError:
             if legacy:
-                await self._async_leave_legacy_updater(updater, backup, marked_before)
+                await self._async_leave_legacy_updater(updater, backup)
             raise
 
     async def _async_leave_legacy_updater(
-        self, updater: PixelixUpdaterClient, backup: Backup, marked_before: bool
+        self, updater: PixelixUpdaterClient, backup: Backup
     ) -> None:
         """Return the device from an updater older than v2.0.0 to Pixelix.
 
-        Nothing was flashed, therefore the device boots its unchanged
-        Pixelix with its configuration.
+        Such an updater never got an image, not even in an earlier attempt,
+        therefore the device boots its unchanged Pixelix with its
+        configuration. The backup is marked as obsolete again, also if an
+        earlier attempt marked it, so no interrupted update is left behind.
 
         Args:
             self: The installer instance.
             updater: The client of the updater.
             backup: The stored configuration backup.
-            marked_before: Whether an earlier attempt marked the backup.
 
         Returns:
             None.
@@ -769,9 +769,8 @@ class FirmwareInstaller:
                 type(err).__name__,
             )
 
-        if not marked_before:
-            self._switch_requested = False
-            await self._async_reset_flash_started(backup)
+        self._switch_requested = False
+        await self._async_reset_flash_started(backup)
 
         self._updater_url = None
         raise PixelixUpdaterUnsupportedError(_UNSUPPORTED_UPDATER_MESSAGE.format(host=self._host))

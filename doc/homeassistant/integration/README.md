@@ -140,7 +140,7 @@ The latest release is read from the release catalog on GitHub Pages (`https://bl
 
 A device is only offered an update if the release contains installable images for its hardware. The native application is not updated this way and shows no update. The Ulanzi TC002 is updated directly, see [Ulanzi TC002](#ulanzi-tc002).
 
-The update of an ESP32 device requires **PixelixUpdater v2.0.0 or newer** on the device. The PixelixUpdater can not be updated over the air; flash a newer one via USB. An older PixelixUpdater is detected during the switch: the device is returned to Pixelix unchanged, the repair issue *PixelixUpdater of ... is too old* is shown and no update is offered until the device reports another firmware version.
+The update of an ESP32 device requires **PixelixUpdater v2.0.0 or newer** on the device. The PixelixUpdater can not be updated over the air; flash a newer one via USB. An older PixelixUpdater is detected during the switch: the device is returned to Pixelix unchanged, the repair issue *PixelixUpdater of ... is too old* is shown and no update is offered until the device reports another firmware version. This also applies to the repair of an interrupted update: it replaces the issue *Pixelix update of ... interrupted* with this issue.
 
 ### What the installation does (ESP32)
 

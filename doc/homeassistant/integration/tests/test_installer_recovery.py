@@ -453,6 +453,45 @@ async def test_legacy_updater_is_left_unchanged(
     assert STORE_KEY not in hass_storage
 
 
+async def test_legacy_updater_resets_earlier_marker(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_storage: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An updater older than v2.0.0 makes the backup of an earlier attempt obsolete.
+
+    Such an updater never got an image, so the configuration of the device
+    is unchanged and the backup is no record of an interrupted update.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        hass_storage: The storage of the Home Assistant test instance.
+        monkeypatch: The pytest monkeypatch fixture.
+
+    Returns:
+        None.
+    """
+    monkeypatch.setattr(installer, "UPDATER_TIMEOUT", 0.01)
+    seed_backup(hass_storage, {"/configuration/a.json": b"1"})
+    device = FakeDevice(aioclient_mock)
+    device.files = {"/configuration/a.json": b"1"}
+    device.legacy_updater = True
+    release = make_release()
+    mock_catalog_images(aioclient_mock, release)
+
+    with pytest.raises(PixelixUpdaterUnsupportedError):
+        await create_installer(hass, []).async_install(release, TARGET, DEVICE_ID)
+
+    assert not device.uploads
+    assert device.mode == "app"
+    assert device.files == {"/configuration/a.json": b"1"}
+    data = stored_backup(hass_storage)
+    assert data is not None
+    assert data["flash_started"] is False
+
+
 async def test_activate_connection_error_continues_to_verify(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,

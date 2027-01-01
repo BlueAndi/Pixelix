@@ -44,7 +44,6 @@ from .catalog import Release, find_direct_target, has_target, normalize_version
 from .const import (
     CONF_INCLUDE_PRERELEASES,
     DOMAIN,
-    ISSUE_UPDATER_UNSUPPORTED,
     RELEASE_URL,
 )
 from .coordinator import PixelixCatalogCoordinator, async_get_catalog_coordinator
@@ -54,6 +53,7 @@ from .recovery import (
     async_sync_interrupted_issue,
     create_direct_installer,
     create_installer,
+    create_unsupported_issue,
     delete_issues,
     get_install_lock,
     unsupported_issue_id,
@@ -379,7 +379,7 @@ class PixelixFirmwareUpdate(CoordinatorEntity[PixelixCatalogCoordinator], Update
             entry.async_start_reauth(self.hass)
             raise HomeAssistantError("The web login was rejected.") from err
         except PixelixUpdaterUnsupportedError:
-            self._create_unsupported_issue()
+            create_unsupported_issue(self.hass, entry)
             await async_sync_interrupted_issue(self.hass, entry.entry_id, entry.title)
             raise
         except PixelixInstallError:
@@ -418,30 +418,6 @@ class PixelixFirmwareUpdate(CoordinatorEntity[PixelixCatalogCoordinator], Update
             raise HomeAssistantError("The web login was rejected.") from err
 
         await async_refresh_device_version(self.hass, entry)
-
-    def _create_unsupported_issue(self) -> None:
-        """Tell the user that the PixelixUpdater of the device is too old.
-
-        The issue records the version of the device, so no update is offered
-        until the device runs another version.
-
-        Args:
-            self: The entity instance.
-
-        Returns:
-            None.
-        """
-        ir.async_create_issue(
-            self.hass,
-            DOMAIN,
-            unsupported_issue_id(self._entry.entry_id),
-            is_fixable=False,
-            is_persistent=True,
-            severity=ir.IssueSeverity.ERROR,
-            translation_key=ISSUE_UPDATER_UNSUPPORTED,
-            translation_placeholders={"name": self._entry.title},
-            data={"entry_id": self._entry.entry_id, "sw_version": self._client.sw_version or ""},
-        )
 
 
 ###############################################################################

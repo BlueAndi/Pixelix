@@ -205,6 +205,32 @@ def create_interrupted_issue(hass: HomeAssistant, entry_id: str, title: str, bac
     )
 
 
+def create_unsupported_issue(hass: HomeAssistant, entry: "PixelixConfigEntry") -> None:
+    """Tell the user that the PixelixUpdater of the device is too old.
+
+    The issue records the version of the device, so no update is offered
+    until the device runs another version.
+
+    Args:
+        hass: The Home Assistant instance.
+        entry: The config entry of the device.
+
+    Returns:
+        None.
+    """
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        unsupported_issue_id(entry.entry_id),
+        is_fixable=False,
+        is_persistent=True,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=ISSUE_UPDATER_UNSUPPORTED,
+        translation_placeholders={"name": entry.title},
+        data={"entry_id": entry.entry_id, "sw_version": entry.runtime_data.client.sw_version or ""},
+    )
+
+
 async def async_sync_interrupted_issue(hass: HomeAssistant, entry_id: str, title: str) -> bool:
     """Show the repair issue exactly while an interrupted update is stored.
 

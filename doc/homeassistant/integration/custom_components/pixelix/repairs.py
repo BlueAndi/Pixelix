@@ -41,10 +41,12 @@ from homeassistant.helpers import issue_registry as ir
 from .api import PixelixAuthError, PixelixError
 from .backup import BackupCorruptError, BackupStore
 from .const import DOMAIN
+from .installer import PixelixUpdaterUnsupportedError
 from .recovery import (
     async_refresh_device_version,
     async_sync_interrupted_issue,
     create_installer,
+    create_unsupported_issue,
     delete_issues,
     get_install_lock,
     interrupted_issue_id,
@@ -159,6 +161,8 @@ class PixelixRecoveryFlow(RepairsFlow):
                 entry.title,
                 type(err).__name__,
             )
+            if isinstance(err, PixelixUpdaterUnsupportedError):
+                create_unsupported_issue(self.hass, entry)
             await async_sync_interrupted_issue(self.hass, entry.entry_id, entry.title)
             if isinstance(err, PixelixAuthError):
                 entry.async_start_reauth(self.hass)
