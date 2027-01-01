@@ -32,6 +32,7 @@ import time
 from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from http import HTTPStatus
+from typing import TypeVar
 
 # Home Assistant and its libraries are provided by the HA runtime only.
 # pylint: disable=import-error
@@ -62,6 +63,9 @@ from .updater_api import ImageKind, PixelixUpdaterClient, async_resolve_ipv4, is
 ###############################################################################
 # Neither the web login nor a file or image content is ever logged.
 _LOGGER = logging.getLogger(__name__)
+
+# The result of a polled request.
+_T = TypeVar("_T")
 
 # The directory of the device configuration, and the files which are
 # deleted before the backup is written back.
@@ -381,11 +385,17 @@ class FirmwareInstaller:
                 self._updater_url,
             )
 
-        firmware = await self._async_download(
-            images.firmware_url, images.firmware_sha256
+        firmware = await async_download(
+            self._download_session,
+            images.firmware_url,
+            images.firmware_sha256,
+            self._updater_url,
         )
-        filesystem = await self._async_download(
-            images.filesystem_url, images.filesystem_sha256
+        filesystem = await async_download(
+            self._download_session,
+            images.filesystem_url,
+            images.filesystem_sha256,
+            self._updater_url,
         )
 
         if updater is None:
@@ -492,48 +502,6 @@ class FirmwareInstaller:
             return None
 
         return updater if is_updater_of(hostname, device_id) else None
-
-    async def _async_download(self, url: str, sha256: str) -> bytes:
-        """Download an image and check its hash.
-
-        Args:
-            self: The installer instance.
-            url: The URL of the image.
-            sha256: The expected SHA-256 as hex string.
-
-        Returns:
-            The content of the image.
-
-        Raises:
-            PixelixInstallError: The download failed or the hash differs.
-        """
-        try:
-            async with asyncio.timeout(DOWNLOAD_TIMEOUT):
-                async with self._download_session.get(url) as response:
-                    status = response.status
-                    content = await response.read()
-        except (aiohttp.ClientError, TimeoutError) as err:
-            raise PixelixInstallError(
-                f"The download of {url} failed.",
-                InstallStage.PREPARE,
-                self._updater_url,
-            ) from err
-
-        if status != HTTPStatus.OK:
-            raise PixelixInstallError(
-                f"The download of {url} failed with HTTP {status}.",
-                InstallStage.PREPARE,
-                self._updater_url,
-            )
-
-        if hashlib.sha256(content).hexdigest() != sha256.lower():
-            raise PixelixInstallError(
-                f"The image {url} does not match its checksum.",
-                InstallStage.PREPARE,
-                self._updater_url,
-            )
-
-        return content
 
     async def _async_load_backup(self) -> Backup | None:
         """Read the configuration backup of an earlier installation.
@@ -760,10 +728,12 @@ class FirmwareInstaller:
             return hostname
 
         try:
-            return await self._async_poll(
+            return await async_poll(
                 read_hostname,
                 UPDATER_TIMEOUT,
                 "The PixelixUpdater did not answer in time.",
+                self._stage,
+                self._updater_url,
             )
         except PixelixInstallError:
             if legacy:
@@ -866,10 +836,12 @@ class FirmwareInstaller:
                 on another device or with another version.
             PixelixAuthError: The web login was rejected.
         """
-        reported_id = await self._async_poll(
+        reported_id = await async_poll(
             self._client.async_get_device_id,
             APP_TIMEOUT,
             "Pixelix did not start after the installation.",
+            self._stage,
+            self._updater_url,
         )
         version = normalize_version(self._client.sw_version)
 
@@ -912,44 +884,6 @@ class FirmwareInstaller:
         await self._store.async_remove()
         _LOGGER.debug("Restored %d files of %s.", len(backup), self._host)
 
-    async def _async_poll(
-        self,
-        attempt: Callable[[], Awaitable[str]],
-        timeout: float,
-        message: str,
-    ) -> str:
-        """Repeat a request until it succeeds or the time is up.
-
-        The device restarts meanwhile, therefore every error except a
-        rejected web login is expected.
-
-        Args:
-            self: The installer instance.
-            attempt: Sends the request.
-            timeout: The time limit in seconds.
-            message: The reason of the error after the time limit.
-
-        Returns:
-            The result of the first successful request.
-
-        Raises:
-            PixelixInstallError: The time is up.
-            PixelixAuthError: The web login was rejected.
-        """
-        deadline = time.monotonic() + timeout
-
-        while True:
-            await asyncio.sleep(POLL_INTERVAL)
-            try:
-                return await attempt()
-            except PixelixAuthError:
-                raise
-            except PixelixError as err:
-                if deadline <= time.monotonic():
-                    raise PixelixInstallError(
-                        message, self._stage, self._updater_url
-                    ) from err
-
     def _create_updater(self, ip_address: str) -> PixelixUpdaterClient:
         """Create the client of the updater of the device.
 
@@ -968,3 +902,95 @@ class FirmwareInstaller:
 ###############################################################################
 # Functions
 ###############################################################################
+
+
+async def async_download(
+    session: aiohttp.ClientSession,
+    url: str,
+    sha256: str,
+    updater_url: str | None = None,
+) -> bytes:
+    """Download an image and check its hash.
+
+    Args:
+        session: The HTTP session for the download, which verifies
+            certificates.
+        url: The URL of the image.
+        sha256: The expected SHA-256 as hex string.
+        updater_url: The URL of the web interface of the PixelixUpdater,
+            which a failure reports, if the device may run it.
+
+    Returns:
+        The content of the image.
+
+    Raises:
+        PixelixInstallError: The download failed or the hash differs.
+    """
+    try:
+        async with asyncio.timeout(DOWNLOAD_TIMEOUT):
+            async with session.get(url) as response:
+                status = response.status
+                content = await response.read()
+    except (aiohttp.ClientError, TimeoutError) as err:
+        raise PixelixInstallError(
+            f"The download of {url} failed.",
+            InstallStage.PREPARE,
+            updater_url,
+        ) from err
+
+    if status != HTTPStatus.OK:
+        raise PixelixInstallError(
+            f"The download of {url} failed with HTTP {status}.",
+            InstallStage.PREPARE,
+            updater_url,
+        )
+
+    if hashlib.sha256(content).hexdigest() != sha256.lower():
+        raise PixelixInstallError(
+            f"The image {url} does not match its checksum.",
+            InstallStage.PREPARE,
+            updater_url,
+        )
+
+    return content
+
+
+async def async_poll(
+    attempt: Callable[[], Awaitable[_T]],
+    timeout: float,
+    message: str,
+    stage: InstallStage,
+    updater_url: str | None = None,
+) -> _T:
+    """Repeat a request until it succeeds or the time is up.
+
+    The device restarts meanwhile, therefore every error except a
+    rejected web login is expected. An attempt which gets an answer, but
+    not the expected one, raises a PixelixError to be repeated.
+
+    Args:
+        attempt: Sends the request.
+        timeout: The time limit in seconds.
+        message: The reason of the error after the time limit.
+        stage: The stage of the installation, which the error reports.
+        updater_url: The URL of the web interface of the PixelixUpdater,
+            which the error reports, if the device may run it.
+
+    Returns:
+        The result of the first successful request.
+
+    Raises:
+        PixelixInstallError: The time is up.
+        PixelixAuthError: The web login was rejected.
+    """
+    deadline = time.monotonic() + timeout
+
+    while True:
+        await asyncio.sleep(POLL_INTERVAL)
+        try:
+            return await attempt()
+        except PixelixAuthError:
+            raise
+        except PixelixError as err:
+            if deadline <= time.monotonic():
+                raise PixelixInstallError(message, stage, updater_url) from err
