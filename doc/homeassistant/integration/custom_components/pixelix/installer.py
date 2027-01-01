@@ -32,6 +32,7 @@ import logging
 import socket
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from enum import StrEnum
 from http import HTTPStatus
 from typing import Any
@@ -88,6 +89,11 @@ _NO_BACKUP_MESSAGE = (
     "Return to Pixelix in the updater web interface first."
 )
 
+_CORRUPT_BACKUP_MESSAGE = (
+    "The stored configuration backup is unreadable. It is kept unchanged, "
+    "check the Home Assistant storage or restore the configuration manually."
+)
+
 ###############################################################################
 # Classes
 ###############################################################################
@@ -103,6 +109,18 @@ class InstallStage(StrEnum):
     ACTIVATE = "activate"
     VERIFY = "verify"
     RESTORE = "restore"
+
+
+@dataclass
+class _Backup:
+    """The configuration of a device, stored during an installation.
+
+    The storage holds ``{"files": {<path>: <base64>}, "ip_address": <ipv4>}``;
+    the address is stored before the switch to the updater.
+    """
+
+    files: dict[str, bytes]
+    ip_address: str | None = None
 
 
 class PixelixInstallError(HomeAssistantError):
@@ -192,8 +210,48 @@ class FirmwareInstaller:
             PixelixInstallError: The installation failed.
             PixelixAuthError: The web login was rejected.
         """
+        self._stage = InstallStage.PREPARE
+        self._updater_url = None
+        await self._async_guard(self._async_run(release, target, device_id))
+        _LOGGER.info(
+            "Installed version %s on %s.", release.version, self._host
+        )
+
+    async def async_restore_backup(self) -> bool:
+        """Restore a stored configuration backup, e.g. after a failed restore.
+
+        Args:
+            self: The installer instance.
+
+        Returns:
+            True if a backup was restored, False if none is stored.
+
+        Raises:
+            PixelixInstallError: The backup is unreadable or the restore
+                failed.
+            PixelixAuthError: The web login was rejected.
+        """
+        self._stage = InstallStage.RESTORE
+        self._updater_url = None
+
+        return await self._async_guard(self._async_restore_stored())
+
+    async def _async_guard(self, work: Awaitable[bool]) -> bool:
+        """Run a step and report its failure with the stage.
+
+        Args:
+            self: The installer instance.
+            work: The step to run.
+
+        Returns:
+            The result of the step.
+
+        Raises:
+            PixelixInstallError: The step failed.
+            PixelixAuthError: The web login was rejected.
+        """
         try:
-            await self._async_run(release, target, device_id)
+            return await work
         except PixelixAuthError:
             _LOGGER.warning(
                 "Installation on %s failed in stage %s: the web login was rejected.",
@@ -222,13 +280,31 @@ class FirmwareInstaller:
             )
             raise
 
-        _LOGGER.info(
-            "Installed version %s on %s.", release.version, self._host
-        )
+    async def _async_restore_stored(self) -> bool:
+        """Restore the stored configuration backup, if there is one.
+
+        Args:
+            self: The installer instance.
+
+        Returns:
+            True if a backup was restored, False if none is stored.
+
+        Raises:
+            PixelixInstallError: The backup is unreadable.
+            PixelixError: A request failed.
+        """
+        backup = await self._async_load_backup()
+
+        if backup is None:
+            return False
+
+        await self._async_restore(backup.files)
+
+        return True
 
     async def _async_run(
         self, release: Release, target: str, device_id: str
-    ) -> None:
+    ) -> bool:
         """Run all stages of the installation.
 
         Args:
@@ -238,16 +314,26 @@ class FirmwareInstaller:
             device_id: The device id, which Pixelix reported before.
 
         Returns:
-            None.
+            True.
 
         Raises:
             PixelixInstallError: A stage failed.
             PixelixError: A request failed.
         """
-        self._stage = InstallStage.PREPARE
-        self._updater_url = None
         backup = await self._async_load_backup()
-        updater = await self._async_find_updater(device_id, backup is not None)
+        updater = await self._async_find_updater(device_id, backup)
+
+        # An earlier installation failed in the restore, finish it.
+        if (
+            updater is None
+            and backup is not None
+            and normalize_version(self._client.sw_version) == release.version
+        ):
+            self._stage = InstallStage.RESTORE
+            await self._async_restore(backup.files)
+            self._progress(_PROGRESS_RESTORED)
+            return True
+
         images = release.targets.get(target)
 
         if images is None:
@@ -271,7 +357,7 @@ class FirmwareInstaller:
                 backup = await self._async_backup()
             self._progress(_PROGRESS_BACKED_UP)
             self._stage = InstallStage.SWITCH
-            updater = await self._async_switch_to_updater(device_id)
+            updater = await self._async_switch_to_updater(device_id, backup)
             self._progress(_PROGRESS_IN_UPDATER)
 
         await self._async_flash(updater, images, firmware, filesystem)
@@ -282,22 +368,26 @@ class FirmwareInstaller:
 
         self._stage = InstallStage.VERIFY
         await self._async_verify(release, device_id)
-        self._updater_url = None
         self._progress(_PROGRESS_VERIFIED)
 
         self._stage = InstallStage.RESTORE
-        await self._async_restore(backup)
+        await self._async_restore(backup.files)
         self._progress(_PROGRESS_RESTORED)
 
+        return True
+
     async def _async_find_updater(
-        self, device_id: str, has_backup: bool
+        self, device_id: str, backup: _Backup | None
     ) -> PixelixUpdaterClient | None:
         """Find out whether the device runs Pixelix or is left in its updater.
+
+        The updater answers every unknown path, therefore Pixelix requests
+        may get an invalid answer instead of a connection error.
 
         Args:
             self: The installer instance.
             device_id: The device id, which Pixelix reported before.
-            has_backup: True if a configuration backup is stored.
+            backup: The stored configuration backup, if any.
 
         Returns:
             None if Pixelix runs, or the client of the PixelixUpdater of the
@@ -310,15 +400,20 @@ class FirmwareInstaller:
         """
         try:
             reported_id = await self._client.async_get_device_id()
-        except PixelixConnectionError as err:
-            updater = await self._async_probe_updater(device_id)
+        except PixelixAuthError:
+            raise
+        except PixelixError as err:
+            ip_address = backup.ip_address if backup is not None else None
+            if ip_address is None:
+                ip_address = await async_resolve_ipv4(self._host)
+            updater = await self._async_probe_updater(ip_address, device_id)
             if updater is None:
                 raise PixelixInstallError(
                     f"The device {self._host} is not reachable.",
                     InstallStage.PREPARE,
                 ) from err
             self._updater_url = updater.base_url
-            if not has_backup:
+            if backup is None:
                 raise PixelixInstallError(
                     _NO_BACKUP_MESSAGE, InstallStage.SWITCH, updater.base_url
                 ) from err
@@ -337,12 +432,13 @@ class FirmwareInstaller:
         return None
 
     async def _async_probe_updater(
-        self, device_id: str
+        self, ip_address: str, device_id: str
     ) -> PixelixUpdaterClient | None:
         """Check once whether the updater of the device answers.
 
         Args:
             self: The installer instance.
+            ip_address: The IPv4 address of the device.
             device_id: The device id, which Pixelix reported before.
 
         Returns:
@@ -350,10 +446,9 @@ class FirmwareInstaller:
             answers.
 
         Raises:
-            PixelixConnectionError: The host can not be resolved.
             PixelixAuthError: The web login was rejected.
         """
-        updater = self._create_updater(await async_resolve_ipv4(self._host))
+        updater = self._create_updater(ip_address)
 
         try:
             hostname = await updater.async_get_hostname()
@@ -406,76 +501,132 @@ class FirmwareInstaller:
 
         return content
 
-    async def _async_load_backup(self) -> dict[str, bytes] | None:
+    async def _async_load_backup(self) -> _Backup | None:
         """Read the configuration backup of an earlier installation.
 
         Args:
             self: The installer instance.
 
         Returns:
-            The content of the backed up files by path, or None if no
-            backup is stored.
+            The backup, or None if no backup is stored.
+
+        Raises:
+            PixelixInstallError: The stored backup is unreadable. It is kept
+                and never overwritten.
         """
         data = await self._store.async_load()
-        files = data.get("files") if isinstance(data, dict) else None
 
-        if not isinstance(files, dict):
+        if data is None:
             return None
 
-        return {
-            str(path): base64.b64decode(content)
-            for path, content in files.items()
+        files = data.get("files") if isinstance(data, dict) else None
+        ip_address = data.get("ip_address") if isinstance(data, dict) else None
+
+        try:
+            if not isinstance(files, dict) or not isinstance(ip_address, str | None):
+                raise ValueError("The backup has an invalid format.")
+            return _Backup(
+                {
+                    str(path): base64.b64decode(content, validate=True)
+                    for path, content in files.items()
+                },
+                ip_address,
+            )
+        except (ValueError, TypeError) as err:
+            raise PixelixInstallError(
+                _CORRUPT_BACKUP_MESSAGE, self._stage, self._updater_url
+            ) from err
+
+    async def _async_save_backup(self, backup: _Backup) -> None:
+        """Store the configuration backup and check that it was written.
+
+        The storage only logs a failed write, therefore the backup is read
+        back.
+
+        Args:
+            self: The installer instance.
+            backup: The backup to store.
+
+        Returns:
+            None.
+
+        Raises:
+            PixelixInstallError: The backup was not stored.
+        """
+        data: dict[str, Any] = {
+            "files": {
+                path: base64.b64encode(content).decode("ascii")
+                for path, content in backup.files.items()
+            }
         }
 
-    async def _async_backup(self) -> dict[str, bytes]:
+        if backup.ip_address is not None:
+            data["ip_address"] = backup.ip_address
+
+        await self._store.async_save(data)
+
+        if await self._store.async_load() != data:
+            raise PixelixInstallError(
+                "The configuration backup could not be stored in Home Assistant.",
+                self._stage,
+            )
+
+    async def _async_backup(self) -> _Backup:
         """Read the configuration of the device and store it.
 
         Args:
             self: The installer instance.
 
         Returns:
-            The content of the backed up files by path.
+            The backup.
 
         Raises:
+            PixelixInstallError: The backup was not stored.
             PixelixError: A request failed.
         """
-        files: dict[str, bytes] = {}
+        backup = _Backup({})
 
         for path in await self._client.async_list_files(_CONFIG_DIRECTORY):
-            files[path] = await self._client.async_read_file(path)
+            backup.files[path] = await self._client.async_read_file(path)
 
-        await self._store.async_save(
-            {
-                "files": {
-                    path: base64.b64encode(content).decode("ascii")
-                    for path, content in files.items()
-                }
-            }
+        await self._async_save_backup(backup)
+        _LOGGER.debug(
+            "Backed up %d files of %s.", len(backup.files), self._host
         )
-        _LOGGER.debug("Backed up %d files of %s.", len(files), self._host)
 
-        return files
+        return backup
 
     async def _async_switch_to_updater(
-        self, device_id: str
+        self, device_id: str, backup: _Backup
     ) -> PixelixUpdaterClient:
         """Restart the device into its updater and wait until it answers.
+
+        The IPv4 address is stored with the backup first, because the
+        updater can not be found by the host name of an mDNS host.
 
         Args:
             self: The installer instance.
             device_id: The device id, which Pixelix reported before.
+            backup: The stored configuration backup.
 
         Returns:
             The client of the updater.
 
         Raises:
-            PixelixInstallError: The updater did not answer in time or it
-                belongs to another device.
+            PixelixInstallError: The backup could not be stored, the updater
+                did not answer in time or it belongs to another device.
             PixelixError: A request failed.
         """
-        updater = self._create_updater(await async_resolve_ipv4(self._host))
+        ip_address = await async_resolve_ipv4(self._host)
+        updater = self._create_updater(ip_address)
+
+        if backup.ip_address != ip_address:
+            backup.ip_address = ip_address
+            await self._async_save_backup(backup)
 
         await self._client.async_partition_change()
+        # The device most likely runs the updater from now on.
+        self._updater_url = updater.base_url
         hostname = await self._async_poll(
             updater.async_get_hostname,
             UPDATER_TIMEOUT,
@@ -483,12 +634,11 @@ class FirmwareInstaller:
         )
 
         if not _is_updater_of(hostname, device_id):
+            self._updater_url = None
             raise PixelixInstallError(
                 f"The PixelixUpdater at {updater.base_url} belongs to another device.",
                 InstallStage.SWITCH,
             )
-
-        self._updater_url = updater.base_url
 
         return updater
 
@@ -559,18 +709,19 @@ class FirmwareInstaller:
         )
         version = normalize_version(self._client.sw_version)
 
+        # Pixelix answers, therefore the device no longer runs the updater.
+        self._updater_url = None
+
         if reported_id != device_id:
             raise PixelixInstallError(
                 f"{self._host} is another device than the updated one.",
                 InstallStage.VERIFY,
-                self._updater_url,
             )
 
         if version != release.version:
             raise PixelixInstallError(
                 f"The device runs version {version} instead of {release.version}.",
                 InstallStage.VERIFY,
-                self._updater_url,
             )
 
     async def _async_restore(self, backup: dict[str, bytes]) -> None:

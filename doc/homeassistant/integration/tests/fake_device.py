@@ -25,6 +25,7 @@
 ###############################################################################
 # Imports
 ###############################################################################
+import base64
 import hashlib
 from fnmatch import fnmatch
 from http import HTTPStatus
@@ -34,21 +35,28 @@ from typing import Any
 # Home Assistant is provided by the test environment only.
 # pylint: disable=import-error
 import aiohttp
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from pytest_homeassistant_custom_component.test_util.aiohttp import (
     AiohttpClientMocker,
     AiohttpClientMockResponse,
 )
 from yarl import URL
 
+from custom_components.pixelix.api import PixelixClient
 from custom_components.pixelix.catalog import FirmwareImages, Release
 from custom_components.pixelix.const import CATALOG_URL, REST_API_PATH
+from custom_components.pixelix.installer import FirmwareInstaller
 from custom_components.pixelix.updater_api import ImageKind
 
-from .helpers import form_fields
+from .helpers import HOST_A, PASSWORD, USERNAME, form_fields
 
 ###############################################################################
 # Variables
 ###############################################################################
+ENTRY_ID = "entry_a"
+STORE_KEY = f"pixelix.backup.{ENTRY_ID}"
+
 # The build target of the simulated device.
 TARGET = "ulanzi-tc001-LED-32x8"
 
@@ -125,6 +133,9 @@ class FakeDevice:
         self.restarts = 0
         self.fail_upload_code: str | None = None
         self.answers_in_updater = True
+        self.boot_failures = 0
+        self._refusals = 0
+        self._same_server = URL(app_base_url).origin() == URL(updater_base_url).origin()
 
         for method, path in _APP_ROUTES:
             aioclient_mock.request(
@@ -158,6 +169,18 @@ class FakeDevice:
         route = (method.lower(), url.path.removeprefix(REST_API_PATH))
         result: Any = None
 
+        if self._is_booting():
+            return _unreachable(method, url)
+
+        # The updater redirects every unknown path to its HTML start page.
+        if self.mode == "updater" and self.answers_in_updater and self._same_server:
+            return AiohttpClientMockResponse(
+                method,
+                url,
+                text="<!DOCTYPE html><html><body>PixelixUpdater</body></html>",
+                headers={"Content-Type": "text/html"},
+            )
+
         if self.mode != "app":
             return _unreachable(method, url)
 
@@ -189,6 +212,7 @@ class FakeDevice:
             }
         elif route == ("post", "/partitionChange"):
             self.mode = "updater"
+            self._refusals = self.boot_failures
         else:
             self.restarts += 1
 
@@ -214,7 +238,7 @@ class FakeDevice:
         headers = self._mock.mock_calls[-1][3]
         result: dict[str, Any] = {"message": "Done."}
 
-        if self.mode != "updater" or not self.answers_in_updater:
+        if self._is_booting() or self.mode != "updater" or not self.answers_in_updater:
             return _unreachable(method, url)
 
         if url.path == "/hostname":
@@ -243,10 +267,30 @@ class FakeDevice:
             self.uploads.append((name, content))
         else:
             self.mode = "app"
+            self._refusals = self.boot_failures
             self.sw_version = self.activated_sw_version
             self.files = dict(DEFAULT_FILES)
 
         return AiohttpClientMockResponse(method, url, json={"data": result})
+
+    def _is_booting(self) -> bool:
+        """Refuse a request while the device restarts.
+
+        After each switch of the partition, the device refuses the number
+        of requests given by ``boot_failures``.
+
+        Args:
+            self: The device instance.
+
+        Returns:
+            True if the request is refused.
+        """
+        booting = self.mode == "off" or 0 < self._refusals
+
+        if 0 < self._refusals:
+            self._refusals -= 1
+
+        return booting
 
     def _list(self, directory: str, page: int) -> list[dict[str, Any]]:
         """List one page of the files in a directory.
@@ -351,3 +395,124 @@ def mock_catalog_images(
     for images in release.targets.values():
         aioclient_mock.get(images.firmware_url, content=firmware)
         aioclient_mock.get(images.filesystem_url, content=filesystem)
+
+
+def create_installer(
+    hass: HomeAssistant,
+    progress: list[int],
+    client: PixelixClient | None = None,
+    host: str = HOST_A,
+) -> FirmwareInstaller:
+    """Create an installer for the test device.
+
+    Args:
+        hass: The Home Assistant instance.
+        progress: The list which collects the reported progress.
+        client: The client of the device, or None for one which talks plain
+            HTTP to the test address.
+        host: The host of the device, as the config entry holds it.
+
+    Returns:
+        The installer.
+    """
+    session = async_get_clientsession(hass)
+
+    if client is None:
+        client = PixelixClient(session, HOST_A, 80, USERNAME, PASSWORD)
+
+    return FirmwareInstaller(
+        hass,
+        ENTRY_ID,
+        client,
+        session,
+        host,
+        USERNAME,
+        PASSWORD,
+        progress.append,
+    )
+
+
+def seed_backup(
+    hass_storage: dict[str, Any],
+    files: dict[str, bytes],
+    ip_address: str | None = None,
+) -> None:
+    """Store a configuration backup of an earlier installation.
+
+    Args:
+        hass_storage: The storage of the Home Assistant test instance.
+        files: The content of the backed up files by path.
+        ip_address: The stored IPv4 address of the device, if any.
+
+    Returns:
+        None.
+    """
+    data: dict[str, Any] = {
+        "files": {
+            path: base64.b64encode(content).decode("ascii")
+            for path, content in files.items()
+        }
+    }
+
+    if ip_address is not None:
+        data["ip_address"] = ip_address
+
+    seed_store(hass_storage, data)
+
+
+def seed_store(hass_storage: dict[str, Any], data: Any) -> None:
+    """Put raw data into the storage of the configuration backup.
+
+    Args:
+        hass_storage: The storage of the Home Assistant test instance.
+        data: The data of the storage.
+
+    Returns:
+        None.
+    """
+    hass_storage[STORE_KEY] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": STORE_KEY,
+        "data": data,
+    }
+
+
+def stored_files(hass_storage: dict[str, Any]) -> dict[str, bytes] | None:
+    """Read the configuration backup from the storage.
+
+    Args:
+        hass_storage: The storage of the Home Assistant test instance.
+
+    Returns:
+        The content of the backed up files by path, or None if no backup is
+        stored.
+    """
+    entry = hass_storage.get(STORE_KEY)
+
+    if entry is None:
+        return None
+
+    return {
+        path: base64.b64decode(content)
+        for path, content in entry["data"]["files"].items()
+    }
+
+
+def requested(
+    aioclient_mock: AiohttpClientMocker, method: str, path: str
+) -> bool:
+    """Check whether a request was sent.
+
+    Args:
+        aioclient_mock: The HTTP client mock.
+        method: The HTTP method.
+        path: The path of the URL, without URL parameters.
+
+    Returns:
+        True if at least one request with the method and path was sent.
+    """
+    return any(
+        call_method.lower() == method and url.path == path
+        for call_method, url, _, _ in aioclient_mock.mock_calls
+    )

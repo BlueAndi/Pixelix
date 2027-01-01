@@ -26,7 +26,6 @@
 # Imports
 ###############################################################################
 import asyncio
-import base64
 import socket
 from collections.abc import Iterator
 from typing import Any
@@ -37,6 +36,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.util.file import WriteError
 from pytest_homeassistant_custom_component.test_util.aiohttp import (
     AiohttpClientMocker,
 )
@@ -48,7 +48,6 @@ from custom_components.pixelix.api import (
     PixelixConnectionError,
 )
 from custom_components.pixelix.installer import (
-    FirmwareInstaller,
     InstallStage,
     PixelixInstallError,
     async_resolve_ipv4,
@@ -56,21 +55,26 @@ from custom_components.pixelix.installer import (
 from custom_components.pixelix.updater_api import ImageKind
 
 from .fake_device import (
+    DEFAULT_FILES,
     FILESYSTEM_IMAGE,
     FIRMWARE_IMAGE,
     OLD_SW_VERSION,
+    STORE_KEY,
     TARGET,
     FakeDevice,
+    create_installer,
     make_release,
     mock_catalog_images,
+    requested,
+    seed_backup,
+    seed_store,
+    stored_files,
 )
 from .helpers import HOST_A, PASSWORD, USERNAME, api_url
 
 ###############################################################################
 # Variables
 ###############################################################################
-ENTRY_ID = "entry_a"
-STORE_KEY = f"pixelix.backup.{ENTRY_ID}"
 DEVICE_ID = "112233445566"
 UPDATER_URL = f"http://{HOST_A}"
 
@@ -113,104 +117,6 @@ def fixture_resolver() -> Iterator[AsyncMock]:
         new=AsyncMock(return_value=HOST_A),
     ) as resolver:
         yield resolver
-
-
-def create_installer(
-    hass: HomeAssistant,
-    progress: list[int],
-    client: PixelixClient | None = None,
-    host: str = HOST_A,
-) -> FirmwareInstaller:
-    """Create an installer for the test device.
-
-    Args:
-        hass: The Home Assistant instance.
-        progress: The list which collects the reported progress.
-        client: The client of the device, or None for one which talks plain
-            HTTP to the test address.
-        host: The host of the device, as the config entry holds it.
-
-    Returns:
-        The installer.
-    """
-    session = async_get_clientsession(hass)
-
-    if client is None:
-        client = PixelixClient(session, HOST_A, 80, USERNAME, PASSWORD)
-
-    return FirmwareInstaller(
-        hass,
-        ENTRY_ID,
-        client,
-        session,
-        host,
-        USERNAME,
-        PASSWORD,
-        progress.append,
-    )
-
-
-def seed_backup(hass_storage: dict[str, Any], files: dict[str, bytes]) -> None:
-    """Store a configuration backup of an earlier installation.
-
-    Args:
-        hass_storage: The storage of the Home Assistant test instance.
-        files: The content of the backed up files by path.
-
-    Returns:
-        None.
-    """
-    hass_storage[STORE_KEY] = {
-        "version": 1,
-        "minor_version": 1,
-        "key": STORE_KEY,
-        "data": {
-            "files": {
-                path: base64.b64encode(content).decode("ascii")
-                for path, content in files.items()
-            }
-        },
-    }
-
-
-def stored_files(hass_storage: dict[str, Any]) -> dict[str, bytes] | None:
-    """Read the configuration backup from the storage.
-
-    Args:
-        hass_storage: The storage of the Home Assistant test instance.
-
-    Returns:
-        The content of the backed up files by path, or None if no backup is
-        stored.
-    """
-    entry = hass_storage.get(STORE_KEY)
-
-    if entry is None:
-        return None
-
-    return {
-        path: base64.b64decode(content)
-        for path, content in entry["data"]["files"].items()
-    }
-
-
-def requested(
-    aioclient_mock: AiohttpClientMocker, method: str, path: str
-) -> bool:
-    """Check whether a request was sent.
-
-    Args:
-        aioclient_mock: The HTTP client mock.
-        method: The HTTP method.
-        path: The path of the URL, without URL parameters.
-
-    Returns:
-        True if at least one request with the method and path was sent.
-    """
-    return any(
-        call_method.lower() == method and url.path == path
-        for call_method, url, _, _ in aioclient_mock.mock_calls
-    )
 
 
 async def test_install_success(
@@ -345,6 +251,7 @@ async def test_image_too_large_aborts_before_upload(
     assert error.value.updater_url == UPDATER_URL
     assert not device.uploads
     assert stored_files(hass_storage) == {"/configuration/a.json": b"1"}
+    assert hass_storage[STORE_KEY]["data"]["ip_address"] == HOST_A
 
 
 async def test_foreign_updater_aborts_before_upload(
@@ -370,6 +277,7 @@ async def test_foreign_updater_aborts_before_upload(
         )
 
     assert error.value.stage is InstallStage.SWITCH
+    assert error.value.updater_url is None
     assert not device.uploads
 
 
@@ -400,6 +308,7 @@ async def test_updater_never_answers(
         )
 
     assert error.value.stage is InstallStage.SWITCH
+    assert error.value.updater_url == UPDATER_URL
     assert requested(aioclient_mock, "get", "/hostname")
     assert not device.uploads
 
@@ -459,6 +368,7 @@ async def test_wrong_version_after_activate(
         )
 
     assert error.value.stage is InstallStage.VERIFY
+    assert error.value.updater_url is None
     assert stored_files(hass_storage) == {"/configuration/a.json": b"1"}
     assert device.restarts == 0
 
@@ -703,6 +613,178 @@ async def test_auth_error_is_reraised(
         await create_installer(hass, []).async_install(
             release, TARGET, DEVICE_ID
         )
+
+
+async def test_backup_write_failure_aborts_before_switch(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_storage: dict[str, Any],
+) -> None:
+    """A backup which Home Assistant can not write stops the installation.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        hass_storage: The storage of the Home Assistant test instance.
+
+    Returns:
+        None.
+    """
+    device = FakeDevice(aioclient_mock)
+    device.files = {"/configuration/a.json": b"1"}
+    release = make_release()
+    mock_catalog_images(aioclient_mock, release)
+
+    with (
+        patch(
+            "homeassistant.helpers.storage.Store._async_write_data",
+            new=AsyncMock(side_effect=WriteError("Disk full.")),
+        ),
+        pytest.raises(PixelixInstallError) as error,
+    ):
+        await create_installer(hass, []).async_install(
+            release, TARGET, DEVICE_ID
+        )
+
+    assert error.value.stage is InstallStage.BACKUP
+    assert not requested(
+        aioclient_mock, "post", "/rest/api/v1/partitionChange"
+    )
+    assert stored_files(hass_storage) is None
+    assert device.files == {"/configuration/a.json": b"1"}
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"files": {"/configuration/a.json": "not base64!"}},
+        {"files": ["/configuration/a.json"]},
+        {"files": {"/configuration/a.json": 1}},
+        {"files": {}, "ip_address": 7},
+        ["files"],
+    ],
+)
+async def test_corrupt_backup_is_kept(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_storage: dict[str, Any],
+    data: Any,
+) -> None:
+    """An unreadable backup stops the installation and is not overwritten.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        hass_storage: The storage of the Home Assistant test instance.
+        data: The corrupt content of the storage.
+
+    Returns:
+        None.
+    """
+    seed_store(hass_storage, data)
+    device = FakeDevice(aioclient_mock)
+    device.files = dict(DEFAULT_FILES)
+    release = make_release()
+    mock_catalog_images(aioclient_mock, release)
+
+    with pytest.raises(PixelixInstallError) as error:
+        await create_installer(hass, []).async_install(
+            release, TARGET, DEVICE_ID
+        )
+
+    assert error.value.stage is InstallStage.PREPARE
+    assert "backup is unreadable" in str(error.value)
+    assert hass_storage[STORE_KEY]["data"] == data
+    assert not requested(
+        aioclient_mock, "post", "/rest/api/v1/partitionChange"
+    )
+
+
+async def test_polling_waits_for_the_restart(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Refused requests while the device restarts are repeated.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+
+    Returns:
+        None.
+    """
+    device = FakeDevice(aioclient_mock)
+    device.files = {"/configuration/a.json": b"1"}
+    device.boot_failures = 2
+    release = make_release()
+    mock_catalog_images(aioclient_mock, release)
+    progress: list[int] = []
+
+    await create_installer(hass, progress).async_install(
+        release, TARGET, DEVICE_ID
+    )
+
+    hostname_requests = [
+        url for _, url, _, _ in aioclient_mock.mock_calls if url.path == "/hostname"
+    ]
+    device_requests = [
+        url
+        for _, url, _, _ in aioclient_mock.mock_calls
+        if url.path == "/rest/api/v1/device"
+    ]
+    assert len(hostname_requests) == 3
+    # One request before the installation, three after the activation.
+    assert len(device_requests) == 4
+    assert device.files == {"/configuration/a.json": b"1"}
+    assert progress[-1] == 100
+
+
+async def test_resume_mdns_host_uses_stored_address(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_storage: dict[str, Any],
+    resolver: AsyncMock,
+) -> None:
+    """A device with an mDNS host is found in the updater by its stored address.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        hass_storage: The storage of the Home Assistant test instance.
+        resolver: The mocked resolver of the IPv4 address.
+
+    Returns:
+        None.
+    """
+    seed_backup(hass_storage, {"/configuration/a.json": b"1"}, HOST_A)
+    resolver.side_effect = PixelixConnectionError("No mDNS in the updater.")
+    device = FakeDevice(
+        aioclient_mock,
+        app_base_url="https://pixelix-aaaaaaaa.local",
+        updater_base_url=UPDATER_URL,
+    )
+    device.mode = "updater"
+    release = make_release()
+    mock_catalog_images(aioclient_mock, release)
+    client = PixelixClient(
+        async_get_clientsession(hass),
+        "pixelix-aaaaaaaa.local",
+        443,
+        USERNAME,
+        PASSWORD,
+        use_ssl=True,
+    )
+
+    await create_installer(
+        hass, [], client=client, host="pixelix-aaaaaaaa.local"
+    ).async_install(release, TARGET, DEVICE_ID)
+
+    resolver.assert_not_awaited()
+    assert [name for name, _ in device.uploads] == [
+        "firmware.bin",
+        "littlefs.bin",
+    ]
+    assert device.files == {"/configuration/a.json": b"1"}
+    assert stored_files(hass_storage) is None
 
 
 async def test_resolve_ipv4_returns_first_address() -> None:
