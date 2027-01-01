@@ -1,0 +1,75 @@
+@startuml ha_update_sequence
+title Firmware update driven by the Home Assistant Pixelix integration
+
+skinparam style strictuml
+
+participant "Pixelix integration\n(Home Assistant)" as HA
+participant "GitHub Pages" as Pages
+participant "Pixelix\n(app partition)" as App
+participant "PixelixUpdater\n(factory partition)" as Upd
+
+== Check for an update (periodic) ==
+
+HA -> Pages : GET releases.json
+Pages --> HA : catalog (default, releases)
+HA -> App : GET /rest/api/v1/device
+App --> HA : swVersion, hwVersion (target), name
+
+== Prepare (device unchanged) ==
+
+HA -> Pages : GET firmware/<tag>/manifest.json
+Pages --> HA : images per target (sha256)
+HA -> Pages : GET firmware.bin, littlefs.bin
+Pages --> HA : images
+note over HA : verify SHA-256
+HA -> App : GET /rest/api/v1/fs?dir=/configuration
+App --> HA : file list
+loop every file in /configuration
+    HA -> App : GET /rest/api/v1/fs/file?path=...
+    App --> HA : file content
+end
+note over HA : persist backup,\nresolve host to IPv4
+
+== Switch to the updater ==
+
+HA -> App : POST /rest/api/v1/partitionChange
+App --> HA : ok
+note over App, Upd : device restarts into the factory partition
+
+loop until answered or timeout
+    HA -> Upd : GET /hostname
+    Upd --> HA : hostname
+end
+note over HA : abort if the hostname does not end\nwith "-" + last 8 chars of device.id
+
+== Flash ==
+
+HA -> Upd : GET /partitionSize (X-File-Size-Firmware)
+Upd --> HA : size
+HA -> Upd : POST /upload.html (firmware.bin)
+Upd --> HA : ok
+HA -> Upd : GET /partitionSize (X-File-Size-Filesystem)
+Upd --> HA : size
+HA -> Upd : POST /upload.html (littlefs.bin)
+Upd --> HA : ok
+HA -> Upd : GET /activateAppPartition
+Upd --> HA : ok
+note over App, Upd : device restarts into the app partition
+
+== Verify and restore ==
+
+loop until answered or timeout
+    HA -> App : GET /rest/api/v1/device
+    App --> HA : swVersion
+end
+note over HA : abort if swVersion\ndiffers from the target version
+HA -> App : DELETE /rest/api/v1/fs/file?path=/configuration/*.json
+App --> HA : ok
+loop every backed-up file
+    HA -> App : POST /rest/api/v1/fs/file
+    App --> HA : ok
+end
+HA -> App : POST /rest/api/v1/restart
+App --> HA : ok
+
+@enduml
