@@ -83,21 +83,25 @@ The integration already has everything it needs: HTTP client (aiohttp), the web 
 
 ## Error Handling
 
+The stored backup is the record of an update in progress. Besides the configuration files it holds the device id, the IPv4 address, the target, the release and the marker `flash_started`, which is saved right before `partitionChange` is sent.
+
 | Fails in step | State of the device | Reaction |
 | - | - | - |
-| 1–3 | Unchanged, Pixelix running | Installation fails, nothing to clean up |
-| 4–5 | Pixelix or updater running | Retry possible. If the updater was reached but the hostname does not match, nothing is uploaded. |
-| 6 | Updater running, app partition possibly incomplete | `activateAppPartition` is **not** called. A repair issue links to the updater web interface and offers a retry. The device stays reachable in the updater. |
-| 7–8 | Unknown, new firmware does not come up | Repair issue. Recovery depends on [open point 1](#open-points). |
-| 9 | New firmware running with default configuration | The backup stays in the Home Assistant storage, the restore can be retried. |
+| 1–3 | Unchanged, Pixelix running | Installation fails. A backup taken by this attempt is removed, the device still has its configuration. |
+| 4 | Pixelix refused the switch | The marker is reset, the backup of this attempt is removed. |
+| 4–5 | Updater of this device, another device or nothing answers | The fixable repair issue *update interrupted* is created. Nothing is uploaded to an updater whose hostname does not match. |
+| 5, updater older than v2.0.0 | Legacy updater without `/hostname` | The device is sent back with `activateAppPartition`, nothing is flashed. The issue *updater unsupported* is created and no update is offered until the firmware version changes (PixelixUpdater v2.0.0 or newer has to be flashed via USB). |
+| 6 | Updater running, app partition possibly incomplete | `activateAppPartition` is **not** called. Issue *update interrupted*. |
+| 7–8 | New firmware not up within the timeout | Issue *update interrupted*. Recovery from a firmware which never starts depends on [open point 1](#open-points). |
+| 9 | New firmware running with default configuration | Issue *update interrupted*. |
 
-The backup is kept until the restore succeeded.
+The repair flow of *update interrupted* runs the installation again with the release, target and device id stored in the backup. Depending on what answers it resumes in the updater, only restores the configuration, or switches and flashes again. The issue is also created at setup if such a backup exists, so an interrupted update survives a restart of Home Assistant. While it exists, no new installation is started. The backup is kept until the restore succeeded.
 
 ## User Experience In Home Assistant
 
 ### Update Entity
 
-The integration adds an `update` entity per device with the features `INSTALL`, `PROGRESS` and `RELEASE_NOTES`:
+The integration adds an `update` entity per device with the features `INSTALL` and `PROGRESS` (the release notes are reachable through `release_url`):
 
 - `installed_version`: `swVersion` of the device
 - `latest_version`: from `releases.json`, channel selectable in the integration options (*stable* or *including pre-releases*)
