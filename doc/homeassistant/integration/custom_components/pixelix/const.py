@@ -25,6 +25,7 @@
 ###############################################################################
 # Imports
 ###############################################################################
+from datetime import timedelta
 
 ###############################################################################
 # Variables
@@ -64,6 +65,24 @@ REST_API_PATH = "/rest/api/v1"
 
 # Timeout of a REST request in seconds.
 REQUEST_TIMEOUT = 10
+
+# Option: offer prereleases as update, too.
+CONF_INCLUDE_PRERELEASES = "include_prereleases"
+
+# Release catalog, published on GitHub Pages, and the page of a release.
+CATALOG_URL = "https://blueandi.github.io/Pixelix/"
+CATALOG_SCHEMA = 1
+RELEASE_URL = "https://github.com/BlueAndi/Pixelix/releases/tag/"
+
+# How often the release catalog is read.
+CATALOG_UPDATE_INTERVAL = timedelta(hours=6)
+
+# Timings of a firmware installation in seconds.
+DOWNLOAD_TIMEOUT = 120
+UPLOAD_TIMEOUT = 300
+POLL_INTERVAL = 3
+UPDATER_TIMEOUT = 90
+APP_TIMEOUT = 180
 
 ###############################################################################
 # Classes
