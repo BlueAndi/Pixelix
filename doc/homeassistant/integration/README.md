@@ -140,9 +140,11 @@ The latest release is read from the release catalog on GitHub Pages (`https://bl
 
 A device is only offered an update if the release contains installable images for its hardware. The native application is not updated this way and shows no update. The Ulanzi TC002 is updated directly, see [Ulanzi TC002](#ulanzi-tc002).
 
-The update requires **PixelixUpdater v2.0.0 or newer** on the device. The PixelixUpdater can not be updated over the air; flash a newer one via USB. An older PixelixUpdater is detected during the switch: the device is returned to Pixelix unchanged, the repair issue *PixelixUpdater of ... is too old* is shown and no update is offered until the device reports another firmware version.
+The update of an ESP32 device requires **PixelixUpdater v2.0.0 or newer** on the device. The PixelixUpdater can not be updated over the air; flash a newer one via USB. An older PixelixUpdater is detected during the switch: the device is returned to Pixelix unchanged, the repair issue *PixelixUpdater of ... is too old* is shown and no update is offered until the device reports another firmware version.
 
-### What the installation does
+### What the installation does (ESP32)
+
+The installation of an ESP32 device does the following, for the Ulanzi TC002 see [Ulanzi TC002](#ulanzi-tc002).
 
 1. Downloads the firmware and filesystem image and verifies their SHA-256 checksum.
 2. Saves the configuration (`/configuration`) of the device in the Home Assistant storage and verifies the copy.
@@ -154,9 +156,9 @@ The entity shows the progress as a percentage. The whole procedure takes a few m
 
 The filesystem image replaces the configuration of the device, that is why the backup is restored at the end. Right before the device is switched into the PixelixUpdater, the backup is marked as the record of an update in progress. From then on it is kept until it was restored successfully and is never overwritten. A backup of an attempt which never switched the device is obsolete and replaced by a fresh one.
 
-### If the installation fails
+### If the installation fails (ESP32)
 
-A failure before the switch to the PixelixUpdater leaves the device unchanged; start the installation again later.
+This section applies to ESP32 devices. A failure before the switch to the PixelixUpdater leaves the device unchanged; start the installation again later.
 
 Once the device was switched, a failure (in the PixelixUpdater, while Pixelix starts again, or while the configuration is written back) creates the repair issue *Pixelix update of ... interrupted* under **Settings → System → Repairs**. The same issue appears when Home Assistant is restarted during an installation. The device may still run the PixelixUpdater (no display output, web interface at `http://<IP-ADDRESS>`) or may already run Pixelix, possibly without its configuration. The configuration backup stays in Home Assistant.
 

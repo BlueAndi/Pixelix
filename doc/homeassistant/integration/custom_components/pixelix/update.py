@@ -214,7 +214,7 @@ class PixelixFirmwareUpdate(CoordinatorEntity[PixelixCatalogCoordinator], Update
         Args:
             self: The entity instance.
             version: Not used, only the offered release can be installed.
-            backup: Not used, the configuration is always backed up.
+            backup: Not used, the configuration is backed up on ESP32 devices and kept on the Ulanzi TC002.
             **kwargs: Not used.
 
         Returns:

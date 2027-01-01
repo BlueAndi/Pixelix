@@ -344,6 +344,7 @@ class DirectInstaller:
                 PixelixError: The request failed.
             """
             nonlocal answered, answered_version
+            answered = False
             reported_id = await self._client.async_get_device_id()
             answered = True
             answered_version = normalize_version(self._client.sw_version)

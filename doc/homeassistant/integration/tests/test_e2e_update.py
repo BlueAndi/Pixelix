@@ -405,6 +405,65 @@ async def test_old_updater_returns_device_and_blocks_offer(
     assert "10.0.0" == state.attributes["latest_version"]
 
 
+async def setup_tc002(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, catalog_fetch: AsyncMock) -> tuple[FakeTc002Device, str]:
+    """Set up an Ulanzi TC002 with an offered update.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        catalog_fetch: The mock of the catalog download.
+
+    Returns:
+        The simulated device and the entity id of its update entity.
+    """
+    release = make_direct_release()
+    catalog_fetch.return_value = Catalog(release, release)
+    mock_direct_images(aioclient_mock, release)
+    tc002 = FakeTc002Device(aioclient_mock)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id=ENTRY_ID,
+        version=2,
+        unique_id=normalize_name(TC002_DEVICE_ID),
+        title="pixelix-CCCCCCCC",
+        data={CONF_HOST: TC002_HOST, CONF_PORT: 443, CONF_SSL: True, CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    entity_id = er.async_get(hass).async_get_entity_id("update", DOMAIN, f"{entry.unique_id}_firmware")
+    assert entity_id is not None
+
+    return tc002, entity_id
+
+
+async def test_e2e_tc002_rollback_keeps_offer(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, catalog_fetch: AsyncMock
+) -> None:
+    """A rolled back firmware fails the installation, keeps the offer and creates no repair issue.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        catalog_fetch: The mock of the catalog download.
+
+    Returns:
+        None.
+    """
+    tc002, entity_id = await setup_tc002(hass, aioclient_mock, catalog_fetch)
+    tc002.rollback = True
+
+    with pytest.raises(HomeAssistantError):
+        await call_install(hass, entity_id)
+
+    assert tc002.sw_version == OLD_SW_VERSION
+    assert not ir.async_get(hass).issues
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert "on" == state.state
+    assert not state.attributes["in_progress"]
+
+
 async def test_e2e_tc002_install_success(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, catalog_fetch: AsyncMock
 ) -> None:

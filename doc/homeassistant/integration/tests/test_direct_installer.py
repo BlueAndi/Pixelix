@@ -310,6 +310,35 @@ async def test_install_no_answer_after_firmware_fails_in_verify(
     assert device.uploads == [("firmware", PROGRAM_IMAGE)]
 
 
+async def test_install_answer_then_silence_fails_with_no_answer(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A device which answered once with the old version and then never again did not answer.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+
+    Returns:
+        None.
+    """
+    device = FakeTc002Device(aioclient_mock)
+    device.fs_version = NEW_SW_VERSION
+    device.restart_refusals = 0
+    device.rollback = True
+    device.silent_after_answer = True
+    release = make_direct_release()
+    mock_direct_images(aioclient_mock, release)
+
+    with pytest.raises(PixelixInstallError) as error:
+        await create_direct_installer(hass, []).async_install(
+            release, BOARD, TC002_DEVICE_ID
+        )
+
+    assert error.value.stage is InstallStage.VERIFY
+    assert str(error.value) == "The device did not answer after the firmware update."
+
+
 async def test_install_rollback_fails_in_verify(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:

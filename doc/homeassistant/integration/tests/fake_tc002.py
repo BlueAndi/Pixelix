@@ -110,6 +110,9 @@ class FakeTc002Device:
         # The device id which the device reports after a firmware upload, as
         # if another device took over its address. None keeps the id.
         self.device_id_after_firmware: str | None = None
+        # True: the device answers the first device request after a firmware
+        # upload and is unreachable from then on.
+        self.silent_after_answer = False
         self._refusals = 0
         self._staged: dict[str, str] = {}
 
@@ -146,6 +149,8 @@ class FakeTc002Device:
         if self._is_restarting():
             response = _unreachable(method, url)
         elif route == ("get", "/device"):
+            if self.silent_after_answer and any(kind == "firmware" for kind, _ in self.uploads):
+                self._refusals = 10**9
             response = _ok(
                 method,
                 url,
