@@ -25,10 +25,7 @@
 ###############################################################################
 # Imports
 ###############################################################################
-import asyncio
-import base64
 import json
-import logging
 from enum import StrEnum
 from http import HTTPStatus
 from typing import Any
@@ -39,18 +36,16 @@ import aiohttp
 from yarl import URL
 
 from .api import (
-    PixelixAuthError,
-    PixelixConnectionError,
     PixelixError,
     PixelixResponseError,
+    async_send,
+    build_auth_headers,
 )
 from .const import REQUEST_TIMEOUT, UPLOAD_TIMEOUT
 
 ###############################################################################
 # Variables
 ###############################################################################
-# Neither the web login nor the content of an image is ever logged.
-_LOGGER = logging.getLogger(__name__)
 
 ###############################################################################
 # Classes
@@ -116,10 +111,7 @@ class PixelixUpdaterClient:
         """
         self._session = session
         self._base_url = URL.build(scheme="http", host=ip_address)
-        # Built by hand, because aiohttp deprecates its BasicAuth class. The
-        # header is never logged.
-        token = base64.b64encode(f"{username}:{password}".encode("utf-8"))
-        self._headers = {"Authorization": f"Basic {token.decode('ascii')}"}
+        self._headers = build_auth_headers(username, password)
 
     @property
     def base_url(self) -> str:
@@ -275,30 +267,14 @@ class PixelixUpdaterClient:
             PixelixUpdaterError: The updater reported an error.
             PixelixResponseError: The answer is invalid.
         """
-        url = self._base_url.with_path(path)
-
-        try:
-            async with asyncio.timeout(timeout):
-                async with self._session.request(
-                    method,
-                    url,
-                    data=data,
-                    headers={**self._headers, **(headers or {})},
-                ) as response:
-                    status = response.status
-                    body = await response.read()
-        except (aiohttp.ClientError, TimeoutError) as err:
-            _LOGGER.debug(
-                "Updater request %s %s failed: %s.", method, path, type(err).__name__
-            )
-            raise PixelixConnectionError(
-                f"Cannot connect to the updater at {self._base_url}."
-            ) from err
-
-        _LOGGER.debug("%s %s%s: HTTP %s", method, self._base_url, path, status)
-
-        if status == HTTPStatus.UNAUTHORIZED:
-            raise PixelixAuthError("The web login was rejected.")
+        status, body = await async_send(
+            self._session,
+            method,
+            self._base_url.with_path(path),
+            headers={**self._headers, **(headers or {})},
+            timeout=timeout,
+            data=data,
+        )
 
         return self._parse_response(
             status, body.decode("utf-8", errors="replace")

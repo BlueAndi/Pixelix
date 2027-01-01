@@ -121,10 +121,7 @@ class PixelixClient:
         self._sw_version: str | None = None
         self._hw_version: str | None = None
         self._mac: str | None = None
-        # Built by hand, because aiohttp deprecates its BasicAuth class. The
-        # header is never logged.
-        token = base64.b64encode(f"{username}:{password}".encode("utf-8"))
-        self._headers = {"Authorization": f"Basic {token.decode('ascii')}"}
+        self._headers = build_auth_headers(username, password)
 
     @property
     def base_url(self) -> str:
@@ -505,39 +502,16 @@ class PixelixClient:
             PixelixConnectionError: The device is not reachable.
             PixelixAuthError: The web login was rejected.
         """
-        url = self._base_url.with_path(REST_API_PATH + path)
-
-        try:
-            async with asyncio.timeout(REQUEST_TIMEOUT):
-                async with self._session.request(
-                    method,
-                    url,
-                    params=params,
-                    json=payload,
-                    data=data,
-                    headers=self._headers,
-                ) as response:
-                    status = response.status
-                    body = await response.read()
-        except (aiohttp.ClientError, TimeoutError) as err:
-            _LOGGER.debug(
-                "%s %s%s: connection failed (%s).",
-                method,
-                self._base_url,
-                path,
-                type(err).__name__,
-            )
-            raise PixelixConnectionError(
-                f"Cannot connect to {self._base_url}."
-            ) from err
-
-        _LOGGER.debug("%s %s%s: HTTP %s", method, self._base_url, path, status)
-
-        # The Pixelix web server rejects a wrong login with 401 only.
-        if status == HTTPStatus.UNAUTHORIZED:
-            raise PixelixAuthError("The web login was rejected.")
-
-        return status, body
+        return await async_send(
+            self._session,
+            method,
+            self._base_url.with_path(REST_API_PATH + path),
+            headers=self._headers,
+            timeout=REQUEST_TIMEOUT,
+            params=params,
+            payload=payload,
+            data=data,
+        )
 
     @staticmethod
     def _parse_response(status: int, body: str) -> dict[str, Any]:
@@ -600,3 +574,85 @@ def _text_or_none(value: Any) -> str | None:
         return None
 
     return value.strip()
+
+
+# pylint: disable-next=too-many-arguments
+async def async_send(
+    session: aiohttp.ClientSession,
+    method: str,
+    url: URL,
+    *,
+    headers: dict[str, str],
+    timeout: float,
+    params: dict[str, str] | None = None,
+    payload: dict[str, str | int] | None = None,
+    data: aiohttp.FormData | None = None,
+) -> tuple[int, bytes]:
+    """Send a request to a device and read the whole answer.
+
+    Shared by the clients of the Pixelix application and of the
+    PixelixUpdater. Neither the body of the request nor the one of the
+    response is logged.
+
+    Args:
+        session: The HTTP session to use.
+        method: The HTTP method.
+        url: The URL of the request, without URL parameters.
+        headers: The request headers, including the authorization.
+        timeout: The time limit of the whole request in seconds.
+        params: The URL parameters, if any.
+        payload: The JSON body, if any.
+        data: The multipart body, if any.
+
+    Returns:
+        The HTTP status code and the raw response body.
+
+    Raises:
+        PixelixConnectionError: The device is not reachable.
+        PixelixAuthError: The web login was rejected (HTTP 401).
+    """
+    try:
+        async with asyncio.timeout(timeout):
+            async with session.request(
+                method,
+                url,
+                params=params,
+                json=payload,
+                data=data,
+                headers=headers,
+            ) as response:
+                status = response.status
+                body = await response.read()
+    except (aiohttp.ClientError, TimeoutError) as err:
+        _LOGGER.debug(
+            "%s %s: connection failed (%s).", method, url, type(err).__name__
+        )
+        raise PixelixConnectionError(
+            f"Cannot connect to {url.origin()}."
+        ) from err
+
+    _LOGGER.debug("%s %s: HTTP %s", method, url, status)
+
+    # The web servers reject a wrong login with 401 only.
+    if status == HTTPStatus.UNAUTHORIZED:
+        raise PixelixAuthError("The web login was rejected.")
+
+    return status, body
+
+
+def build_auth_headers(username: str, password: str) -> dict[str, str]:
+    """Build the HTTP basic authentication header of the web login.
+
+    It is built by hand, because aiohttp deprecates its BasicAuth class. The
+    header is never logged.
+
+    Args:
+        username: Web login user of the device.
+        password: Web login password of the device.
+
+    Returns:
+        The request headers with the authorization.
+    """
+    token = base64.b64encode(f"{username}:{password}".encode("utf-8"))
+
+    return {"Authorization": f"Basic {token.decode('ascii')}"}

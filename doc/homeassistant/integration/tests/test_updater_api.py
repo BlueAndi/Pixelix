@@ -25,6 +25,7 @@
 ###############################################################################
 # Imports
 ###############################################################################
+import asyncio
 import base64
 
 # Home Assistant and pytest are provided by the test environment only.
@@ -37,11 +38,13 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import (
     AiohttpClientMocker,
 )
 
+from custom_components.pixelix import api
 from custom_components.pixelix.api import (
     PixelixAuthError,
     PixelixConnectionError,
     PixelixResponseError,
 )
+from custom_components.pixelix.const import REQUEST_TIMEOUT, UPLOAD_TIMEOUT
 from custom_components.pixelix.updater_api import (
     ImageKind,
     PixelixUpdaterClient,
@@ -349,3 +352,65 @@ async def test_updater_missing_hostname_and_size(
 
     with pytest.raises(PixelixResponseError):
         await client.async_get_partition_size(ImageKind.FIRMWARE, 10)
+
+
+async def test_updater_timeout(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A request which runs into its time limit is a connection error.
+
+    Args:
+        hass: Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+
+    Returns:
+        None.
+    """
+    aioclient_mock.get(f"{UPDATER_URL}/hostname", exc=TimeoutError())
+
+    with pytest.raises(PixelixConnectionError):
+        await create_client(hass).async_get_hostname()
+
+
+async def test_request_and_upload_timeouts(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Requests use the short time limit and the upload the long one.
+
+    Args:
+        hass: Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        monkeypatch: The pytest monkeypatch fixture.
+
+    Returns:
+        None.
+    """
+    limits: list[float | None] = []
+    real_timeout = asyncio.timeout
+
+    def recording_timeout(delay: float | None) -> asyncio.Timeout:
+        """Record the time limit and create the real timeout.
+
+        Args:
+            delay: The time limit in seconds.
+
+        Returns:
+            The timeout context manager.
+        """
+        limits.append(delay)
+
+        return real_timeout(delay)
+
+    monkeypatch.setattr(api.asyncio, "timeout", recording_timeout)
+    aioclient_mock.get(
+        f"{UPDATER_URL}/hostname", json={"data": {"hostname": "x-1"}}
+    )
+    aioclient_mock.post(f"{UPDATER_URL}/upload.html", json={"data": {}})
+    client = create_client(hass)
+
+    await client.async_get_hostname()
+    await client.async_upload(ImageKind.FIRMWARE, "firmware.bin", b"x")
+
+    assert limits == [REQUEST_TIMEOUT, UPLOAD_TIMEOUT]
