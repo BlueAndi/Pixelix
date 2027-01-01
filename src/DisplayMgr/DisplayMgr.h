@@ -650,22 +650,29 @@ private:
     DisplayMgr& operator=(const DisplayMgr& mgr);
 
     /**
-     * Schedule next enbeld slot with a installed and enabled plugin.
+     * Find the next enabled slot with a installed and enabled plugin in the
+     * given direction. The search wraps around and ends with the current slot.
      *
      * @param[in] slotId    Id of current slot
+     * @param[in] isForward Search forward (true) or backward (false).
      *
-     * @return Id of next slot
+     * @return Id of next slot. If no slot is found, it will return SLOT_ID_INVALID.
      */
-    uint8_t nextSlot(uint8_t slotId);
+    uint8_t findNextSlot(uint8_t slotId, bool isForward) const;
 
     /**
-     * Schedule previous enabled slot with a installed and enabled plugin.
-     *
-     * @param[in] slotId    Id of current slot
-     *
-     * @return Id of previous slot
+     * Deactivate the selected plugin and remove the selection.
+     * If no plugin is selected, nothing happens.
      */
-    uint8_t previousSlot(uint8_t slotId);
+    void deselectPlugin();
+
+    /**
+     * Start the slot timer with the given duration.
+     * A duration of 0 means infinite and stops the slot timer.
+     *
+     * @param[in] duration  Slot duration in ms
+     */
+    void startSlotTimer(uint32_t duration);
 
     /**
      * Restore a sticky flag, which was suspended by suspendSticky().

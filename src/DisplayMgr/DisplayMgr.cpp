@@ -59,6 +59,8 @@
  * Prototypes
  *****************************************************************************/
 
+static uint8_t percentToDigits(uint8_t percent);
+
 /******************************************************************************
  * Local Variables
  *****************************************************************************/
@@ -69,61 +71,32 @@
 
 bool DisplayMgr::begin()
 {
-    const uint16_t   PERCENT_100                   = 100U; /* [%] */
-    bool             status                        = false;
-    bool             isError                       = false;
-    uint8_t          maxSlots                      = 0U;
-    uint8_t          brightnessPercent             = 0U;
-    uint8_t          minBrightnessHardLimitPercent = 0U;
-    uint8_t          maxBrightnessHardLimitPercent = 0U;
-    uint8_t          minBrightnessSoftLimitPercent = 0U;
-    uint8_t          maxBrightnessSoftLimitPercent = 0U;
-    uint16_t         brightness                    = 0U;
-    uint16_t         minBrightnessHardLimit        = 0U;
-    uint16_t         maxBrightnessHardLimit        = 0U;
-    uint16_t         minBrightnessSoftLimit        = 0U;
-    uint16_t         maxBrightnessSoftLimit        = 0U;
-    bool             isAutoBrightnessEnabled       = false;
-    uint8_t          fadeEffect                    = 0U;
-    SettingsService& settings                      = SettingsService::getInstance();
-    BrightnessCtrl&  brightnessCtrl                = BrightnessCtrl::getInstance();
-
-    maxSlots                                       = settings.getMaxSlots().getValueFromRam();
-    brightnessPercent                              = settings.getBrightness().getValueFromRam();
-    minBrightnessSoftLimitPercent                  = settings.getMinBrightnessSoftLimit().getValueFromRam();
-    maxBrightnessSoftLimitPercent                  = settings.getMaxBrightnessSoftLimit().getValueFromRam();
-    isAutoBrightnessEnabled                        = settings.getAutoBrightnessAdjustment().getValueFromRam();
-    fadeEffect                                     = settings.getFadeEffect().getValueFromRam();
-
-    /* Derive the hard limits from the min. and max. brightness values. */
-    minBrightnessHardLimitPercent                  = settings.getBrightness().getMin();
-    maxBrightnessHardLimitPercent                  = settings.getBrightness().getMax();
-    minBrightnessHardLimit                         = (static_cast<uint16_t>(minBrightnessHardLimitPercent) * UINT8_MAX) / PERCENT_100;
-    maxBrightnessHardLimit                         = (static_cast<uint16_t>(maxBrightnessHardLimitPercent) * UINT8_MAX) / PERCENT_100;
-    minBrightnessSoftLimit                         = (static_cast<uint16_t>(minBrightnessSoftLimitPercent) * UINT8_MAX) / PERCENT_100;
-    maxBrightnessSoftLimit                         = (static_cast<uint16_t>(maxBrightnessSoftLimitPercent) * UINT8_MAX) / PERCENT_100;
+    bool             status         = false;
+    bool             isError        = false;
+    SettingsService& settings       = SettingsService::getInstance();
+    BrightnessCtrl&  brightnessCtrl = BrightnessCtrl::getInstance();
 
     /* Set the display brightness here just once.
      * There is no need to do this in the process() method periodically.
+     * The hard limits are derived from the min. and max. brightness values.
      */
-    brightnessCtrl.init(static_cast<uint8_t>(minBrightnessHardLimit), static_cast<uint8_t>(maxBrightnessHardLimit));
-    brightnessCtrl.setSoftLimits(static_cast<uint8_t>(minBrightnessSoftLimit), static_cast<uint8_t>(maxBrightnessSoftLimit));
+    brightnessCtrl.init(percentToDigits(settings.getBrightness().getMin()), percentToDigits(settings.getBrightness().getMax()));
+    brightnessCtrl.setSoftLimits(percentToDigits(settings.getMinBrightnessSoftLimit().getValueFromRam()), percentToDigits(settings.getMaxBrightnessSoftLimit().getValueFromRam()));
 
     /* Set initial brightness (automatic brightness adjustment must be disabled). */
-    brightness = (static_cast<uint16_t>(brightnessPercent) * UINT8_MAX) / PERCENT_100;
-    brightnessCtrl.setBrightness(static_cast<uint8_t>(brightness));
+    brightnessCtrl.setBrightness(percentToDigits(settings.getBrightness().getValueFromRam()));
 
     /* Enable/Disable automatic brightness adjustment. */
-    if (false == brightnessCtrl.enable(isAutoBrightnessEnabled))
+    if (false == brightnessCtrl.enable(settings.getAutoBrightnessAdjustment().getValueFromRam()))
     {
         LOG_WARNING("Failed to enable autom. brightness adjustment.");
     }
 
     /* Set fade effect */
-    m_fadeEffectController.selectFadeEffect(static_cast<FadeEffectController::FadeEffect>(fadeEffect));
+    m_fadeEffectController.selectFadeEffect(static_cast<FadeEffectController::FadeEffect>(settings.getFadeEffect().getValueFromRam()));
 
     /* Allocate some stuff. */
-    if (false == m_slotList.create(maxSlots))
+    if (false == m_slotList.create(settings.getMaxSlots().getValueFromRam()))
     {
         LOG_FATAL("Not enough heap space available.");
         isError = true;
@@ -298,36 +271,34 @@ uint8_t DisplayMgr::installPlugin(IPluginMaintenance* plugin, uint8_t slotId)
         /* Install to any available slot? */
         if (SlotList::SLOT_ID_INVALID == slotId)
         {
-            slotId               = m_slotList.getEmptyUnlockedSlot();
-
-            emptyAndUnlockedSlot = m_slotList.getSlot(slotId);
+            slotId = m_slotList.getEmptyUnlockedSlot();
         }
-        /* Install to specific slot? */
-        else if (true == m_slotList.isSlotEmptyAndUnlocked(slotId))
-        {
-            emptyAndUnlockedSlot = m_slotList.getSlot(slotId);
-        }
-        else
-        /* Invalid slot id */
+        /* Specific slot not available? */
+        else if (false == m_slotList.isSlotEmptyAndUnlocked(slotId))
         {
             slotId = SlotList::SLOT_ID_INVALID;
         }
-
-        if (nullptr != emptyAndUnlockedSlot)
+        else
         {
-            if (false == emptyAndUnlockedSlot->setPlugin(plugin))
-            {
-                slotId = SlotList::SLOT_ID_INVALID;
-            }
-            else
-            {
-                LOG_INFO("Start plugin %s (UID %u) in slot %u.", plugin->getName(), plugin->getUID(), slotId);
-                plugin->start(Display::getInstance().getWidth(), Display::getInstance().getHeight());
-            }
+            /* Install to specific slot. */
+            ;
+        }
+
+        /* No slot available in case of a invalid slot id. */
+        emptyAndUnlockedSlot = m_slotList.getSlot(slotId);
+
+        if (nullptr == emptyAndUnlockedSlot)
+        {
+            slotId = SlotList::SLOT_ID_INVALID;
+        }
+        else if (false == emptyAndUnlockedSlot->setPlugin(plugin))
+        {
+            slotId = SlotList::SLOT_ID_INVALID;
         }
         else
         {
-            slotId = SlotList::SLOT_ID_INVALID;
+            LOG_INFO("Start plugin %s (UID %u) in slot %u.", plugin->getName(), plugin->getUID(), slotId);
+            plugin->start(Display::getInstance().getWidth(), Display::getInstance().getHeight());
         }
 
         if (SlotList::SLOT_ID_INVALID == slotId)
@@ -692,7 +663,7 @@ bool DisplayMgr::activateSlot(uint8_t slotId)
 void DisplayMgr::activateNextSlot()
 {
     MutexGuard<MutexRecursive> guard(m_mutexInterf);
-    uint8_t                    nextSlotId = nextSlot(m_selectedSlotId);
+    uint8_t                    nextSlotId = findNextSlot(m_selectedSlotId, true);
 
     if (nextSlotId != m_selectedSlotId)
     {
@@ -703,7 +674,7 @@ void DisplayMgr::activateNextSlot()
 void DisplayMgr::activatePreviousSlot()
 {
     MutexGuard<MutexRecursive> guard(m_mutexInterf);
-    uint8_t                    previousSlotId = previousSlot(m_selectedSlotId);
+    uint8_t                    previousSlotId = findNextSlot(m_selectedSlotId, false);
 
     if (previousSlotId != m_selectedSlotId)
     {
@@ -745,24 +716,21 @@ bool DisplayMgr::movePluginToSlot(IPluginMaintenance* plugin, uint8_t slotId)
             Slot* srcSlot = m_slotList.getSlot(srcSlotId);
             Slot* dstSlot = m_slotList.getSlot(slotId);
 
+            /* The destination slot is empty and unlocked, see the check above. */
             if ((nullptr != srcSlot) &&
                 (nullptr != dstSlot))
             {
-                if (false == dstSlot->isLocked())
+                srcSlot->setPlugin(nullptr);
+                dstSlot->setPlugin(plugin);
+
+                /* Is the moved plugin selected at the moment? */
+                if (m_selectedPlugin == plugin)
                 {
-                    srcSlot->setPlugin(dstSlot->getPlugin());
-                    dstSlot->setPlugin(plugin);
-
-                    /* Is one of the moved plugins selected at the moment? */
-                    if ((m_selectedPlugin == srcSlot->getPlugin()) ||
-                        (m_selectedPlugin == dstSlot->getPlugin()))
-                    {
-                        /* Remove selection */
-                        m_selectedPlugin = nullptr;
-                    }
-
-                    status = true;
+                    /* Remove selection */
+                    m_selectedPlugin = nullptr;
                 }
+
+                status = true;
             }
         }
     }
@@ -831,10 +799,7 @@ bool DisplayMgr::setSlotDuration(uint8_t slotId, uint32_t duration, bool store)
 
     if (nullptr != slot)
     {
-        if (slot->getDuration() != duration)
-        {
-            slot->setDuration(duration);
-        }
+        slot->setDuration(duration);
 
         status = true;
     }
@@ -854,17 +819,12 @@ void DisplayMgr::getFBCopy(uint32_t* fb, size_t length, uint8_t* slotId)
         MutexGuard<MutexRecursive> guard(m_mutexInterf);
 
         /* Copy framebuffer after it is completely updated. */
-        for (y = 0; y < display.getHeight(); ++y)
+        for (y = 0; (y < display.getHeight()) && (length > index); ++y)
         {
-            for (x = 0; x < display.getWidth(); ++x)
+            for (x = 0; (x < display.getWidth()) && (length > index); ++x)
             {
                 fb[index] = display.getColor(x, y);
                 ++index;
-
-                if (length <= index)
-                {
-                    break;
-                }
             }
         }
 
@@ -987,46 +947,49 @@ DisplayMgr::~DisplayMgr()
     end();
 }
 
-uint8_t DisplayMgr::nextSlot(uint8_t slotId)
+uint8_t DisplayMgr::findNextSlot(uint8_t slotId, bool isForward) const
 {
-    uint8_t count = 0U;
+    uint8_t maxSlots = m_slotList.getMaxSlots();
+    uint8_t count    = 0U;
+    bool    isFound  = false;
 
-    if (m_slotList.getMaxSlots() <= slotId)
+    if (maxSlots <= slotId)
     {
         slotId = 0U;
     }
 
-    /* Set next slot active, precondition is
-     * - the slot is not disabled and
-     * - the slot is not empty and
-     * - the installed plugin is enabled.
-     */
-    do
+    while ((maxSlots > count) && (false == isFound))
     {
-        Slot* slot;
+        const IPluginMaintenance* plugin = nullptr;
 
-        ++slotId;
-        slotId %= m_slotList.getMaxSlots();
-
-        slot    = m_slotList.getSlot(slotId);
-
-        if (nullptr != slot)
+        if (true == isForward)
         {
-            /* Slot must be enabled with a installed plugin, which is enabled too. */
-            if ((false == slot->isDisabled()) &&
-                (false == slot->isEmpty()) &&
-                (true == slot->getPlugin()->isEnabled()))
-            {
-                break;
-            }
+            slotId = static_cast<uint8_t>((slotId + 1U) % maxSlots);
+        }
+        else if (0U == slotId)
+        {
+            slotId = maxSlots - 1U;
+        }
+        else
+        {
+            --slotId;
+        }
+
+        plugin = m_slotList.getPlugin(slotId);
+
+        /* Slot must be enabled with a installed plugin, which is enabled too. */
+        if ((nullptr != plugin) &&
+            (false == m_slotList.isDisabled(slotId)) &&
+            (true == plugin->isEnabled()))
+        {
+            isFound = true;
         }
 
         ++count;
     }
-    while (m_slotList.getMaxSlots() > count);
 
-    /* Not slot found, which can be activated? */
-    if (m_slotList.getMaxSlots() <= count)
+    /* No slot found, which can be activated? */
+    if (false == isFound)
     {
         slotId = SlotList::SLOT_ID_INVALID;
     }
@@ -1034,53 +997,26 @@ uint8_t DisplayMgr::nextSlot(uint8_t slotId)
     return slotId;
 }
 
-uint8_t DisplayMgr::previousSlot(uint8_t slotId)
+void DisplayMgr::deselectPlugin()
 {
-    uint8_t count = 0U;
-
-    if (m_slotList.getMaxSlots() <= slotId)
+    if (nullptr != m_selectedPlugin)
     {
-        slotId = 0U;
+        m_selectedPlugin->inactive();
+        m_selectedPlugin = nullptr;
     }
+}
 
-    /* Set previous slot active, precondition is a installed plugin which is enabled.  */
-    do
+void DisplayMgr::startSlotTimer(uint32_t duration)
+{
+    /* A duration of 0 means the plugin shall be infinite active. */
+    if (0U == duration)
     {
-        Slot* slot;
-
-        if (0U == slotId)
-        {
-            slotId = m_slotList.getMaxSlots() - 1U;
-        }
-        else
-        {
-            --slotId;
-        }
-
-        slot = m_slotList.getSlot(slotId);
-
-        if (nullptr != slot)
-        {
-            /* Slot must be enabled with a installed plugin, which is enabled too. */
-            if ((false == slot->isDisabled()) &&
-                (false == slot->isEmpty()) &&
-                (true == slot->getPlugin()->isEnabled()))
-            {
-                break;
-            }
-        }
-
-        ++count;
+        m_slotTimer.stop();
     }
-    while (m_slotList.getMaxSlots() > count);
-
-    /* Not slot found, which can be activated? */
-    if (m_slotList.getMaxSlots() <= count)
+    else
     {
-        slotId = SlotList::SLOT_ID_INVALID;
+        m_slotTimer.start(duration);
     }
-
-    return slotId;
 }
 
 void DisplayMgr::restoreSuspendedSticky(void)
@@ -1148,14 +1084,11 @@ void DisplayMgr::process()
     }
 
     /* Check whether active slot is disabled. */
-    if (SlotList::SLOT_ID_INVALID != m_selectedSlotId)
+    if ((SlotList::SLOT_ID_INVALID != m_selectedSlotId) &&
+        (true == m_slotList.isDisabled(m_selectedSlotId)))
     {
-        if (true == m_slotList.isDisabled(m_selectedSlotId))
-        {
-            /* Remove selected plugin, which forces to select the requested one in the next step. */
-            m_selectedPlugin->inactive();
-            m_selectedPlugin = nullptr;
-        }
+        /* Remove selected plugin, which forces to select the requested one in the next step. */
+        deselectPlugin();
     }
 
     /* Plugin requested to choose? */
@@ -1172,38 +1105,23 @@ void DisplayMgr::process()
                 m_slotList.getSlotIdByPluginUID(m_requestedPlugin->getUID()));
             m_requestedPlugin = nullptr;
         }
-        /* Requested plugin is enabled. Is currently a plugin selected? */
+        /* If the selected plugin is the same as the requested plugin,
+         * keep it to avoid a fade in/out sequence. But restart the
+         * slot duration timer, because the duration may have changed.
+         */
+        else if (m_requestedPlugin == m_selectedPlugin)
+        {
+            m_requestedPlugin = nullptr;
+            startSlotTimer(m_slotList.getDuration(m_selectedSlotId));
+        }
+        /* Is currently a different plugin selected? */
         else if (nullptr != m_selectedPlugin)
         {
-            /* If the selected plugin is the same as the requested plugin,
-             * keep it to avoid a fade in/out sequence. But restart the
-             * slot duration timer, because the duration may have changed.
-             */
-            if (m_requestedPlugin == m_selectedPlugin)
-            {
-                uint32_t duration = m_slotList.getDuration(m_selectedSlotId);
+            /* Remove selected plugin, which forces to select the requested one in the next step. */
+            deselectPlugin();
 
-                m_requestedPlugin = nullptr;
-
-                /* If plugin shall not be infinite active, start the slot timer. */
-                if (0U == duration)
-                {
-                    m_slotTimer.stop();
-                }
-                else
-                {
-                    m_slotTimer.start(duration);
-                }
-            }
-            else
-            {
-                /* Remove selected plugin, which forces to select the requested one in the next step. */
-                m_selectedPlugin->inactive();
-                m_selectedPlugin = nullptr;
-
-                /* Fade old display content out */
-                m_fadeEffectController.start();
-            }
+            /* Fade old display content out */
+            m_fadeEffectController.start();
         }
         else
         {
@@ -1217,49 +1135,44 @@ void DisplayMgr::process()
         (false == m_fadeEffectController.isRunning()))
     {
         MutexGuard<MutexRecursive> guard(m_mutexUpdate);
+        bool                       isChangeRequired = false;
 
-        m_selectedSlotId = m_slotList.getSlotIdByPluginUID(m_selectedPlugin->getUID());
+        m_selectedSlotId                            = m_slotList.getSlotIdByPluginUID(m_selectedPlugin->getUID());
 
         /* Plugin disabled in the meantime? */
         if (false == m_selectedPlugin->isEnabled())
         {
-            m_selectedPlugin->inactive();
-            m_selectedPlugin = nullptr;
-            m_slotTimer.stop();
-
-            /* Fade old display content out */
-            m_fadeEffectController.start();
+            isChangeRequired = true;
         }
         /* Plugin run duration timeout? */
         else if ((true == m_slotTimer.isTimerRunning()) &&
                  (true == m_slotTimer.isTimeout()))
         {
-            uint8_t slotId = nextSlot(m_selectedSlotId);
-
             /* If the next slot is the same as the current slot,
              * just restart the plugin duration timer.
              */
-            if (m_selectedSlotId == slotId)
+            if (m_selectedSlotId == findNextSlot(m_selectedSlotId, true))
             {
-                if (true == m_slotTimer.isTimerRunning())
-                {
-                    m_slotTimer.restart();
-                }
+                m_slotTimer.restart();
             }
             else
             {
-                m_selectedPlugin->inactive();
-                m_selectedPlugin = nullptr;
-                m_slotTimer.stop();
-
-                /* Fade old display content out */
-                m_fadeEffectController.start();
+                isChangeRequired = true;
             }
         }
         else
         {
             /* Nothing to do. */
             ;
+        }
+
+        if (true == isChangeRequired)
+        {
+            deselectPlugin();
+            m_slotTimer.stop();
+
+            /* Fade old display content out */
+            m_fadeEffectController.start();
         }
     }
 
@@ -1278,25 +1191,22 @@ void DisplayMgr::process()
         /* Select next slot, which contains a enabled plugin. */
         else
         {
-            m_selectedSlotId = nextSlot(m_selectedSlotId);
+            m_selectedSlotId = findNextSlot(m_selectedSlotId, true);
         }
 
         /* Next enabled plugin found? */
         if (true == m_slotList.isSlotIdValid(m_selectedSlotId))
         {
-            uint32_t duration = m_slotList.getDuration(m_selectedSlotId);
+            m_selectedPlugin = m_slotList.getPlugin(m_selectedSlotId);
 
-            m_selectedPlugin  = m_slotList.getPlugin(m_selectedSlotId);
-
-            /* If plugin shall be infinite active or is in a sticky slot, the slot timer will be stopped otherwise started. */
-            if ((0U == duration) ||
-                (m_selectedSlotId == m_slotList.getStickySlot()))
+            /* A plugin in a sticky slot is infinite active. */
+            if (m_selectedSlotId == m_slotList.getStickySlot())
             {
                 m_slotTimer.stop();
             }
             else
             {
-                m_slotTimer.start(duration);
+                startSlotTimer(m_slotList.getDuration(m_selectedSlotId));
             }
 
             m_selectedPlugin->active(selectedFrameBuffer);
@@ -1509,3 +1419,17 @@ void DisplayMgr::updateTask(DisplayMgr* self)
 /******************************************************************************
  * Local Functions
  *****************************************************************************/
+
+/**
+ * Convert a brightness value in percent to digits.
+ *
+ * @param[in] percent   Brightness in percent [0; 100]
+ *
+ * @return Brightness in digits [0; 255]
+ */
+static uint8_t percentToDigits(uint8_t percent)
+{
+    const uint16_t PERCENT_100 = 100U; /* [%] */
+
+    return static_cast<uint8_t>((static_cast<uint16_t>(percent) * UINT8_MAX) / PERCENT_100);
+}
