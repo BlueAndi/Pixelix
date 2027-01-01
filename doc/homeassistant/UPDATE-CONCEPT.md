@@ -4,7 +4,7 @@
 
 ## Concept: Firmware Update From Home Assistant <!-- omit in toc -->
 
-**Status:** Draft, not implemented.
+**Status:** Implemented in integration 0.4.0.
 
 - [Goal](#goal)
 - [Constraints](#constraints)

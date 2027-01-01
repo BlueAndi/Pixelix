@@ -7,6 +7,7 @@ A Home Assistant integration which finds Pixelix devices in the network by mDNS 
 - Any number of Pixelix devices
 - Notifications with text, duration, icon, RTTTL melody and volume
 - Update of the web login without removing the device (reauthentication)
+- Firmware update of the device from Home Assistant (`update` entity), see [Firmware update](#firmware-update)
 
 For MQTT delivery, enable MQTT on the Pixelix device and connect it to the same broker used by Home Assistant. The integration monitors the device availability topic and publishes notifications to its MQTT command topic. If the device is offline or MQTT is unavailable, notifications use REST instead. MQTT does not provide a device-side acknowledgement, so only REST responses can confirm that a notification was accepted.
 
@@ -66,6 +67,8 @@ The hardware is the PlatformIO target name of the firmware, which identifies the
 The MAC address is registered as a device connection. Home Assistant treats two devices which share a connection as one, so the device of this integration and the device created by the MQTT discovery of the firmware are merged into a single device instead of appearing twice.
 
 All of them are part of the `/device` response since firmware v11.0.0, the minimum firmware version of the integration. A detail is only updated while the device is reachable — if it is offline during a restart of Home Assistant, the last known values are kept.
+
+Besides the device information the device has one entity, the [firmware update](#firmware-update).
 
 ### Several devices
 
@@ -128,6 +131,41 @@ automation:
 The target may also be an area, a floor or a label (`area_id`, `floor_id`, `label_id`), which stands for the Pixelix devices in it, or an entity of a Pixelix device (`entity_id`), e.g. one of its MQTT discovery entities. Other devices in such a group are skipped. A device which is selected directly but is not a loaded Pixelix device is an error, as is a target without any Pixelix device, nothing is sent then. The action never falls back to all devices.
 
 If a device is not reachable or rejects the notification, the action fails with a message which names the device. The other devices still show the notification.
+
+## Firmware update
+
+Every device gets an `update` entity named *Firmware*. It shows the installed firmware version, the latest release and a link to its release notes on GitHub. Updates are offered under **Settings → Updates** and on the device page, the installation is started with *Install*.
+
+The latest release is read from the release catalog on GitHub Pages (`https://blueandi.github.io/Pixelix/`) every 6 hours. By default only stable releases are offered. To get release candidates as well, open **Settings → Devices & services → Pixelix → Configure** and enable *Include pre-releases*. The entries are reloaded on a change.
+
+A device is only offered an update if the release contains installable images for its hardware. The Ulanzi TC002 and the native application are not updated this way and show no update.
+
+### What the installation does
+
+1. Downloads the firmware and filesystem image and verifies their SHA-256 checksum.
+2. Saves the configuration (`/configuration`) of the device in the Home Assistant storage and verifies the copy.
+3. Switches the device into the PixelixUpdater and uploads the firmware and the filesystem image.
+4. Switches back to Pixelix and checks that the new version runs.
+5. Restores the configuration and restarts the device.
+
+The entity shows the progress as a percentage. The whole procedure takes a few minutes. **The device restarts several times, and the PixelixUpdater has no display output: the display stays dark or frozen meanwhile.** Do not power the device off during the installation.
+
+The filesystem image replaces the configuration of the device, that is why the backup is restored at the end. A backup is kept until it was restored successfully and is never overwritten by a later attempt.
+
+### If the installation fails
+
+An installation which fails while the device is in or after the switch to the PixelixUpdater creates a repair issue *Pixelix update of ... failed* under **Settings → System → Repairs**. It names the stage and the address of the PixelixUpdater. The device may still run the PixelixUpdater (no display output, web interface at that address). Two ways out:
+
+- Start the installation again with *Install*. It continues with the device in the PixelixUpdater and reuses the stored backup.
+- Open the web interface of the PixelixUpdater at the shown address, log in with the web login of the device and select *Back to Pixelix*. Then check the device.
+
+If only the configuration could not be written back, the repair issue *Configuration of ... not restored* offers to retry the restore: make sure the device runs Pixelix and is reachable, then select *Submit*.
+
+The repair issue of a failed installation disappears when an installation succeeds.
+
+The installation can be automated, e.g. at night, with the blueprint [pixelix_auto_update.yaml](../../blueprint/pixelix_auto_update.yaml). It installs the updates of the selected devices at the given time.
+
+An older PixelixUpdater (which can not be updated over the air) works with the integration as well.
 
 ## Troubleshooting
 

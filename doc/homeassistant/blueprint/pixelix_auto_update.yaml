@@ -1,0 +1,56 @@
+blueprint:
+  # https://www.home-assistant.io/docs/blueprint/schema/
+  # https://www.home-assistant.io/docs/automation/basics/
+  name: Pixelix - Install firmware update automatically
+  description: |
+    # Pixelix Auto Update Blueprint
+
+    Installs the available firmware update of the selected Pixelix devices at a fixed time every day.
+    Only devices with an update available (state "on") are updated, all others are left alone.
+
+    Requires the Pixelix custom integration. The update restarts the device several times and takes a few minutes.
+    The display stays dark meanwhile. The configuration of the device is backed up and restored automatically.
+  domain: automation
+  author: Pixelix & Friends <https://github.com/BlueAndi/Pixelix>
+  source_url: https://blueandi.github.io/Pixelix/pixelix_auto_update.yaml
+  homeassistant:
+    min_version: 2026.1.0
+  # https://www.home-assistant.io/docs/blueprint/selectors/
+  input:
+    update_entities:
+      name: Firmware Update Entities
+      description: The firmware update entities of the Pixelix devices, which shall be updated automatically.
+      selector:
+        entity:
+          domain: update
+          integration: pixelix
+          multiple: true
+    install_time:
+      name: Installation Time
+      description: At which time of the day shall the updates be installed?
+      default: "03:00:00"
+      selector:
+        time:
+
+# https://www.home-assistant.io/docs/automation/trigger/
+triggers:
+  - trigger: time
+    at: !input install_time
+
+# https://www.home-assistant.io/docs/automation/action/
+actions:
+  - variables:
+      var_entities: !input update_entities
+  - variables:
+      # Only the selected entities, which have an update available.
+      var_pending: "{{ var_entities | select('is_state', 'on') | list }}"
+  - if:
+      - condition: template
+        value_template: "{{ var_pending | count > 0 }}"
+    then:
+      - action: update.install
+        target:
+          entity_id: "{{ var_pending }}"
+
+# Never start a second installation while one is running.
+mode: single

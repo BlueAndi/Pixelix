@@ -22,6 +22,7 @@
   - [What It Does Not Provide](#what-it-does-not-provide)
   - [Installation (Integration)](#installation-integration)
   - [Action `pixelix.notify`](#action-pixelixnotify)
+  - [Firmware Update](#firmware-update)
 - [REST API](#rest-api)
   - [Installation (REST Command)](#installation-rest-command)
   - [Automation (REST Command)](#automation-rest-command)
@@ -59,6 +60,7 @@ Only if MQTT is not available, choose one of the other ways:
 | Display on/off, restart          | Yes                                               | No                                                 | Only with hand-written REST commands             |
 | Notifications                    | Yes (`notify` entity)                             | Yes (`pixelix.notify` action)                      | Yes (hand-written REST command)                  |
 | Feedback from the device         | Availability topic (online/offline)               | REST responses are confirmed, MQTT delivery is not | Yes, the HTTP response                           |
+| Firmware update                  | No                                                | Yes (`update` entity)                              | No                                               |
 | Updates of plugin data           | Push, no polling                                  | —                                                  | Polling only                                     |
 | Web login needed                 | No                                                | Yes                                                | Yes                                              |
 | Needs a Home Assistant restart   | No                                                | Yes, after copying the integration                 | Yes, after changing `configuration.yaml`         |
@@ -197,10 +199,11 @@ The complete documentation is in the [integration README](./homeassistant/integr
 - The action `pixelix.notify` with text, duration, icon, RTTTL melody and volume — usable in the automation wizard without YAML.
 - Transport selected automatically: if Home Assistant's MQTT integration is connected and the device reports itself online, the notification is sent via MQTT, otherwise via the REST API. Devices without MQTT therefore work as well.
 - Device information (firmware version, hardware, MAC address) and reauthentication if the web login changed.
+- A firmware `update` entity per device: the update is offered under **Settings → Updates** and installed from Home Assistant, including backup and restore of the configuration.
 
 ### What It Does Not Provide
 
-- **No entities.** The integration creates a device with an action, but no sensors, switches or notify entity. The display can not be switched on and off by it and no plugin can be fed with sensor data.
+- **Only one entity.** The integration creates a device with an action and the firmware update entity, but no sensors, switches or notify entity. The display can not be switched on and off by it and no plugin can be fed with sensor data.
 - **No plugin control.** Anything which shall permanently be shown in a slot needs the MQTT API or the REST API.
 - **No acknowledgement for MQTT delivery.** MQTT does not provide a device-side acknowledgement, only REST responses can confirm that a notification was accepted.
 
@@ -239,6 +242,12 @@ A device with HTTPS (Ulanzi TC002) is added with `https://<IP-ADDRESS>` or port 
 ```
 
 Without a target, all configured Pixelix devices show the notification.
+
+### Firmware Update
+
+Every device has an `update` entity *Firmware*. It offers the latest release of the release catalog on GitHub Pages, stable releases by default and pre-releases if *Include pre-releases* is enabled in the options of the integration. *Install* backs up the configuration, switches the device into the PixelixUpdater, uploads the firmware and the filesystem image, switches back and restores the configuration. It takes a few minutes, the device restarts several times and the display stays dark meanwhile. A failed installation creates a repair issue, which tells how to recover, see the [integration README](./homeassistant/integration/README.md#firmware-update). The Ulanzi TC002 is not offered an update.
+
+To install updates automatically at night, use the blueprint *Automatic firmware update (integration)* of the [Automation Blueprint](#automation-blueprint) section.
 
 ## REST API
 
@@ -309,8 +318,9 @@ For a simpler approach without writing YAML manually, see the [Automation Bluepr
 | IconTextPlugin and IconTextLampPlugin | [![Import blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fblueandi.github.io%2FPixelix%2Fpixelix_send_sensor_data.yaml)  |
 | MultiIconPlugin                       | [![Import blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fblueandi.github.io%2FPixelix%2Fpixelix_multi_icon_plugin.yaml) |
 | Notification (MQTT and REST)          | [![Import blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fblueandi.github.io%2FPixelix%2Fpixelix_notification.yaml)      |
+| Automatic firmware update (integration) | [![Import blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fblueandi.github.io%2FPixelix%2Fpixelix_auto_update.yaml) |
 
-Alternatively, copy [pixelix_send_sensor_data.yaml](./homeassistant/blueprint/pixelix_send_sensor_data.yaml), [pixelix_multi_icon_plugin.yaml](./homeassistant/blueprint/pixelix_multi_icon_plugin.yaml) and [pixelix_notification.yaml](./homeassistant/blueprint/pixelix_notification.yaml) to `/config/blueprints/automation/homeassistant/`.
+Alternatively, copy [pixelix_send_sensor_data.yaml](./homeassistant/blueprint/pixelix_send_sensor_data.yaml), [pixelix_multi_icon_plugin.yaml](./homeassistant/blueprint/pixelix_multi_icon_plugin.yaml), [pixelix_notification.yaml](./homeassistant/blueprint/pixelix_notification.yaml) and [pixelix_auto_update.yaml](./homeassistant/blueprint/pixelix_auto_update.yaml) to `/config/blueprints/automation/homeassistant/`.
 
 When using the REST API, also add the following REST command to `configuration.yaml`. Replace the `username` and `password` with the web login of the Pixelix device, because the REST API is protected by HTTP basic authentication:
 
