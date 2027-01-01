@@ -391,13 +391,25 @@ private:
     void setAmbientLight(float light);
 
     /**
-     * Apply the measured light sensor value and calculate the short-term and
-     * long-term moving average.
-     *
-     * @param[in] dTime Delta time in ms, between current and last measurement.
-     * @param[in] light Measured light (normalized) [0.0; 1.0]
+     * Reset the short-term and long-term moving average to the current
+     * measured light, take it as ambient light and update the brightness goal.
      */
-    void applyLightSensorMeasurement(uint32_t dTime, float light);
+    void resetAmbientLight();
+
+    /**
+     * Start debouncing the ambient light sensor, depended on the current
+     * direction of ambient light changes.
+     */
+    void startLightSensorDebounce();
+
+    /**
+     * Handle a ambient light change, which exceeds the hysteresis threshold.
+     * A direction change starts the debouncing. After the debouncing the
+     * recent light is taken as new ambient light.
+     *
+     * @param[in] direction Direction of the ambient light change.
+     */
+    void handleAmbientLightChange(AmbientLightDirection direction);
 
     /**
      * Update the display brightness goal. This doesn't changes the display

@@ -89,13 +89,7 @@ void BrightnessCtrl::init(uint8_t minBrightnessHardLimit, uint8_t maxBrightnessH
 
     if (nullptr != m_illuminanceChannel)
     {
-        float lightNormalized = getNormalizedLight();
-
-        m_recentShortTermAverage.setStartValue(lightNormalized);
-        m_recentLongTermAverage.setStartValue(lightNormalized);
-
-        setAmbientLight(m_recentShortTermAverage.getValue());
-        updateBrightnessGoal();
+        resetAmbientLight();
     }
 }
 
@@ -109,58 +103,28 @@ bool BrightnessCtrl::enable(bool state)
         m_autoBrightnessTimer.stop();
         m_lightSensorDebounceTimer.stop();
     }
+    /* If no ambient light sensor is available, enable it makes no sense. */
+    else if (nullptr == m_illuminanceChannel)
+    {
+        status = false;
+    }
     /* Enable automatic brightness adjustment */
     else
     {
-        /* If no ambient light sensor is available, enable it makes no sense. */
-        if (nullptr == m_illuminanceChannel)
-        {
-            status = false;
-        }
-        /* Ambient light sensor is available */
-        else
-        {
-            float lightNormalized = getNormalizedLight();
+        resetAmbientLight();
 
-            m_recentShortTermAverage.setStartValue(lightNormalized);
-            m_recentLongTermAverage.setStartValue(lightNormalized);
+        /* Display brightness will be automatically adjusted in the process() method. */
+        m_autoBrightnessTimer.start(AUTO_ADJUST_PERIOD);
 
-            setAmbientLight(m_recentShortTermAverage.getValue());
-            updateBrightnessGoal();
-
-            /* Display brightness will be automatically adjusted in the process() method. */
-            m_autoBrightnessTimer.start(AUTO_ADJUST_PERIOD);
-
-            /* Start debouncing the ambient light sensor */
-            if (AMBIENT_LIGHT_DIRECTION_BRIGHTER == m_direction)
-            {
-                m_lightSensorDebounceTimer.start(BRIGHTENING_LIGHT_DEBOUNCE);
-            }
-            else
-            {
-                m_lightSensorDebounceTimer.start(DARKENING_LIGHT_DEBOUNCE);
-            }
-        }
+        startLightSensorDebounce();
     }
 
     return status;
 }
 
-/**
- * Is automatic brightness adjustment enabled?
- *
- * @return If enabled, it will return true otherwise false.
- */
 bool BrightnessCtrl::isEnabled() const
 {
-    bool isEnabled = false;
-
-    if (true == m_autoBrightnessTimer.isTimerRunning())
-    {
-        isEnabled = true;
-    }
-
-    return isEnabled;
+    return m_autoBrightnessTimer.isTimerRunning();
 }
 
 void BrightnessCtrl::process()
@@ -169,54 +133,23 @@ void BrightnessCtrl::process()
     if ((true == m_autoBrightnessTimer.isTimerRunning()) &&
         (true == m_autoBrightnessTimer.isTimeout()))
     {
-        float lightNormalized = getNormalizedLight();
+        float lightNormalized  = getNormalizedLight();
+        float shortTermAverage = m_recentShortTermAverage.calc(lightNormalized, AUTO_ADJUST_PERIOD);
+        float longTermAverage  = m_recentLongTermAverage.calc(lightNormalized, AUTO_ADJUST_PERIOD);
 
-        applyLightSensorMeasurement(AUTO_ADJUST_PERIOD, lightNormalized);
         updateBrightness();
 
         /* The ambient environment appears to be brightening. */
-        if ((m_brighteningThreshold < m_recentShortTermAverage.getValue()) &&
-            (m_brighteningThreshold < m_recentLongTermAverage.getValue()))
+        if ((m_brighteningThreshold < shortTermAverage) &&
+            (m_brighteningThreshold < longTermAverage))
         {
-            if (AMBIENT_LIGHT_DIRECTION_BRIGHTER != m_direction)
-            {
-                m_direction = AMBIENT_LIGHT_DIRECTION_BRIGHTER;
-                m_lightSensorDebounceTimer.start(BRIGHTENING_LIGHT_DEBOUNCE);
-
-                LOG_INFO("Light: Its getting brighter.");
-            }
-            else if ((true == m_lightSensorDebounceTimer.isTimerRunning()) &&
-                     (true == m_lightSensorDebounceTimer.isTimeout()))
-            {
-                setAmbientLight(m_recentShortTermAverage.getValue());
-                updateBrightnessGoal();
-            }
-            else
-            {
-                ;
-            }
+            handleAmbientLightChange(AMBIENT_LIGHT_DIRECTION_BRIGHTER);
         }
         /* The ambient environment appears to be darkening. */
-        else if ((m_darkeningThreshold > m_recentShortTermAverage.getValue()) &&
-                 (m_darkeningThreshold > m_recentLongTermAverage.getValue()))
+        else if ((m_darkeningThreshold > shortTermAverage) &&
+                 (m_darkeningThreshold > longTermAverage))
         {
-            if (AMBIENT_LIGHT_DIRECTION_DARKER != m_direction)
-            {
-                m_direction = AMBIENT_LIGHT_DIRECTION_DARKER;
-                m_lightSensorDebounceTimer.start(DARKENING_LIGHT_DEBOUNCE);
-
-                LOG_INFO("Light: Its getting darker.");
-            }
-            else if ((true == m_lightSensorDebounceTimer.isTimerRunning()) &&
-                     (true == m_lightSensorDebounceTimer.isTimeout()))
-            {
-                setAmbientLight(m_recentShortTermAverage.getValue());
-                updateBrightnessGoal();
-            }
-            else
-            {
-                ;
-            }
+            handleAmbientLightChange(AMBIENT_LIGHT_DIRECTION_DARKER);
         }
         else
         {
@@ -244,21 +177,7 @@ void BrightnessCtrl::setSoftLimits(uint8_t minBrightnessSoftLimit, uint8_t maxBr
         m_maxBrightnessSoftLimit = m_maxBrightnessHardLimit;
     }
 
-    /* If the current brightness goal is outside the soft limits, it will adjusted. */
-    if (m_brightnessGoal < m_minBrightnessSoftLimit)
-    {
-        m_brightnessGoal = m_minBrightnessSoftLimit;
-    }
-    else if (m_brightnessGoal > m_maxBrightnessSoftLimit)
-    {
-        m_brightnessGoal = m_maxBrightnessSoftLimit;
-    }
-    else
-    {
-        ;
-    }
-
-    /* Apply soft limits. */
+    /* Apply soft limits. The brightness goal is derived from them. */
     setBrightness(m_brightness);
     updateBrightnessGoal();
 }
@@ -344,12 +263,59 @@ void BrightnessCtrl::setAmbientLight(float light)
     LOG_DEBUG("Light: %0.3f (b-thr %0.3f < x < d-thr %0.3f)", m_ambientLight, m_brighteningThreshold, m_darkeningThreshold);
 }
 
-void BrightnessCtrl::applyLightSensorMeasurement(uint32_t dTime, float light)
+void BrightnessCtrl::resetAmbientLight()
 {
-    (void)m_recentShortTermAverage.calc(light, dTime);
-    (void)m_recentLongTermAverage.calc(light, dTime);
+    float lightNormalized = getNormalizedLight();
 
-    /* LOG_DEBUG("Light: m %0.3f s-avg %0.3f l-avg %0.3f", light, m_recentShortTermAverage, m_recentLongTermAverage); */
+    m_recentShortTermAverage.setStartValue(lightNormalized);
+    m_recentLongTermAverage.setStartValue(lightNormalized);
+
+    setAmbientLight(lightNormalized);
+    updateBrightnessGoal();
+}
+
+void BrightnessCtrl::startLightSensorDebounce()
+{
+    if (AMBIENT_LIGHT_DIRECTION_BRIGHTER == m_direction)
+    {
+        m_lightSensorDebounceTimer.start(BRIGHTENING_LIGHT_DEBOUNCE);
+    }
+    else
+    {
+        m_lightSensorDebounceTimer.start(DARKENING_LIGHT_DEBOUNCE);
+    }
+}
+
+void BrightnessCtrl::handleAmbientLightChange(AmbientLightDirection direction)
+{
+    if (direction != m_direction)
+    {
+        m_direction = direction;
+        startLightSensorDebounce();
+
+        if (AMBIENT_LIGHT_DIRECTION_BRIGHTER == m_direction)
+        {
+            LOG_INFO("Light: Its getting brighter.");
+        }
+        else
+        {
+            LOG_INFO("Light: Its getting darker.");
+        }
+    }
+    else if ((true == m_lightSensorDebounceTimer.isTimerRunning()) &&
+             (true == m_lightSensorDebounceTimer.isTimeout()))
+    {
+        setAmbientLight(m_recentShortTermAverage.getValue());
+        updateBrightnessGoal();
+
+        /* A further change in the same direction shall be debounced too. */
+        startLightSensorDebounce();
+    }
+    else
+    {
+        /* Debouncing in progress. */
+        ;
+    }
 }
 
 void BrightnessCtrl::updateBrightnessGoal()
@@ -366,33 +332,21 @@ void BrightnessCtrl::updateBrightnessGoal()
 
 void BrightnessCtrl::updateBrightness()
 {
-    const uint8_t STEP = 32U;
+    const int16_t STEP = 32;
+    int16_t       diff = static_cast<int16_t>(m_brightnessGoal) - static_cast<int16_t>(m_brightness);
 
-    if (m_brightnessGoal > m_brightness)
+    /* Approach the brightness goal stepwise. */
+    if (STEP < diff)
     {
-        if ((m_brightnessGoal - STEP) < m_brightness)
-        {
-            m_brightness = m_brightnessGoal;
-        }
-        else
-        {
-            m_brightness += STEP;
-        }
+        m_brightness = static_cast<uint8_t>(m_brightness + STEP);
     }
-    else if (m_brightnessGoal < m_brightness)
+    else if (-STEP > diff)
     {
-        if ((m_brightnessGoal + STEP) > m_brightness)
-        {
-            m_brightness = m_brightnessGoal;
-        }
-        else
-        {
-            m_brightness -= STEP;
-        }
+        m_brightness = static_cast<uint8_t>(m_brightness - STEP);
     }
     else
     {
-        ;
+        m_brightness = m_brightnessGoal;
     }
 }
 
