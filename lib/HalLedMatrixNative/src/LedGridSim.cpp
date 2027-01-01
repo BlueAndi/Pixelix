@@ -1,6 +1,6 @@
 /* MIT License
  *
- * Copyright (c) 2019 - 2026 Andreas Merkle <web@blue-andi.de>
+ * Copyright (c) 2019 - 2027 Andreas Merkle <web@blue-andi.de>
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
@@ -563,7 +563,7 @@ void LedGridSim::renderMenuBar() const
         ImGui::Text("Branch:   %s", Version::getSoftwareBranchName());
         ImGui::Text("Revision: %s", Version::getSoftwareRevisionShort());
         ImGui::Separator();
-        ImGui::Text("Copyright (c) 2019 - 2026 Andreas Merkle");
+        ImGui::Text("Copyright (c) 2019 - 2027 Andreas Merkle");
 
         ImGui::Spacing();
 
