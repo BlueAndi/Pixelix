@@ -29,6 +29,7 @@ import asyncio
 import base64
 import json
 import logging
+from enum import StrEnum
 from http import HTTPStatus
 from typing import Any
 
@@ -37,7 +38,8 @@ from typing import Any
 import aiohttp
 from yarl import URL
 
-from .const import REQUEST_TIMEOUT, REST_API_PATH
+from .catalog import normalize_version
+from .const import REQUEST_TIMEOUT, REST_API_PATH, UPLOAD_TIMEOUT
 
 ###############################################################################
 # Variables
@@ -83,6 +85,13 @@ class PixelixRequestError(PixelixError):
 
 class PixelixResponseError(PixelixError):
     """The answer of the device is invalid or not compatible."""
+
+
+class DirectUpdateKind(StrEnum):
+    """Kind of an update which is uploaded to the device directly."""
+
+    FIRMWARE = "firmware"
+    FILESYSTEM = "filesystem"
 
 
 class PixelixClient:
@@ -384,6 +393,84 @@ class PixelixClient:
         status, body = await self._async_send("POST", "/fs/file", data=data)
         self._parse_response(status, body.decode("utf-8", errors="replace"))
 
+    async def async_upload_update(
+        self, kind: DirectUpdateKind, content: bytes
+    ) -> None:
+        """Upload a firmware or filesystem image to the device.
+
+        The device installs the image while it receives it. Some devices
+        answer a rejected web login with HTTP 400 and the message
+        ``Unauthorized.`` instead of HTTP 401, which is reported as an
+        authentication error as well.
+
+        Args:
+            self: The client instance.
+            kind: The kind of the image.
+            content: The image, which is ``program`` for the firmware and
+                ``data.tar`` for the filesystem.
+
+        Returns:
+            None.
+
+        Raises:
+            PixelixConnectionError: The device is not reachable.
+            PixelixAuthError: The web login was rejected.
+            PixelixRequestError: The device rejected the image, e.g.
+                because another update is in progress.
+            PixelixResponseError: The answer is invalid or incompatible.
+        """
+        data = aiohttp.FormData()
+        data.add_field(
+            "file",
+            content,
+            filename=(
+                "program" if kind == DirectUpdateKind.FIRMWARE else "data.tar"
+            ),
+            content_type="application/octet-stream",
+        )
+
+        status, body = await self._async_send(
+            "POST", f"/update/{kind.value}", data=data, timeout=UPLOAD_TIMEOUT
+        )
+
+        try:
+            self._parse_response(status, body.decode("utf-8", errors="replace"))
+        except PixelixRequestError as err:
+            if str(err) == "Unauthorized.":
+                raise PixelixAuthError("The web login was rejected.") from err
+
+            raise
+
+    async def async_get_filesystem_version(self) -> str | None:
+        """Read the version of the filesystem image of the device.
+
+        Args:
+            self: The client instance.
+
+        Returns:
+            The version without a leading ``v``, e.g. ``"11.0.0"``, or None
+            if the version file is not valid JSON or has no version.
+
+        Raises:
+            PixelixConnectionError: The device is not reachable.
+            PixelixAuthError: The web login was rejected.
+            PixelixRequestError: The device answered with an HTTP error,
+                e.g. because the file does not exist.
+        """
+        content = await self.async_read_file("/version.json")
+
+        try:
+            payload = json.loads(content.decode("utf-8", errors="replace"))
+        except ValueError:
+            return None
+
+        version = payload.get("version") if isinstance(payload, dict) else None
+
+        if not isinstance(version, str):
+            return None
+
+        return normalize_version(version)
+
     async def async_delete_files(self, path_pattern: str) -> None:
         """Delete files of the device filesystem.
 
@@ -481,6 +568,7 @@ class PixelixClient:
         params: dict[str, str] | None = None,
         payload: dict[str, str | int] | None = None,
         data: aiohttp.FormData | None = None,
+        timeout: float = REQUEST_TIMEOUT,
     ) -> tuple[int, bytes]:
         """Send a request to the REST API of the device.
 
@@ -494,6 +582,7 @@ class PixelixClient:
             params: The URL parameters, if any.
             payload: The JSON body, if any.
             data: The multipart body, if any.
+            timeout: The time limit of the whole request in seconds.
 
         Returns:
             The HTTP status code and the raw response body.
@@ -507,7 +596,7 @@ class PixelixClient:
             method,
             self._base_url.with_path(REST_API_PATH + path),
             headers=self._headers,
-            timeout=REQUEST_TIMEOUT,
+            timeout=timeout,
             params=params,
             payload=payload,
             data=data,

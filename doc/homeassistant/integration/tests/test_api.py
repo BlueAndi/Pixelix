@@ -27,6 +27,7 @@
 ###############################################################################
 import base64
 import logging
+from unittest.mock import AsyncMock, patch
 
 # Home Assistant is provided by the test environment only.
 # pylint: disable=import-error
@@ -39,12 +40,15 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import (
 )
 
 from custom_components.pixelix.api import (
+    DirectUpdateKind,
     PixelixAuthError,
     PixelixClient,
     PixelixConnectionError,
     PixelixRequestError,
     PixelixResponseError,
 )
+
+from custom_components.pixelix.const import UPLOAD_TIMEOUT
 
 from .helpers import (
     DEVICE_ID_A,
@@ -616,3 +620,157 @@ async def test_file_request_never_logs_content(
 
     assert "private-content" not in caplog.text
     assert SECRET not in caplog.text
+
+
+async def test_upload_update_posts_file(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """An update is uploaded as the multipart field file.
+
+    Args:
+        hass: Home Assistant test instance.
+        aioclient_mock: Mock aiohttp client.
+
+    Returns:
+        None.
+    """
+    aioclient_mock.post(api_url(HOST_A, "/update/filesystem"), json=OK_RESPONSE)
+
+    await create_client(hass).async_upload_update(
+        DirectUpdateKind.FILESYSTEM, b"tar-content"
+    )
+
+    data = aioclient_mock.mock_calls[0][2]
+    assert isinstance(data, aiohttp.FormData)
+    assert form_fields(data) == [("file", "data.tar", b"tar-content")]
+
+
+async def test_upload_update_firmware_file_name(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A firmware image is uploaded as program.
+
+    Args:
+        hass: Home Assistant test instance.
+        aioclient_mock: Mock aiohttp client.
+
+    Returns:
+        None.
+    """
+    aioclient_mock.post(api_url(HOST_A, "/update/firmware"), json=OK_RESPONSE)
+
+    await create_client(hass).async_upload_update(
+        DirectUpdateKind.FIRMWARE, b"image"
+    )
+
+    data = aioclient_mock.mock_calls[0][2]
+    assert form_fields(data) == [("file", "program", b"image")]
+
+
+async def test_upload_update_unauthorized_message(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """The rejected login of the upload handler is an authentication error.
+
+    Args:
+        hass: Home Assistant test instance.
+        aioclient_mock: Mock aiohttp client.
+
+    Returns:
+        None.
+    """
+    aioclient_mock.post(
+        api_url(HOST_A, "/update/filesystem"),
+        status=400,
+        json={"status": "error", "error": {"msg": "Unauthorized."}},
+    )
+
+    with pytest.raises(PixelixAuthError):
+        await create_client(hass).async_upload_update(
+            DirectUpdateKind.FILESYSTEM, b"x"
+        )
+
+
+async def test_upload_update_busy(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A running update is reported with the message of the device.
+
+    Args:
+        hass: Home Assistant test instance.
+        aioclient_mock: Mock aiohttp client.
+
+    Returns:
+        None.
+    """
+    aioclient_mock.post(
+        api_url(HOST_A, "/update/firmware"),
+        status=400,
+        json={
+            "status": "error",
+            "error": {"msg": "Another update is in progress."},
+        },
+    )
+
+    with pytest.raises(
+        PixelixRequestError, match="Another update is in progress."
+    ) as err:
+        await create_client(hass).async_upload_update(
+            DirectUpdateKind.FIRMWARE, b"x"
+        )
+
+    assert err.value.status == 400
+
+
+async def test_upload_update_uses_upload_timeout(hass: HomeAssistant) -> None:
+    """An update upload may take as long as the upload timeout.
+
+    Args:
+        hass: Home Assistant test instance.
+
+    Returns:
+        None.
+    """
+    send = AsyncMock(return_value=(200, b'{"status":"ok"}'))
+
+    with patch("custom_components.pixelix.api.async_send", send):
+        await create_client(hass).async_upload_update(
+            DirectUpdateKind.FIRMWARE, b"x"
+        )
+
+    assert send.call_args.kwargs["timeout"] == UPLOAD_TIMEOUT
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ({"json": {"version": "v11.0.0"}}, "11.0.0"),
+        ({"text": "not json"}, None),
+        ({"json": {"other": 1}}, None),
+        ({"json": {"version": 11}}, None),
+    ],
+)
+async def test_get_filesystem_version(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    answer: dict,
+    expected: str | None,
+) -> None:
+    """The filesystem version is read from the version file.
+
+    Args:
+        hass: Home Assistant test instance.
+        aioclient_mock: Mock aiohttp client.
+        answer: Simulated content of the version file.
+        expected: The expected version.
+
+    Returns:
+        None.
+    """
+    aioclient_mock.get(
+        api_url(HOST_A, "/fs/file?path=/version.json"), **answer
+    )
+
+    version = await create_client(hass).async_get_filesystem_version()
+
+    assert version == expected
