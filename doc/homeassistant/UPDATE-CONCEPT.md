@@ -4,7 +4,7 @@
 
 ## Concept: Firmware Update From Home Assistant <!-- omit in toc -->
 
-**Status:** Implemented in integration 0.4.0.
+**Status:** ESP32 implemented in integration 0.4.0. Ulanzi TC002: specified, see [Ulanzi TC002](#ulanzi-tc002).
 
 - [Goal](#goal)
 - [Constraints](#constraints)
@@ -17,6 +17,7 @@
 - [User Experience In Home Assistant](#user-experience-in-home-assistant)
   - [Update Entity](#update-entity)
   - [Automatic Installation](#automatic-installation)
+- [Ulanzi TC002](#ulanzi-tc002)
 - [Required Changes](#required-changes)
 - [Open Points](#open-points)
 - [Out Of Scope](#out-of-scope)
@@ -114,6 +115,26 @@ While the device runs the PixelixUpdater, MQTT entities of the same device are u
 
 By default nothing is installed automatically. Users who want it use an automation, e.g. "when `update.pixelix_*` changes to `on`, call `update.install` at 03:00". A blueprint for this fits into the [existing blueprints](./blueprint/), which are published on GitHub Pages. A built-in option *Install automatically* can follow later.
 
+## Ulanzi TC002
+
+The Ulanzi TC002 runs Pixelix as a Linux program. It has no PixelixUpdater: Pixelix receives the update itself and its supervisor applies it at the next start. Therefore the integration updates it directly, as a second strategy beside the ESP32 flow.
+
+| Aspect | ESP32 | Ulanzi TC002 |
+| - | - | - |
+| Catalog target | `environment`, equal to `hwVersion` | `kind` `tc002-adb`, `board` `ulanzi-tc002`; `hwVersion` is `board` or starts with `board` plus `-` (e.g. `ulanzi-tc002-LED-52x16`) |
+| Images | `firmware.bin`, `littlefs.bin`/`spiffs.bin` in `images` | `program` and `data.tar` in `files` with `size` and SHA-256 (the other files of the package are for the USB installer) |
+| Upload | PixelixUpdater `POST /upload.html` | Pixelix `POST /rest/api/v1/update/filesystem` and `/update/firmware`, one file in the form field `file`, over the URL of the entry (HTTPS) |
+| Configuration | Erased by the filesystem image, backed up and restored | Kept: `data.tar` is merged, plugin configurations, uploaded files and `/tls/` stay |
+| Rollback | None (see [open point 1](#open-points)) | The supervisor returns to the previous program after 3 failed starts |
+
+Flow:
+
+1. **Prepare.** Download `program` and `data.tar`, check size and SHA-256. Until here the device is unchanged.
+2. **Filesystem.** Read `/version.json` over `/rest/api/v1/fs/file`. If its version differs from the release, upload `data.tar`. The device restarts and the supervisor merges the archive. Poll `/version.json` until it reports the release version (timeout as for the ESP32 verify). A firmware with another filesystem version only shows a warning, so the old program runs with the new filesystem meanwhile.
+3. **Firmware.** Upload `program`. The device restarts and the supervisor installs it. Poll `/device` until `swVersion` is the release version and the device id is unchanged.
+
+The filesystem goes first, because the firmware version is what Home Assistant shows as installed. If the firmware step fails, or the supervisor rolls a crashing program back, the device reports the old version and the update is offered again; the retry skips the filesystem, which already has the release version. Nothing is backed up and no repair issue is created, a failure is reported by the installation only. The device refuses a second upload while one is in progress (*Another update is in progress.*); the integration reports it as failure, it does not retry.
+
 ## Required Changes
 
 | Repository | Change |
@@ -133,6 +154,6 @@ By default nothing is installed automatically. Users who want it use an automati
 
 ## Out Of Scope
 
-- **Ulanzi TC002:** Updated directly via `/rest/api/v1/update/firmware` and `/rest/api/v1/update/filesystem` without the PixelixUpdater. It can be added later as a second strategy.
+- **Supervisor and bootstrap library of the Ulanzi TC002:** They come with the USB installer only; the web update does not replace them.
 - **Native application:** Not updated by Home Assistant.
 - **Updating the PixelixUpdater itself:** Not possible over the air.
