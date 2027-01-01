@@ -26,24 +26,15 @@
 # Imports
 ###############################################################################
 import logging
-from collections.abc import Callable
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 # Home Assistant is provided by the HA runtime only.
 # pylint: disable=import-error
 from homeassistant.components.update import UpdateEntity, UpdateEntityFeature
-from homeassistant.const import (
-    CONF_HOST,
-    CONF_PASSWORD,
-    CONF_USERNAME,
-    CONF_VERIFY_SSL,
-)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -53,12 +44,19 @@ from .catalog import Release, normalize_version
 from .const import (
     CONF_INCLUDE_PRERELEASES,
     DOMAIN,
-    ISSUE_INSTALL_FAILED,
-    ISSUE_RESTORE_PENDING,
+    ISSUE_UPDATER_UNSUPPORTED,
     RELEASE_URL,
 )
 from .coordinator import PixelixCatalogCoordinator, async_get_catalog_coordinator
-from .installer import FirmwareInstaller, InstallStage, PixelixInstallError
+from .installer import PixelixInstallError, PixelixUpdaterUnsupportedError
+from .recovery import (
+    async_refresh_device_version,
+    async_sync_interrupted_issue,
+    create_installer,
+    delete_issues,
+    get_install_lock,
+    unsupported_issue_id,
+)
 
 if TYPE_CHECKING:
     from . import PixelixConfigEntry
@@ -71,10 +69,6 @@ _LOGGER = logging.getLogger(__name__)
 # How often the device is asked for its version. The catalog is refreshed by
 # its own coordinator.
 SCAN_INTERVAL = timedelta(minutes=30)
-
-# A failure in one of these stages leaves the device in an uncertain state,
-# even if the updater was not reached (again).
-_ISSUE_STAGES = (InstallStage.ACTIVATE, InstallStage.VERIFY, InstallStage.RESTORE)
 
 ###############################################################################
 # Classes
@@ -157,14 +151,15 @@ class PixelixFirmwareUpdate(CoordinatorEntity[PixelixCatalogCoordinator], Update
 
         Returns:
             The version of the selected release. The installed version, if
-            the release has no images for the target of the device, so no
-            update is offered. None without catalog or release.
+            the release has no images for the target of the device or its
+            PixelixUpdater is too old, so no update is offered. None without
+            catalog or release.
         """
         release = self._selected_release()
         result: str | None = None
 
         if release is not None:
-            if self._client.hw_version in release.targets:
+            if self._client.hw_version in release.targets and not self._updater_unsupported():
                 result = release.version
             else:
                 result = self.installed_version
@@ -188,7 +183,9 @@ class PixelixFirmwareUpdate(CoordinatorEntity[PixelixCatalogCoordinator], Update
     async def async_update(self) -> None:
         """Read the version of the device again.
 
-        The catalog is not refreshed, its coordinator does that.
+        The catalog is not refreshed, its coordinator does that. Another
+        version than the one with the too old PixelixUpdater, e.g. after a
+        flash via USB, removes its repair issue.
 
         Args:
             self: The entity instance.
@@ -205,6 +202,11 @@ class PixelixFirmwareUpdate(CoordinatorEntity[PixelixCatalogCoordinator], Update
                 type(err).__name__,
             )
 
+        issue = self._unsupported_issue()
+        sw_version = self._client.sw_version
+        if issue is not None and sw_version is not None and (issue.data or {}).get("sw_version") != sw_version:
+            ir.async_delete_issue(self.hass, DOMAIN, unsupported_issue_id(self._entry.entry_id))
+
     async def async_install(self, version: str | None, backup: bool, **kwargs: Any) -> None:
         """Install the offered release on the device.
 
@@ -219,11 +221,12 @@ class PixelixFirmwareUpdate(CoordinatorEntity[PixelixCatalogCoordinator], Update
 
         Raises:
             HomeAssistantError: The device is not reachable, there are no
-                images for it or the installation failed.
+                images for it, an interrupted update waits for its repair or
+                the installation failed.
         """
         del version, backup, kwargs
 
-        lock = self._entry.runtime_data.install_lock
+        lock = get_install_lock(self.hass, self._entry.entry_id)
         if self._attr_in_progress or lock.locked():
             raise HomeAssistantError("Another installation or restore is running on this device.")
 
@@ -250,8 +253,15 @@ class PixelixFirmwareUpdate(CoordinatorEntity[PixelixCatalogCoordinator], Update
 
         Raises:
             HomeAssistantError: The device is not reachable, there are no
-                images for it or the installation failed.
+                images for it, an interrupted update waits for its repair or
+                the installation failed.
         """
+        entry = self._entry
+        if await async_sync_interrupted_issue(self.hass, entry.entry_id, entry.title):
+            raise HomeAssistantError(
+                "An earlier update of this device was interrupted. Finish it with its repair under Settings - System - Repairs first."
+            )
+
         client = self._client
         try:
             device_id = await client.async_get_device_id()
@@ -279,6 +289,31 @@ class PixelixFirmwareUpdate(CoordinatorEntity[PixelixCatalogCoordinator], Update
             The client of the config entry.
         """
         return self._entry.runtime_data.client
+
+    def _unsupported_issue(self) -> ir.IssueEntry | None:
+        """Get the repair issue of a too old PixelixUpdater.
+
+        Args:
+            self: The entity instance.
+
+        Returns:
+            The issue, None if there is none.
+        """
+        return ir.async_get(self.hass).async_get_issue(DOMAIN, unsupported_issue_id(self._entry.entry_id))
+
+    def _updater_unsupported(self) -> bool:
+        """Check whether the device still runs the firmware with the too old PixelixUpdater.
+
+        Args:
+            self: The entity instance.
+
+        Returns:
+            True while the issue exists and the device reports the version
+            which is recorded in it.
+        """
+        issue = self._unsupported_issue()
+
+        return issue is not None and (issue.data or {}).get("sw_version") == (self._client.sw_version or "")
 
     def _selected_release(self) -> Release | None:
         """Select the release which is offered, depending on the option.
@@ -330,27 +365,34 @@ class PixelixFirmwareUpdate(CoordinatorEntity[PixelixCatalogCoordinator], Update
         Raises:
             HomeAssistantError: The installation failed.
         """
-        installer = create_installer(self.hass, self._entry, self._set_progress)
+        entry = self._entry
+        installer = create_installer(self.hass, entry, self._set_progress)
 
         try:
             await installer.async_install(release, target, device_id)
         except PixelixAuthError as err:
-            self._entry.async_start_reauth(self.hass)
+            await async_sync_interrupted_issue(self.hass, entry.entry_id, entry.title)
+            entry.async_start_reauth(self.hass)
             raise HomeAssistantError("The web login was rejected.") from err
-        except PixelixInstallError as err:
-            if err.updater_url is not None or err.stage in _ISSUE_STAGES:
-                self._create_issues(err)
+        except PixelixUpdaterUnsupportedError:
+            self._create_unsupported_issue()
+            await async_sync_interrupted_issue(self.hass, entry.entry_id, entry.title)
+            raise
+        except PixelixInstallError:
+            await async_sync_interrupted_issue(self.hass, entry.entry_id, entry.title)
             raise
 
-        delete_issues(self.hass, self._entry)
-        await self._async_refresh_device_version()
+        delete_issues(self.hass, entry.entry_id)
+        await async_refresh_device_version(self.hass, entry)
 
-    def _create_issues(self, error: PixelixInstallError) -> None:
-        """Tell the user that the device may need attention.
+    def _create_unsupported_issue(self) -> None:
+        """Tell the user that the PixelixUpdater of the device is too old.
+
+        The issue records the version of the device, so no update is offered
+        until the device runs another version.
 
         Args:
             self: The entity instance.
-            error: The failure of the installation.
 
         Returns:
             None.
@@ -358,101 +400,19 @@ class PixelixFirmwareUpdate(CoordinatorEntity[PixelixCatalogCoordinator], Update
         ir.async_create_issue(
             self.hass,
             DOMAIN,
-            f"{ISSUE_INSTALL_FAILED}_{self._entry.entry_id}",
+            unsupported_issue_id(self._entry.entry_id),
             is_fixable=False,
             is_persistent=True,
             severity=ir.IssueSeverity.ERROR,
-            translation_key=ISSUE_INSTALL_FAILED,
-            translation_placeholders={
-                "name": self._entry.title,
-                "stage": str(error.stage),
-                "url": error.updater_url or self._client.base_url,
-            },
+            translation_key=ISSUE_UPDATER_UNSUPPORTED,
+            translation_placeholders={"name": self._entry.title},
+            data={"entry_id": self._entry.entry_id, "sw_version": self._client.sw_version or ""},
         )
-
-        if InstallStage.RESTORE == error.stage:
-            ir.async_create_issue(
-                self.hass,
-                DOMAIN,
-                f"{ISSUE_RESTORE_PENDING}_{self._entry.entry_id}",
-                is_fixable=True,
-                is_persistent=True,
-                severity=ir.IssueSeverity.ERROR,
-                translation_key=ISSUE_RESTORE_PENDING,
-                translation_placeholders={"name": self._entry.title},
-                data={"entry_id": self._entry.entry_id},
-            )
-
-    async def _async_refresh_device_version(self) -> None:
-        """Read the new version from the device and show it in the registry.
-
-        Args:
-            self: The entity instance.
-
-        Returns:
-            None.
-        """
-        client = self._client
-        try:
-            await client.async_get_device_id()
-        except PixelixError as err:
-            _LOGGER.debug(
-                "Cannot read the new version of %s (%s).",
-                self._entry.title,
-                type(err).__name__,
-            )
-
-        registry = dr.async_get(self.hass)
-        identifier = self._entry.unique_id or self._entry.entry_id
-        device = registry.async_get_device_by_identifier((DOMAIN, identifier), self._entry.entry_id)
-        if device is not None and client.sw_version is not None:
-            registry.async_update_device(device.id, sw_version=client.sw_version)
 
 
 ###############################################################################
 # Functions
 ###############################################################################
-
-
-def create_installer(
-    hass: HomeAssistant,
-    entry: "PixelixConfigEntry",
-    progress: Callable[[int], None],
-) -> FirmwareInstaller:
-    """Create the firmware installer of a device.
-
-    Args:
-        hass: The Home Assistant instance.
-        entry: The config entry of the device.
-        progress: Called with the progress in percent after each stage.
-
-    Returns:
-        The installer.
-    """
-    return FirmwareInstaller(
-        hass=hass,
-        entry_id=entry.entry_id,
-        client=entry.runtime_data.client,
-        session=async_get_clientsession(hass, verify_ssl=entry.data.get(CONF_VERIFY_SSL, False)),
-        host=entry.data[CONF_HOST],
-        username=entry.data[CONF_USERNAME],
-        password=entry.data[CONF_PASSWORD],
-        progress=progress,
-    )
-
-
-def delete_issues(hass: HomeAssistant, entry: "PixelixConfigEntry") -> None:
-    """Delete the repair issues of a failed installation.
-
-    Args:
-        hass: The Home Assistant instance.
-        entry: The config entry of the device.
-
-    Returns:
-        None.
-    """
-    ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_INSTALL_FAILED}_{entry.entry_id}")
-    ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_RESTORE_PENDING}_{entry.entry_id}")
 
 
 async def async_setup_entry(

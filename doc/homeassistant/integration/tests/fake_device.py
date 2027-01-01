@@ -137,6 +137,13 @@ class FakeDevice:
         self.fail_upload_code: str | None = None
         self.answers_in_updater = True
         self.boot_failures = 0
+        # An updater older than v2.0.0 has neither /hostname nor /partitionSize.
+        self.legacy_updater = False
+        # False: the device does not come up after the activation.
+        self.boots_after_activate = True
+        # True: the activation switches, but its answer gets lost.
+        self.activate_connection_error = False
+        self._flashed_version: str | None = None
         self._refusals = 0
         self._same_server = URL(app_base_url).origin() == URL(updater_base_url).origin()
 
@@ -244,6 +251,15 @@ class FakeDevice:
         if self._is_booting() or self.mode != "updater" or not self.answers_in_updater:
             return _unreachable(method, url)
 
+        # The updater redirects every unknown path to its HTML start page.
+        if self.legacy_updater and url.path in ("/hostname", "/partitionSize"):
+            return AiohttpClientMockResponse(
+                method,
+                url,
+                text="<!DOCTYPE html><html><body>PixelixUpdater</body></html>",
+                headers={"Content-Type": "text/html"},
+            )
+
         if url.path == "/hostname":
             result["hostname"] = self.updater_hostname
         elif url.path == "/partitionSize":
@@ -268,13 +284,33 @@ class FakeDevice:
                 )
             name, _, content = form_fields(data)[0]
             self.uploads.append((name, content))
+            # Writing the filesystem image replaces the configuration.
+            if name == "firmware.bin":
+                self._flashed_version = self.activated_sw_version
+            else:
+                self.files = dict(DEFAULT_FILES)
         else:
-            self.mode = "app"
-            self._refusals = self.boot_failures
-            self.sw_version = self.activated_sw_version
-            self.files = dict(DEFAULT_FILES)
+            self._activate()
+            if self.activate_connection_error:
+                return _unreachable(method, url)
 
         return AiohttpClientMockResponse(method, url, json={"data": result})
+
+    def _activate(self) -> None:
+        """Boot the application partition, with the new firmware if one was written.
+
+        Args:
+            self: The device instance.
+
+        Returns:
+            None.
+        """
+        self.mode = "app" if self.boots_after_activate else "off"
+        self._refusals = self.boot_failures
+
+        if self._flashed_version is not None:
+            self.sw_version = self._flashed_version
+            self._flashed_version = None
 
     def _is_booting(self) -> bool:
         """Refuse a request while the device restarts.
@@ -428,6 +464,7 @@ def create_installer(
         ENTRY_ID,
         client,
         session,
+        session,
         host,
         USERNAME,
         PASSWORD,
@@ -435,53 +472,119 @@ def create_installer(
     )
 
 
+# The backup mirrors the storage format, therefore it has many fields.
+# pylint: disable-next=too-many-arguments
+def backup_data(
+    files: dict[str, bytes],
+    ip_address: str = HOST_A,
+    device_id: str = "112233445566",
+    *,
+    flash_started: bool = True,
+    release: Release | None = None,
+    target: str = TARGET,
+) -> dict[str, Any]:
+    """Build the stored data of a configuration backup.
+
+    Args:
+        files: The content of the backed up files by path.
+        ip_address: The stored IPv4 address of the device.
+        device_id: The id of the device which the backup belongs to.
+        flash_started: Whether the switch to the updater was requested.
+        release: The release which is installed, the test release if None.
+        target: The build target of the device.
+
+    Returns:
+        The data of the storage.
+    """
+    release = release or make_release()
+    images = release.targets[target]
+
+    return {
+        "files": {
+            path: base64.b64encode(content).decode("ascii")
+            for path, content in files.items()
+        },
+        "ip_address": ip_address,
+        "device_id": device_id,
+        "target": target,
+        "release": {
+            "version": release.version,
+            "tag": release.tag,
+            "firmware_url": images.firmware_url,
+            "firmware_sha256": images.firmware_sha256,
+            "filesystem_file": images.filesystem_file,
+            "filesystem_url": images.filesystem_url,
+            "filesystem_sha256": images.filesystem_sha256,
+        },
+        "flash_started": flash_started,
+    }
+
+
+# The backup mirrors the storage format, therefore it has many fields.
+# pylint: disable-next=too-many-arguments
 def seed_backup(
     hass_storage: dict[str, Any],
     files: dict[str, bytes],
-    ip_address: str | None = None,
+    ip_address: str = HOST_A,
     device_id: str = "112233445566",
+    *,
+    flash_started: bool = True,
+    entry_id: str = ENTRY_ID,
 ) -> None:
     """Store a configuration backup of an earlier installation.
 
     Args:
         hass_storage: The storage of the Home Assistant test instance.
         files: The content of the backed up files by path.
-        ip_address: The stored IPv4 address of the device, if any.
+        ip_address: The stored IPv4 address of the device.
         device_id: The id of the device which the backup belongs to.
+        flash_started: Whether the switch to the updater was requested.
+        entry_id: The id of the config entry which owns the backup.
 
     Returns:
         None.
     """
-    data: dict[str, Any] = {
-        "files": {
-            path: base64.b64encode(content).decode("ascii")
-            for path, content in files.items()
-        },
-        "device_id": device_id,
-    }
-
-    if ip_address is not None:
-        data["ip_address"] = ip_address
-
-    seed_store(hass_storage, data)
+    seed_store(
+        hass_storage,
+        backup_data(files, ip_address, device_id, flash_started=flash_started),
+        entry_id,
+    )
 
 
-def seed_store(hass_storage: dict[str, Any], data: Any) -> None:
+def seed_store(
+    hass_storage: dict[str, Any], data: Any, entry_id: str = ENTRY_ID
+) -> None:
     """Put raw data into the storage of the configuration backup.
 
     Args:
         hass_storage: The storage of the Home Assistant test instance.
         data: The data of the storage.
+        entry_id: The id of the config entry which owns the backup.
 
     Returns:
         None.
     """
-    hass_storage[STORE_KEY] = {
+    key = f"pixelix.backup.{entry_id}"
+    hass_storage[key] = {
         "version": 1,
         "minor_version": 1,
-        "key": STORE_KEY,
+        "key": key,
         "data": data,
     }
+
+
+def stored_backup(hass_storage: dict[str, Any]) -> dict[str, Any] | None:
+    """Read the raw data of the configuration backup.
+
+    Args:
+        hass_storage: The storage of the Home Assistant test instance.
+
+    Returns:
+        The data of the storage, or None if no backup is stored.
+    """
+    entry = hass_storage.get(STORE_KEY)
+
+    return None if entry is None else dict(entry["data"])
 
 
 def stored_files(hass_storage: dict[str, Any]) -> dict[str, bytes] | None:

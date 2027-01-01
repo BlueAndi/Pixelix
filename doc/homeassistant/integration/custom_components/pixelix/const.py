@@ -77,9 +77,10 @@ RELEASE_URL = "https://github.com/BlueAndi/Pixelix/releases/tag/"
 # How often the release catalog is read.
 CATALOG_UPDATE_INTERVAL = timedelta(hours=6)
 
-# Ids (without the entry id) of the repair issues of a firmware installation.
-ISSUE_INSTALL_FAILED = "install_failed"
-ISSUE_RESTORE_PENDING = "restore_pending"
+# Ids (without the entry id) and translation keys of the repair issues of a
+# firmware update.
+ISSUE_UPDATE_INTERRUPTED = "update_interrupted"
+ISSUE_UPDATER_UNSUPPORTED = "updater_unsupported"
 
 # Timings of a firmware installation in seconds.
 DOWNLOAD_TIMEOUT = 120

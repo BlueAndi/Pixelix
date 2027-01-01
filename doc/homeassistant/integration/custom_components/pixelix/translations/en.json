@@ -80,25 +80,25 @@
         }
     },
     "issues": {
-        "install_failed": {
-            "title": "Pixelix update of {name} failed",
-            "description": "The firmware update of {name} failed in the stage \"{stage}\". The device may still run the PixelixUpdater. Open its web interface at {url} and return to Pixelix there, then check the device."
-        },
-        "restore_pending": {
-            "title": "Configuration of {name} not restored",
+        "update_interrupted": {
+            "title": "Pixelix update of {name} interrupted",
             "fix_flow": {
                 "step": {
                     "confirm": {
-                        "title": "Restore the configuration",
-                        "description": "The configuration backup of {name} was not written back after the update. Make sure the device runs Pixelix and is reachable, then submit to restore the backup."
+                        "title": "Finish the update of {name}",
+                        "description": "The firmware update of {name} to version {version} was interrupted. The device may still run the PixelixUpdater (no display output, web interface at {url}) or may already run Pixelix again, possibly without its configuration. The configuration backup is kept in Home Assistant.\n\nMake sure the device is powered and connected to the network, then submit. Home Assistant continues the update where the device is and restores the configuration. The repair can be repeated until it succeeds. Use the web interface of the PixelixUpdater only as a last resort."
                     }
                 },
                 "abort": {
-                    "restore_failed": "The configuration could not be restored. Check that the device is reachable and runs Pixelix, then try again.",
-                    "busy": "Another installation or restore is running on the device. Try again when it has finished.",
-                    "no_backup": "No configuration backup is stored, there is nothing to restore."
+                    "recovery_failed": "The update could not be finished. Check that the device is powered and reachable, then start the repair again.",
+                    "busy": "Another installation or repair is running on the device. Try again when it has finished.",
+                    "no_backup": "No configuration backup of an interrupted update is stored, there is nothing to finish."
                 }
             }
+        },
+        "updater_unsupported": {
+            "title": "PixelixUpdater of {name} is too old",
+            "description": "The PixelixUpdater on {name} is older than v2.0.0 and can not be used for updates from Home Assistant. The device was returned to Pixelix unchanged, with its configuration. Flash PixelixUpdater v2.0.0 or newer via USB. No update is offered until the device reports another firmware version."
         }
     }
 }

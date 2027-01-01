@@ -85,7 +85,14 @@ from .const import (
     MODEL,
     SERVICE_NOTIFY,
 )
+from .backup import BackupStore
 from .coordinator import async_get_catalog_coordinator
+from .recovery import (
+    INSTALL_LOCKS_KEY,
+    async_sync_interrupted_issue,
+    delete_issues,
+    get_install_lock,
+)
 from .validation import max_bytes, normalize_name
 
 ###############################################################################
@@ -104,8 +111,9 @@ class PixelixRuntimeData:
     hostname: str | None = None
     mqtt_online: bool = False
     mqtt_unsubscribe: Callable[[], None] | None = None
-    # Only one installation or restore may run on a device at a time.
-    install_lock: asyncio.Lock = dataclass_field(default_factory=asyncio.Lock)
+    # The options with which the entry was set up. Only a change of them
+    # reloads the entry.
+    options: dict[str, Any] = dataclass_field(default_factory=dict)
 
 
 type PixelixConfigEntry = ConfigEntry[PixelixRuntimeData]
@@ -201,7 +209,7 @@ async def async_setup_entry(
         ConfigEntryAuthFailed: The web login was rejected.
     """
     client = _create_client(hass, entry)
-    runtime_data = PixelixRuntimeData(client=client)
+    runtime_data = PixelixRuntimeData(client=client, options=dict(entry.options))
     entry.runtime_data = runtime_data
 
     # Verify authentication if the device is reachable. If rejected, request
@@ -252,6 +260,10 @@ async def async_setup_entry(
         **_device_details(client),
     )
 
+    # An update which was interrupted, e.g. by a restart of Home Assistant,
+    # is offered for repair.
+    await async_sync_interrupted_issue(hass, entry.entry_id, entry.title)
+
     # The catalog is shared by all devices. An unreachable catalog does not
     # block the setup, the next scheduled refresh retries.
     coordinator = async_get_catalog_coordinator(hass)
@@ -282,10 +294,32 @@ async def async_unload_entry(
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
+async def async_remove_entry(
+    hass: HomeAssistant, entry: PixelixConfigEntry
+) -> None:
+    """Remove the configuration backup and the repair issues of a device.
+
+    Args:
+        hass: The Home Assistant instance.
+        entry: The removed config entry of the device.
+
+    Returns:
+        None.
+    """
+    await BackupStore(hass, entry.entry_id).async_remove()
+    delete_issues(hass, entry.entry_id)
+    hass.data.get(INSTALL_LOCKS_KEY, {}).pop(entry.entry_id, None)
+
+
 async def _async_options_updated(
     hass: HomeAssistant, entry: PixelixConfigEntry
 ) -> None:
     """Reload the config entry after its options were changed.
+
+    The listener is called for every change of the entry, e.g. of its title
+    or unique id during the setup, which needs no reload. A reload during
+    an installation or repair is skipped, the options apply at the next
+    reload.
 
     Args:
         hass: The Home Assistant instance.
@@ -294,6 +328,16 @@ async def _async_options_updated(
     Returns:
         None.
     """
+    if dict(entry.options) == entry.runtime_data.options:
+        return
+
+    if get_install_lock(hass, entry.entry_id).locked():
+        _LOGGER.info(
+            "The options of %s apply after the running firmware update.",
+            entry.title,
+        )
+        return
+
     await hass.config_entries.async_reload(entry.entry_id)
 
 

@@ -25,7 +25,9 @@
 ###############################################################################
 # Imports
 ###############################################################################
+import asyncio
 import json
+import socket
 from enum import StrEnum
 from http import HTTPStatus
 from typing import Any
@@ -36,6 +38,7 @@ import aiohttp
 from yarl import URL
 
 from .api import (
+    PixelixConnectionError,
     PixelixError,
     PixelixResponseError,
     async_send,
@@ -326,3 +329,44 @@ class PixelixUpdaterClient:
 ###############################################################################
 # Functions
 ###############################################################################
+
+
+def is_updater_of(hostname: str, device_id: str) -> bool:
+    """Check whether an updater runs on the device with the device id.
+
+    Args:
+        hostname: The hostname of the updater.
+        device_id: The device id, which Pixelix reported before.
+
+    Returns:
+        True if the hostname ends with the last 8 characters of the id.
+    """
+    return hostname.lower().endswith(f"-{device_id[-8:].lower()}")
+
+
+async def async_resolve_ipv4(host: str) -> str:
+    """Resolve the host of a device to its IPv4 address.
+
+    The PixelixUpdater does not announce itself via mDNS, therefore the
+    address is resolved while Pixelix still runs.
+
+    Args:
+        host: The host name or IP address of the device.
+
+    Returns:
+        The first IPv4 address of the host.
+
+    Raises:
+        PixelixConnectionError: The host can not be resolved.
+    """
+    try:
+        addresses = await asyncio.get_running_loop().getaddrinfo(
+            host, None, family=socket.AF_INET
+        )
+    except OSError as err:
+        raise PixelixConnectionError(f"Cannot resolve {host}.") from err
+
+    if not addresses:
+        raise PixelixConnectionError(f"Cannot resolve {host}.")
+
+    return str(addresses[0][4][0])

@@ -31,6 +31,7 @@ from unittest.mock import AsyncMock, patch
 
 # Home Assistant and pytest are provided by the test environment only.
 # pylint: disable=import-error
+import aiohttp
 import pytest
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.test_util.aiohttp import (
@@ -102,13 +103,13 @@ def fixture_resolver() -> Iterator[AsyncMock]:
         yield resolver
 
 
-async def test_failure_before_switch_removes_new_backup(
+async def test_unresolvable_host_stores_no_backup(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     hass_storage: dict[str, Any],
     resolver: AsyncMock,
 ) -> None:
-    """A backup of an attempt which never reached the updater is removed.
+    """A host without IPv4 address fails before a backup is stored.
 
     Args:
         hass: The Home Assistant test instance.
@@ -130,7 +131,7 @@ async def test_failure_before_switch_removes_new_backup(
             release, TARGET, DEVICE_ID
         )
 
-    assert error.value.stage is InstallStage.SWITCH
+    assert error.value.stage is InstallStage.BACKUP
     assert STORE_KEY not in hass_storage
     assert device.files == {"/configuration/a.json": b"1"}
     assert not requested(
@@ -168,26 +169,32 @@ async def test_failure_before_switch_keeps_existing_backup(
             release, TARGET, DEVICE_ID
         )
 
-    assert error.value.stage is InstallStage.SWITCH
+    assert error.value.stage is InstallStage.BACKUP
     assert hass_storage[STORE_KEY]["data"] == stored
 
 
-async def test_partition_change_error_keeps_backup(
+async def test_partition_change_connection_error_keeps_backup(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     hass_storage: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A failed switch request may have switched the device, the backup stays.
+    """A switch request without answer may have switched the device, the backup stays.
 
     Args:
         hass: The Home Assistant test instance.
         aioclient_mock: The mock of the aiohttp client.
         hass_storage: The storage of the Home Assistant test instance.
+        monkeypatch: The pytest monkeypatch fixture.
 
     Returns:
         None.
     """
-    aioclient_mock.post(api_url(HOST_A, "/partitionChange"), status=500)
+    monkeypatch.setattr(installer, "UPDATER_TIMEOUT", 0.01)
+    aioclient_mock.post(
+        api_url(HOST_A, "/partitionChange"),
+        exc=aiohttp.ClientConnectionError("Connection reset."),
+    )
     device = FakeDevice(aioclient_mock)
     device.files = {"/configuration/a.json": b"1"}
     release = make_release()
@@ -200,6 +207,7 @@ async def test_partition_change_error_keeps_backup(
 
     assert error.value.stage is InstallStage.SWITCH
     assert stored_files(hass_storage) == {"/configuration/a.json": b"1"}
+    assert hass_storage[STORE_KEY]["data"]["flash_started"] is True
 
 
 async def test_changed_address_is_saved_with_the_backup(

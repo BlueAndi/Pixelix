@@ -249,6 +249,7 @@ async def setup_entry(
     *,
     version: int = 2,
     unique_id: str | None = None,
+    entry_id: str | None = None,
 ) -> MockConfigEntry:
     """Add a Pixelix config entry and set it up.
 
@@ -260,12 +261,14 @@ async def setup_entry(
         version: The version of the config entry.
         unique_id: The unique id. Without one, it is derived from the device
             id as the config flow does.
+        entry_id: The id of the config entry, a random one if None.
 
     Returns:
         The config entry.
     """
     entry = MockConfigEntry(
         domain=DOMAIN,
+        entry_id=entry_id,
         version=version,
         unique_id=unique_id or normalize_name(device_id_value),
         title=title,

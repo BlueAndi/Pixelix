@@ -61,6 +61,7 @@ from .fake_device import (
     STORE_KEY,
     TARGET,
     FakeDevice,
+    backup_data,
     create_installer,
     make_release,
     mock_catalog_images,
@@ -78,8 +79,8 @@ DEVICE_ID = "112233445566"
 UPDATER_URL = f"http://{HOST_A}"
 
 NO_BACKUP_MESSAGE = (
-    "The device is in the PixelixUpdater and no configuration backup exists. "
-    "Return to Pixelix in the updater web interface first."
+    "The device is in the PixelixUpdater and no configuration backup of an "
+    "interrupted update exists. Return to Pixelix in the updater web interface first."
 )
 
 ###############################################################################
@@ -617,12 +618,16 @@ async def test_auth_error_is_reraised(
 @pytest.mark.parametrize(
     "data",
     [
-        {"files": {"/configuration/a.json": "not base64!"}, "device_id": "112233445566"},
-        {"files": ["/configuration/a.json"]},
-        {"files": {"/configuration/a.json": 1}, "device_id": "112233445566"},
-        {"files": {}, "device_id": "112233445566", "ip_address": 7},
+        {**backup_data({}), "files": {"/configuration/a.json": "not base64!"}},
+        {**backup_data({}), "files": ["/configuration/a.json"]},
+        {**backup_data({}), "files": {"/configuration/a.json": 1}},
+        {**backup_data({}), "ip_address": 7},
+        {**backup_data({}), "device_id": ""},
+        {**backup_data({}), "target": None},
+        {**backup_data({}), "flash_started": "yes"},
+        {**backup_data({}), "release": {"version": "11.0.0"}},
+        {"files": {}, "device_id": "112233445566", "ip_address": HOST_A},
         {"files": {}},
-        {"files": {}, "device_id": ""},
         ["files"],
     ],
 )

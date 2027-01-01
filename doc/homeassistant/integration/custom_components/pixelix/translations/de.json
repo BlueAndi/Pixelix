@@ -80,25 +80,25 @@
         }
     },
     "issues": {
-        "install_failed": {
-            "title": "Pixelix-Update von {name} fehlgeschlagen",
-            "description": "Das Firmware-Update von {name} ist in der Phase \"{stage}\" fehlgeschlagen. Das Gerät läuft möglicherweise noch im PixelixUpdater. Öffne dessen Weboberfläche unter {url}, kehre dort zu Pixelix zurück und prüfe dann das Gerät."
-        },
-        "restore_pending": {
-            "title": "Konfiguration von {name} nicht wiederhergestellt",
+        "update_interrupted": {
+            "title": "Pixelix-Update von {name} unterbrochen",
             "fix_flow": {
                 "step": {
                     "confirm": {
-                        "title": "Konfiguration wiederherstellen",
-                        "description": "Die Konfigurationssicherung von {name} wurde nach dem Update nicht zurückgeschrieben. Stelle sicher, dass das Gerät Pixelix ausführt und erreichbar ist, und bestätige dann, um die Sicherung wiederherzustellen."
+                        "title": "Update von {name} abschließen",
+                        "description": "Das Firmware-Update von {name} auf Version {version} wurde unterbrochen. Das Gerät läuft möglicherweise noch im PixelixUpdater (keine Anzeige, Weboberfläche unter {url}) oder bereits wieder mit Pixelix, eventuell ohne seine Konfiguration. Die Konfigurationssicherung bleibt in Home Assistant erhalten.\n\nStelle sicher, dass das Gerät eingeschaltet und mit dem Netzwerk verbunden ist, und bestätige dann. Home Assistant setzt das Update dort fort, wo das Gerät steht, und stellt die Konfiguration wieder her. Die Reparatur kann wiederholt werden, bis sie gelingt. Nutze die Weboberfläche des PixelixUpdaters nur als letzten Ausweg."
                     }
                 },
                 "abort": {
-                    "restore_failed": "Die Konfiguration konnte nicht wiederhergestellt werden. Prüfe, ob das Gerät erreichbar ist und Pixelix ausführt, und versuche es erneut.",
-                    "busy": "Auf dem Gerät läuft bereits eine Installation oder Wiederherstellung. Versuche es erneut, wenn sie beendet ist.",
-                    "no_backup": "Es ist keine Konfigurationssicherung gespeichert, es gibt nichts wiederherzustellen."
+                    "recovery_failed": "Das Update konnte nicht abgeschlossen werden. Prüfe, ob das Gerät eingeschaltet und erreichbar ist, und starte die Reparatur erneut.",
+                    "busy": "Auf dem Gerät läuft bereits eine Installation oder Reparatur. Versuche es erneut, wenn sie beendet ist.",
+                    "no_backup": "Es ist keine Konfigurationssicherung eines unterbrochenen Updates gespeichert, es gibt nichts abzuschließen."
                 }
             }
+        },
+        "updater_unsupported": {
+            "title": "PixelixUpdater von {name} ist zu alt",
+            "description": "Der PixelixUpdater auf {name} ist älter als v2.0.0 und kann nicht für Updates aus Home Assistant verwendet werden. Das Gerät wurde unverändert, mit seiner Konfiguration, zu Pixelix zurückgeschaltet. Flashe den PixelixUpdater v2.0.0 oder neuer per USB. Bis das Gerät eine andere Firmware-Version meldet, wird kein Update angeboten."
         }
     }
 }

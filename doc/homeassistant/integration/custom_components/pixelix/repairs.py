@@ -1,4 +1,4 @@
-"""Repair flows of the Pixelix integration."""
+"""Repair flow of an interrupted firmware update of the Pixelix integration."""
 
 # MIT License
 #
@@ -36,9 +36,20 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
 
 from .api import PixelixAuthError, PixelixError
-from .update import create_installer, delete_issues
+from .backup import BackupCorruptError, BackupStore
+from .const import DOMAIN
+from .recovery import (
+    async_refresh_device_version,
+    async_sync_interrupted_issue,
+    create_installer,
+    delete_issues,
+    get_install_lock,
+    interrupted_issue_id,
+    interrupted_placeholders,
+)
 
 if TYPE_CHECKING:
     from . import PixelixConfigEntry
@@ -53,8 +64,13 @@ _LOGGER = logging.getLogger(__name__)
 ###############################################################################
 
 
-class PixelixRestoreFlow(RepairsFlow):
-    """Restore the configuration backup after a failed restore."""
+class PixelixRecoveryFlow(RepairsFlow):
+    """Finish an interrupted firmware update with the stored backup.
+
+    The installer continues in the state in which the device is found: in
+    its updater it flashes again, on the version of the update it restores
+    the configuration only, on another version it switches and flashes.
+    """
 
     def __init__(self, entry_id: str) -> None:
         """Create the flow.
@@ -84,63 +100,75 @@ class PixelixRestoreFlow(RepairsFlow):
         return await self.async_step_confirm()
 
     async def async_step_confirm(self, user_input: dict[str, str] | None = None) -> FlowResult:
-        """Ask for the confirmation and restore the backup.
+        """Ask for the confirmation and finish the update.
 
         Args:
             self: The flow instance.
             user_input: The submitted form, None before the user confirmed.
 
         Returns:
-            The form, the end of the flow or the abort, if the backup could
-            not be restored.
+            The form, the end of the flow or the abort, if the update could
+            not be finished.
         """
         entry = self.hass.config_entries.async_get_entry(self._entry_id)
         if entry is None or ConfigEntryState.LOADED != entry.state:
-            return self.async_abort(reason="restore_failed")
+            return self.async_abort(reason="recovery_failed")
 
         if user_input is None:
+            issue = ir.async_get(self.hass).async_get_issue(DOMAIN, interrupted_issue_id(self._entry_id))
             return self.async_show_form(
                 step_id="confirm",
                 data_schema=vol.Schema({}),
-                description_placeholders={"name": entry.title},
+                description_placeholders=dict(issue.translation_placeholders or {}) if issue is not None else {"name": entry.title},
             )
 
-        lock = entry.runtime_data.install_lock
+        lock = get_install_lock(self.hass, self._entry_id)
         if lock.locked():
             return self.async_abort(reason="busy")
 
         async with lock:
-            return await self._async_restore(entry)
+            return await self._async_recover(entry)
 
-    async def _async_restore(self, entry: "PixelixConfigEntry") -> FlowResult:
-        """Restore the backup of a device.
+    async def _async_recover(self, entry: "PixelixConfigEntry") -> FlowResult:
+        """Finish the interrupted update of a device with its stored backup.
 
         Args:
             self: The flow instance.
             entry: The config entry of the device.
 
         Returns:
-            The end of the flow, which is an abort if nothing was restored.
+            The end of the flow, which is an abort if nothing was done.
         """
+        try:
+            backup = await BackupStore(self.hass, entry.entry_id).async_load()
+        except BackupCorruptError:
+            _LOGGER.warning("The configuration backup of %s is unreadable, it is kept unchanged.", entry.title)
+            return self.async_abort(reason="recovery_failed")
+
+        if backup is None:
+            # There is nothing left to recover, the issue is obsolete.
+            ir.async_delete_issue(self.hass, DOMAIN, interrupted_issue_id(entry.entry_id))
+            return self.async_abort(reason="no_backup")
+
         installer = create_installer(self.hass, entry, _ignore_progress)
         try:
-            restored = await installer.async_restore_backup()
-        except PixelixAuthError:
-            entry.async_start_reauth(self.hass)
-            return self.async_abort(reason="restore_failed")
+            await installer.async_install(backup.release, backup.target, backup.device_id)
         except (PixelixError, HomeAssistantError) as err:
-            _LOGGER.debug(
-                "The restore of %s failed (%s).",
+            _LOGGER.warning(
+                "The repair of the update of %s failed (%s).",
                 entry.title,
                 type(err).__name__,
             )
-            return self.async_abort(reason="restore_failed")
+            await async_sync_interrupted_issue(self.hass, entry.entry_id, entry.title)
+            if isinstance(err, PixelixAuthError):
+                entry.async_start_reauth(self.hass)
+            return self.async_abort(
+                reason="recovery_failed",
+                description_placeholders=interrupted_placeholders(entry.title, backup),
+            )
 
-        delete_issues(self.hass, entry)
-
-        if not restored:
-            # There is nothing left to restore, the issues are obsolete.
-            return self.async_abort(reason="no_backup")
+        delete_issues(self.hass, entry.entry_id)
+        await async_refresh_device_version(self.hass, entry)
 
         return self.async_create_entry(data={})
 
@@ -151,7 +179,7 @@ class PixelixRestoreFlow(RepairsFlow):
 
 
 def _ignore_progress(percent: int) -> None:
-    """Ignore the progress of the restore, the flow has no progress display.
+    """Ignore the progress of the repair, the flow has no progress display.
 
     Args:
         percent: The progress in percent.
@@ -175,8 +203,8 @@ async def async_create_fix_flow(
         data: The data of the issue, which holds the id of the config entry.
 
     Returns:
-        The flow which restores the configuration backup.
+        The flow which finishes the interrupted update.
     """
     del hass, issue_id
 
-    return PixelixRestoreFlow(str((data or {}).get("entry_id", "")))
+    return PixelixRecoveryFlow(str((data or {}).get("entry_id", "")))
