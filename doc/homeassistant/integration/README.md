@@ -138,7 +138,7 @@ Every device gets an `update` entity named *Firmware*. It shows the installed fi
 
 The latest release is read from the release catalog on GitHub Pages (`https://blueandi.github.io/Pixelix/`) every 6 hours. By default only stable releases are offered. To get release candidates as well, open **Settings → Devices & services → Pixelix → Configure** and enable *Include pre-releases*. The entries are reloaded on a change.
 
-A device is only offered an update if the release contains installable images for its hardware. The Ulanzi TC002 and the native application are not updated this way and show no update.
+A device is only offered an update if the release contains installable images for its hardware. The native application is not updated this way and shows no update. The Ulanzi TC002 is updated directly, see [Ulanzi TC002](#ulanzi-tc002).
 
 The update requires **PixelixUpdater v2.0.0 or newer** on the device. The PixelixUpdater can not be updated over the air; flash a newer one via USB. An older PixelixUpdater is detected during the switch: the device is returned to Pixelix unchanged, the repair issue *PixelixUpdater of ... is too old* is shown and no update is offered until the device reports another firmware version.
 
@@ -167,6 +167,18 @@ Use the web interface of the PixelixUpdater only as a last resort, if the repair
 Removing the device from Home Assistant removes its backup and its repair issues as well.
 
 The installation can be automated, e.g. at night, with the blueprint [pixelix_auto_update.yaml](../../blueprint/pixelix_auto_update.yaml). It installs the updates of the selected devices at the given time.
+
+### Ulanzi TC002
+
+The Ulanzi TC002 has no PixelixUpdater. It is updated directly over its REST API, and its supervisor applies the new firmware at the next start. The device is matched by its board `ulanzi-tc002` (`hwVersion` `ulanzi-tc002` or starting with `ulanzi-tc002-`). The entry must use HTTPS, see [HTTPS](#https).
+
+1. Downloads `program` and `data.tar` and verifies their size and SHA-256 checksum.
+2. Reads `/version.json` of the device. If it differs from the release or is missing, uploads `data.tar` and waits until `/version.json` reports the release.
+3. Uploads `program` and waits until the device reports the release as `swVersion` with an unchanged device id.
+
+The configuration (plugin configurations, uploaded files and `/tls/`) is kept, nothing is backed up and no repair issue is created. A failure is reported by the installation only. If the firmware did not arrive, the update is still offered; a retry skips a filesystem which is already updated.
+
+The supervisor rolls back a program which fails to start 3 times in a row. The installation then fails with a message that the supervisor may have rolled the firmware back. A device which never answers after the firmware upload fails with *The device did not answer after the firmware update.* The device refuses a second update while one is in progress (*Another update is in progress.*); the integration does not retry, start the installation again later. The supervisor and the bootstrap library are not updated this way, they come with the USB installer.
 
 ## Troubleshooting
 

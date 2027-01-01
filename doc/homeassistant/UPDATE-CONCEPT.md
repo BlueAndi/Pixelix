@@ -4,7 +4,7 @@
 
 ## Concept: Firmware Update From Home Assistant <!-- omit in toc -->
 
-**Status:** ESP32 implemented in integration 0.4.0. Ulanzi TC002: specified, see [Ulanzi TC002](#ulanzi-tc002).
+**Status:** ESP32 implemented in integration 0.4.0, Ulanzi TC002 in 0.5.0.
 
 - [Goal](#goal)
 - [Constraints](#constraints)
