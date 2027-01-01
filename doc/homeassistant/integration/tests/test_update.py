@@ -47,7 +47,7 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import (
 )
 
 from custom_components.pixelix.api import PixelixAuthError, PixelixClient, PixelixConnectionError
-from custom_components.pixelix.catalog import Catalog, FirmwareImages, Release
+from custom_components.pixelix.catalog import Catalog, DirectImages, FirmwareImages, Release
 from custom_components.pixelix.const import (
     CONF_INCLUDE_PRERELEASES,
     DOMAIN,
@@ -763,3 +763,168 @@ async def test_entity_claims_device_before_first_await(
 
     installer_class.assert_called_once()
     assert not entity.in_progress
+
+
+TC002_HW_VERSION = "ulanzi-tc002-LED-52x16"
+TC002_RELEASE = Release(
+    "11.0.0",
+    "v11.0.0",
+    False,
+    {},
+    {"ulanzi-tc002": DirectImages("http://p", "a" * 64, 1, "http://d", "b" * 64, 1)},
+)
+
+
+@contextmanager
+def patched_direct_installer(**kwargs: Any) -> Iterator[MagicMock]:
+    """Replace the direct installer of the update platform.
+
+    Args:
+        **kwargs: Attributes of the mocked installer instance, e.g. the
+            ``async_install`` mock.
+
+    Yields:
+        The mocked factory ``create_direct_installer``.
+    """
+    instance = MagicMock()
+    instance.async_install = AsyncMock()
+    for name, value in kwargs.items():
+        setattr(instance, name, value)
+
+    with patch("custom_components.pixelix.update.create_direct_installer", return_value=instance) as factory:
+        yield factory
+
+
+async def test_tc002_offered(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_fetch: AsyncMock,
+) -> None:
+    """A release with only a direct target is offered to the TC002.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        catalog_fetch: The mock of the catalog download.
+
+    Returns:
+        None.
+    """
+    _, entity_id = await setup_update(
+        hass, aioclient_mock, catalog_fetch, Catalog(TC002_RELEASE, TC002_RELEASE), hw_version=TC002_HW_VERSION
+    )
+
+    state = hass.states.get(entity_id)
+
+    assert state is not None
+    assert "on" == state.state
+    assert TC002_RELEASE.version == state.attributes["latest_version"]
+
+
+async def test_tc002_not_offered_without_target(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_fetch: AsyncMock,
+) -> None:
+    """A release without a target for the TC002 is not offered.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        catalog_fetch: The mock of the catalog download.
+
+    Returns:
+        None.
+    """
+    other = Release("11.0.0", "v11.0.0", False, {}, {"other-board": TC002_RELEASE.direct_targets["ulanzi-tc002"]})
+    _, entity_id = await setup_update(
+        hass, aioclient_mock, catalog_fetch, Catalog(other, other), hw_version=TC002_HW_VERSION
+    )
+
+    state = hass.states.get(entity_id)
+
+    assert state is not None
+    assert "off" == state.state
+    assert "10.0.0" == state.attributes["latest_version"]
+
+
+async def test_tc002_install_uses_direct_installer(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_fetch: AsyncMock,
+) -> None:
+    """The TC002 is installed with the direct installer, not the ESP32 one.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        catalog_fetch: The mock of the catalog download.
+
+    Returns:
+        None.
+    """
+    _, entity_id = await setup_update(
+        hass, aioclient_mock, catalog_fetch, Catalog(TC002_RELEASE, TC002_RELEASE), hw_version=TC002_HW_VERSION
+    )
+
+    with patched_installer() as installer_class, patched_direct_installer() as factory:
+        await call_install(hass, entity_id)
+
+    installer_class.assert_not_called()
+    factory.assert_called_once()
+    factory.return_value.async_install.assert_awaited_once_with(TC002_RELEASE, "ulanzi-tc002", DEVICE_ID_A)
+
+
+async def test_tc002_install_failure_creates_no_issue(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_fetch: AsyncMock,
+) -> None:
+    """A failed direct installation creates no repair issue.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        catalog_fetch: The mock of the catalog download.
+
+    Returns:
+        None.
+    """
+    _, entity_id = await setup_update(
+        hass, aioclient_mock, catalog_fetch, Catalog(TC002_RELEASE, TC002_RELEASE), hw_version=TC002_HW_VERSION
+    )
+
+    with patched_direct_installer(async_install=AsyncMock(side_effect=PixelixInstallError("no", InstallStage.PREPARE))):
+        with pytest.raises(HomeAssistantError):
+            await call_install(hass, entity_id)
+
+    assert [] == [issue for issue in ir.async_get(hass).issues if issue[0] == DOMAIN]
+
+
+async def test_tc002_auth_error_starts_reauth(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    catalog_fetch: AsyncMock,
+) -> None:
+    """A rejected web login during the direct installation starts the reauthentication.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        catalog_fetch: The mock of the catalog download.
+
+    Returns:
+        None.
+    """
+    entry, entity_id = await setup_update(
+        hass, aioclient_mock, catalog_fetch, Catalog(TC002_RELEASE, TC002_RELEASE), hw_version=TC002_HW_VERSION
+    )
+
+    with patched_direct_installer(async_install=AsyncMock(side_effect=PixelixAuthError("no"))):
+        with pytest.raises(HomeAssistantError, match="web login was rejected"):
+            await call_install(hass, entity_id)
+
+    await hass.async_block_till_done()
+    flows = hass.config_entries.flow.async_progress()
+    assert [(entry.entry_id, "reauth")] == [(flow["context"]["entry_id"], flow["context"]["source"]) for flow in flows]
+    assert [] == [issue for issue in ir.async_get(hass).issues if issue[0] == DOMAIN]

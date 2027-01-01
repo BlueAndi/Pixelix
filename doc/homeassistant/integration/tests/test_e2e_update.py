@@ -38,12 +38,14 @@ from unittest.mock import AsyncMock, patch
 # pylint: disable=import-error
 import pytest
 from homeassistant.components.repairs import repairs_flow_manager
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_SSL, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.test_util.aiohttp import (
     AiohttpClientMocker,
 )
@@ -51,6 +53,7 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import (
 from custom_components.pixelix import installer
 from custom_components.pixelix.catalog import Catalog
 from custom_components.pixelix.const import DOMAIN
+from custom_components.pixelix.validation import normalize_name
 
 from .fake_device import (
     ENTRY_ID,
@@ -65,7 +68,16 @@ from .fake_device import (
     requested,
     seed_backup,
 )
-from .helpers import HOST_A, setup_entry
+from .fake_tc002 import (
+    DATA_IMAGE,
+    PROGRAM_IMAGE,
+    TC002_DEVICE_ID,
+    TC002_HOST,
+    FakeTc002Device,
+    make_direct_release,
+    mock_direct_images,
+)
+from .helpers import HOST_A, PASSWORD, USERNAME, setup_entry
 
 ###############################################################################
 # Variables
@@ -391,3 +403,48 @@ async def test_old_updater_returns_device_and_blocks_offer(
     assert state is not None
     assert "off" == state.state
     assert "10.0.0" == state.attributes["latest_version"]
+
+
+async def test_e2e_tc002_install_success(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, catalog_fetch: AsyncMock
+) -> None:
+    """The entity updates an Ulanzi TC002 over HTTPS through the REST API.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        catalog_fetch: The mock of the catalog download.
+
+    Returns:
+        None.
+    """
+    release = make_direct_release()
+    catalog_fetch.return_value = Catalog(release, release)
+    mock_direct_images(aioclient_mock, release)
+    tc002 = FakeTc002Device(aioclient_mock)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id=ENTRY_ID,
+        version=2,
+        unique_id=normalize_name(TC002_DEVICE_ID),
+        title="pixelix-CCCCCCCC",
+        data={CONF_HOST: TC002_HOST, CONF_PORT: 443, CONF_SSL: True, CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    entity_id = er.async_get(hass).async_get_entity_id("update", DOMAIN, f"{entry.unique_id}_firmware")
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert "on" == state.state
+
+    await call_install(hass, entity_id)
+
+    assert tc002.uploads == [("filesystem", DATA_IMAGE), ("firmware", PROGRAM_IMAGE)]
+    assert tc002.sw_version == NEW_SW_VERSION
+    assert get_issue(hass, INTERRUPTED_ISSUE) is None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert "off" == state.state
+    assert not state.attributes["in_progress"]

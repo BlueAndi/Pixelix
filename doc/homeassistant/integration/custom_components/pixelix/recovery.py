@@ -47,6 +47,7 @@ from homeassistant.util.hass_dict import HassKey
 from .api import PixelixError
 from .backup import Backup, BackupCorruptError, BackupStore
 from .const import DOMAIN, ISSUE_UPDATE_INTERRUPTED, ISSUE_UPDATER_UNSUPPORTED
+from .direct_installer import DirectInstaller
 from .installer import FirmwareInstaller
 
 if TYPE_CHECKING:
@@ -113,6 +114,28 @@ def create_installer(
         password=entry.data[CONF_PASSWORD],
         progress=progress,
     )
+
+
+def create_direct_installer(
+    hass: HomeAssistant,
+    entry: "PixelixConfigEntry",
+    progress: Callable[[int], None],
+) -> DirectInstaller:
+    """Create the installer of a device, which receives its updates through the REST API.
+
+    The device is reached with the client of the entry. The images are
+    downloaded with the default session of Home Assistant, which verifies
+    certificates.
+
+    Args:
+        hass: The Home Assistant instance.
+        entry: The config entry of the device.
+        progress: Called with the progress in percent after each stage.
+
+    Returns:
+        The installer.
+    """
+    return DirectInstaller(entry.runtime_data.client, async_get_clientsession(hass), progress)
 
 
 def interrupted_issue_id(entry_id: str) -> str:

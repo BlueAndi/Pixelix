@@ -40,7 +40,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api import PixelixAuthError, PixelixClient, PixelixError
-from .catalog import Release, normalize_version
+from .catalog import Release, find_direct_target, has_target, normalize_version
 from .const import (
     CONF_INCLUDE_PRERELEASES,
     DOMAIN,
@@ -52,6 +52,7 @@ from .installer import PixelixInstallError, PixelixUpdaterUnsupportedError
 from .recovery import (
     async_refresh_device_version,
     async_sync_interrupted_issue,
+    create_direct_installer,
     create_installer,
     delete_issues,
     get_install_lock,
@@ -159,7 +160,7 @@ class PixelixFirmwareUpdate(CoordinatorEntity[PixelixCatalogCoordinator], Update
         result: str | None = None
 
         if release is not None:
-            if self._client.hw_version in release.targets and not self._updater_unsupported():
+            if has_target(release, self._client.hw_version) and not self._updater_unsupported():
                 result = release.version
             else:
                 result = self.installed_version
@@ -273,10 +274,13 @@ class PixelixFirmwareUpdate(CoordinatorEntity[PixelixCatalogCoordinator], Update
 
         release = self._selected_release()
         target = client.hw_version
-        if release is None or target is None or target not in release.targets:
+        direct = None if release is None else find_direct_target(release, target)
+        if release is not None and target is not None and target in release.targets:
+            await self._async_run_installer(release, target, device_id)
+        elif release is not None and direct is not None:
+            await self._async_run_direct_installer(release, direct[0], device_id)
+        else:
             raise HomeAssistantError(f"No firmware images of this release for {target}.")
-
-        await self._async_run_installer(release, target, device_id)
 
     @property
     def _client(self) -> PixelixClient:
@@ -383,6 +387,36 @@ class PixelixFirmwareUpdate(CoordinatorEntity[PixelixCatalogCoordinator], Update
             raise
 
         delete_issues(self.hass, entry.entry_id)
+        await async_refresh_device_version(self.hass, entry)
+
+    async def _async_run_direct_installer(self, release: Release, board: str, device_id: str) -> None:
+        """Run the installer of a device, which updates itself through the REST API.
+
+        An interrupted update leaves no backup and no repair issue, the
+        installation is simply repeated.
+
+        Args:
+            self: The entity instance.
+            release: The release to install.
+            board: The board of the catalog target.
+            device_id: The device id, which the device reported.
+
+        Returns:
+            None.
+
+        Raises:
+            HomeAssistantError: The web login was rejected.
+            PixelixInstallError: The installation failed.
+        """
+        entry = self._entry
+        installer = create_direct_installer(self.hass, entry, self._set_progress)
+
+        try:
+            await installer.async_install(release, board, device_id)
+        except PixelixAuthError as err:
+            entry.async_start_reauth(self.hass)
+            raise HomeAssistantError("The web login was rejected.") from err
+
         await async_refresh_device_version(self.hass, entry)
 
     def _create_unsupported_issue(self) -> None:
