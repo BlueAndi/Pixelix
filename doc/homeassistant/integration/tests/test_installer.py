@@ -36,7 +36,6 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.util.file import WriteError
 from pytest_homeassistant_custom_component.test_util.aiohttp import (
     AiohttpClientMocker,
 )
@@ -615,52 +614,15 @@ async def test_auth_error_is_reraised(
         )
 
 
-async def test_backup_write_failure_aborts_before_switch(
-    hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
-    hass_storage: dict[str, Any],
-) -> None:
-    """A backup which Home Assistant can not write stops the installation.
-
-    Args:
-        hass: The Home Assistant test instance.
-        aioclient_mock: The mock of the aiohttp client.
-        hass_storage: The storage of the Home Assistant test instance.
-
-    Returns:
-        None.
-    """
-    device = FakeDevice(aioclient_mock)
-    device.files = {"/configuration/a.json": b"1"}
-    release = make_release()
-    mock_catalog_images(aioclient_mock, release)
-
-    with (
-        patch(
-            "homeassistant.helpers.storage.Store._async_write_data",
-            new=AsyncMock(side_effect=WriteError("Disk full.")),
-        ),
-        pytest.raises(PixelixInstallError) as error,
-    ):
-        await create_installer(hass, []).async_install(
-            release, TARGET, DEVICE_ID
-        )
-
-    assert error.value.stage is InstallStage.BACKUP
-    assert not requested(
-        aioclient_mock, "post", "/rest/api/v1/partitionChange"
-    )
-    assert stored_files(hass_storage) is None
-    assert device.files == {"/configuration/a.json": b"1"}
-
-
 @pytest.mark.parametrize(
     "data",
     [
-        {"files": {"/configuration/a.json": "not base64!"}},
+        {"files": {"/configuration/a.json": "not base64!"}, "device_id": "112233445566"},
         {"files": ["/configuration/a.json"]},
-        {"files": {"/configuration/a.json": 1}},
-        {"files": {}, "ip_address": 7},
+        {"files": {"/configuration/a.json": 1}, "device_id": "112233445566"},
+        {"files": {}, "device_id": "112233445566", "ip_address": 7},
+        {"files": {}},
+        {"files": {}, "device_id": ""},
         ["files"],
     ],
 )

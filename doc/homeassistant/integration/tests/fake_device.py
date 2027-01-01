@@ -27,16 +27,19 @@
 ###############################################################################
 import base64
 import hashlib
+from contextlib import AbstractContextManager
 from fnmatch import fnmatch
 from http import HTTPStatus
 from posixpath import dirname
 from typing import Any
+from unittest.mock import AsyncMock, patch
 
 # Home Assistant is provided by the test environment only.
 # pylint: disable=import-error
 import aiohttp
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.util.file import WriteError
 from pytest_homeassistant_custom_component.test_util.aiohttp import (
     AiohttpClientMocker,
     AiohttpClientMockResponse,
@@ -436,6 +439,7 @@ def seed_backup(
     hass_storage: dict[str, Any],
     files: dict[str, bytes],
     ip_address: str | None = None,
+    device_id: str = "112233445566",
 ) -> None:
     """Store a configuration backup of an earlier installation.
 
@@ -443,6 +447,7 @@ def seed_backup(
         hass_storage: The storage of the Home Assistant test instance.
         files: The content of the backed up files by path.
         ip_address: The stored IPv4 address of the device, if any.
+        device_id: The id of the device which the backup belongs to.
 
     Returns:
         None.
@@ -451,7 +456,8 @@ def seed_backup(
         "files": {
             path: base64.b64encode(content).decode("ascii")
             for path, content in files.items()
-        }
+        },
+        "device_id": device_id,
     }
 
     if ip_address is not None:
@@ -515,4 +521,18 @@ def requested(
     return any(
         call_method.lower() == method and url.path == path
         for call_method, url, _, _ in aioclient_mock.mock_calls
+    )
+
+
+def failing_store_write() -> AbstractContextManager[Any]:
+    """Make every write of a Home Assistant storage fail.
+
+    The storage logs the error and returns normally, as on a full disk.
+
+    Returns:
+        The patch, to be used as context manager.
+    """
+    return patch(
+        "homeassistant.helpers.storage.Store._async_write_data",
+        new=AsyncMock(side_effect=WriteError("Disk full.")),
     )

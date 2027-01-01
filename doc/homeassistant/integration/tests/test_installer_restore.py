@@ -201,3 +201,33 @@ async def test_restore_backup_auth_error_is_reraised(
         await create_installer(hass, []).async_restore_backup()
 
     assert stored_files(hass_storage) == {"/configuration/a.json": b"1"}
+
+
+async def test_restore_backup_other_device_refused(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_storage: dict[str, Any],
+) -> None:
+    """A backup of another device is not written to this device.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        hass_storage: The storage of the Home Assistant test instance.
+
+    Returns:
+        None.
+    """
+    seed_backup(
+        hass_storage, {"/configuration/a.json": b"1"}, device_id="AABBCCDDEEFF"
+    )
+    device = FakeDevice(aioclient_mock)
+    device.files = dict(DEFAULT_FILES)
+
+    with pytest.raises(PixelixInstallError) as error:
+        await create_installer(hass, []).async_restore_backup()
+
+    assert error.value.stage is InstallStage.RESTORE
+    assert device.files == DEFAULT_FILES
+    assert not requested(aioclient_mock, "delete", "/rest/api/v1/fs/file")
+    assert stored_files(hass_storage) == {"/configuration/a.json": b"1"}

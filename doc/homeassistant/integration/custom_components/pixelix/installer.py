@@ -115,11 +115,13 @@ class InstallStage(StrEnum):
 class _Backup:
     """The configuration of a device, stored during an installation.
 
-    The storage holds ``{"files": {<path>: <base64>}, "ip_address": <ipv4>}``;
-    the address is stored before the switch to the updater.
+    The storage holds ``{"files": {<path>: <base64>}, "device_id": <id>,
+    "ip_address": <ipv4>}``; the address is stored before the switch to the
+    updater.
     """
 
     files: dict[str, bytes]
+    device_id: str
     ip_address: str | None = None
 
 
@@ -191,11 +193,17 @@ class FirmwareInstaller:
         )
         self._stage = InstallStage.PREPARE
         self._updater_url: str | None = None
+        self._backup_created = False
+        self._switch_requested = False
 
     async def async_install(
         self, release: Release, target: str, device_id: str
     ) -> None:
         """Install a release on the device.
+
+        A backup which this attempt created is removed again if the attempt
+        fails before the switch to the updater was requested, because the
+        device still runs with its configuration. An older backup is kept.
 
         Args:
             self: The installer instance.
@@ -212,7 +220,17 @@ class FirmwareInstaller:
         """
         self._stage = InstallStage.PREPARE
         self._updater_url = None
-        await self._async_guard(self._async_run(release, target, device_id))
+        self._backup_created = False
+        self._switch_requested = False
+
+        try:
+            await self._async_guard(self._async_run(release, target, device_id))
+        except (PixelixInstallError, PixelixAuthError):
+            if self._backup_created and not self._switch_requested:
+                await self._store.async_remove()
+                _LOGGER.debug("Removed the unused backup of %s.", self._host)
+            raise
+
         _LOGGER.info(
             "Installed version %s on %s.", release.version, self._host
         )
@@ -298,6 +316,12 @@ class FirmwareInstaller:
         if backup is None:
             return False
 
+        if await self._client.async_get_device_id() != backup.device_id:
+            raise PixelixInstallError(
+                f"The configuration backup belongs to another device than {self._host}.",
+                InstallStage.RESTORE,
+            )
+
         await self._async_restore(backup.files)
 
         return True
@@ -321,6 +345,13 @@ class FirmwareInstaller:
             PixelixError: A request failed.
         """
         backup = await self._async_load_backup()
+
+        if backup is not None and backup.device_id != device_id:
+            raise PixelixInstallError(
+                "The stored configuration backup belongs to another device.",
+                InstallStage.PREPARE,
+            )
+
         updater = await self._async_find_updater(device_id, backup)
 
         # An earlier installation failed in the restore, finish it.
@@ -354,7 +385,7 @@ class FirmwareInstaller:
             self._progress(_PROGRESS_PREPARED)
             self._stage = InstallStage.BACKUP
             if backup is None:
-                backup = await self._async_backup()
+                backup = await self._async_backup(device_id)
             self._progress(_PROGRESS_BACKED_UP)
             self._stage = InstallStage.SWITCH
             updater = await self._async_switch_to_updater(device_id, backup)
@@ -520,16 +551,23 @@ class FirmwareInstaller:
             return None
 
         files = data.get("files") if isinstance(data, dict) else None
+        device_id = data.get("device_id") if isinstance(data, dict) else None
         ip_address = data.get("ip_address") if isinstance(data, dict) else None
 
         try:
-            if not isinstance(files, dict) or not isinstance(ip_address, str | None):
+            if (
+                not isinstance(files, dict)
+                or not isinstance(device_id, str)
+                or not device_id
+                or not isinstance(ip_address, str | None)
+            ):
                 raise ValueError("The backup has an invalid format.")
             return _Backup(
                 {
                     str(path): base64.b64decode(content, validate=True)
                     for path, content in files.items()
                 },
+                device_id,
                 ip_address,
             )
         except (ValueError, TypeError) as err:
@@ -557,7 +595,8 @@ class FirmwareInstaller:
             "files": {
                 path: base64.b64encode(content).decode("ascii")
                 for path, content in backup.files.items()
-            }
+            },
+            "device_id": backup.device_id,
         }
 
         if backup.ip_address is not None:
@@ -571,11 +610,12 @@ class FirmwareInstaller:
                 self._stage,
             )
 
-    async def _async_backup(self) -> _Backup:
+    async def _async_backup(self, device_id: str) -> _Backup:
         """Read the configuration of the device and store it.
 
         Args:
             self: The installer instance.
+            device_id: The device id, which Pixelix reported before.
 
         Returns:
             The backup.
@@ -584,11 +624,13 @@ class FirmwareInstaller:
             PixelixInstallError: The backup was not stored.
             PixelixError: A request failed.
         """
-        backup = _Backup({})
+        backup = _Backup({}, device_id)
 
         for path in await self._client.async_list_files(_CONFIG_DIRECTORY):
             backup.files[path] = await self._client.async_read_file(path)
 
+        # From here on the store may hold a backup of this attempt.
+        self._backup_created = True
         await self._async_save_backup(backup)
         _LOGGER.debug(
             "Backed up %d files of %s.", len(backup.files), self._host
@@ -621,9 +663,13 @@ class FirmwareInstaller:
         updater = self._create_updater(ip_address)
 
         if backup.ip_address != ip_address:
+            self._stage = InstallStage.BACKUP
             backup.ip_address = ip_address
             await self._async_save_backup(backup)
+            self._stage = InstallStage.SWITCH
 
+        # A failed request may still have switched the device.
+        self._switch_requested = True
         await self._client.async_partition_change()
         # The device most likely runs the updater from now on.
         self._updater_url = updater.base_url
