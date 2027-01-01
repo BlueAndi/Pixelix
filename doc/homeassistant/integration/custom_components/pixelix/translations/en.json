@@ -71,5 +71,32 @@
                 }
             }
         }
+    },
+    "entity": {
+        "update": {
+            "firmware": {
+                "name": "Firmware"
+            }
+        }
+    },
+    "issues": {
+        "install_failed": {
+            "title": "Pixelix update of {name} failed",
+            "description": "The firmware update of {name} failed in the stage \"{stage}\". The device may still run the PixelixUpdater. Open its web interface at {url} and return to Pixelix there, then check the device."
+        },
+        "restore_pending": {
+            "title": "Configuration of {name} not restored",
+            "fix_flow": {
+                "step": {
+                    "confirm": {
+                        "title": "Restore the configuration",
+                        "description": "The configuration backup of {name} was not written back after the update. Make sure the device runs Pixelix and is reachable, then submit to restore the backup."
+                    }
+                },
+                "abort": {
+                    "restore_failed": "The configuration could not be restored. Check that the device is reachable and runs Pixelix, then try again."
+                }
+            }
+        }
     }
 }

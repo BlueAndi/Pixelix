@@ -30,12 +30,15 @@ from unittest.mock import AsyncMock
 # Home Assistant is provided by the test environment only.
 # pylint: disable=import-error
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.test_util.aiohttp import (
     AiohttpClientMocker,
 )
 
 from custom_components.pixelix.catalog import Catalog, CatalogError, Release
+from custom_components.pixelix.const import DOMAIN
 from custom_components.pixelix.coordinator import (
     async_get_catalog_coordinator,
 )
@@ -136,9 +139,13 @@ async def test_unload_entry_unloads_update_platform(
     """
     mock_device_status(aioclient_mock, HOST_A, DEVICE_ID_A)
     entry = await setup_entry(hass)
+    entity_id = er.async_get(hass).async_get_entity_id("update", DOMAIN, f"{entry.unique_id}_firmware")
+
+    assert entity_id is not None
+    assert STATE_UNAVAILABLE != hass.states.get(entity_id).state
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
     assert ConfigEntryState.NOT_LOADED == entry.state
-    assert [] == hass.states.async_entity_ids("update")
+    assert STATE_UNAVAILABLE == hass.states.get(entity_id).state

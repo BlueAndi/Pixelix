@@ -71,5 +71,32 @@
                 }
             }
         }
+    },
+    "entity": {
+        "update": {
+            "firmware": {
+                "name": "Firmware"
+            }
+        }
+    },
+    "issues": {
+        "install_failed": {
+            "title": "Pixelix-Update von {name} fehlgeschlagen",
+            "description": "Das Firmware-Update von {name} ist in der Phase \"{stage}\" fehlgeschlagen. Das Gerät läuft möglicherweise noch im PixelixUpdater. Öffne dessen Weboberfläche unter {url}, kehre dort zu Pixelix zurück und prüfe dann das Gerät."
+        },
+        "restore_pending": {
+            "title": "Konfiguration von {name} nicht wiederhergestellt",
+            "fix_flow": {
+                "step": {
+                    "confirm": {
+                        "title": "Konfiguration wiederherstellen",
+                        "description": "Die Konfigurationssicherung von {name} wurde nach dem Update nicht zurückgeschrieben. Stelle sicher, dass das Gerät Pixelix ausführt und erreichbar ist, und bestätige dann, um die Sicherung wiederherzustellen."
+                    }
+                },
+                "abort": {
+                    "restore_failed": "Die Konfiguration konnte nicht wiederhergestellt werden. Prüfe, ob das Gerät erreichbar ist und Pixelix ausführt, und versuche es erneut."
+                }
+            }
+        }
     }
 }
