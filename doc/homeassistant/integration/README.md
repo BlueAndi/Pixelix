@@ -140,6 +140,8 @@ The latest release is read from the release catalog on GitHub Pages (`https://bl
 
 A device is only offered an update if the release contains installable images for its hardware. The Ulanzi TC002 and the native application are not updated this way and show no update.
 
+The update requires **PixelixUpdater v2.0.0 or newer** on the device. The PixelixUpdater can not be updated over the air; flash a newer one via USB. An older PixelixUpdater is detected during the switch: the device is returned to Pixelix unchanged, the repair issue *PixelixUpdater of ... is too old* is shown and no update is offered until the device reports another firmware version.
+
 ### What the installation does
 
 1. Downloads the firmware and filesystem image and verifies their SHA-256 checksum.
@@ -150,22 +152,21 @@ A device is only offered an update if the release contains installable images fo
 
 The entity shows the progress as a percentage. The whole procedure takes a few minutes. **The device restarts several times, and the PixelixUpdater has no display output: the display stays dark or frozen meanwhile.** Do not power the device off during the installation.
 
-The filesystem image replaces the configuration of the device, that is why the backup is restored at the end. A backup is kept until it was restored successfully and is never overwritten by a later attempt.
+The filesystem image replaces the configuration of the device, that is why the backup is restored at the end. Right before the device is switched into the PixelixUpdater, the backup is marked as the record of an update in progress. From then on it is kept until it was restored successfully and is never overwritten. A backup of an attempt which never switched the device is obsolete and replaced by a fresh one.
 
 ### If the installation fails
 
-An installation which fails while the device is in or after the switch to the PixelixUpdater creates a repair issue *Pixelix update of ... failed* under **Settings → System → Repairs**. It names the stage and the address of the PixelixUpdater. The device may still run the PixelixUpdater (no display output, web interface at that address). Two ways out:
+A failure before the switch to the PixelixUpdater leaves the device unchanged; start the installation again later.
 
-- Start the installation again with *Install*. It continues with the device in the PixelixUpdater and reuses the stored backup.
-- Open the web interface of the PixelixUpdater at the shown address, log in with the web login of the device and select *Back to Pixelix*. Then check the device.
+Once the device was switched, a failure (in the PixelixUpdater, while Pixelix starts again, or while the configuration is written back) creates the repair issue *Pixelix update of ... interrupted* under **Settings → System → Repairs**. The same issue appears when Home Assistant is restarted during an installation. The device may still run the PixelixUpdater (no display output, web interface at `http://<IP-ADDRESS>`) or may already run Pixelix, possibly without its configuration. The configuration backup stays in Home Assistant.
 
-If only the configuration could not be written back, the repair issue *Configuration of ... not restored* offers to retry the restore: make sure the device runs Pixelix and is reachable, then select *Submit*.
+Select the issue and *Submit* to repair it. The repair continues where the device is: in the PixelixUpdater it uploads the images again, on the new version it only restores the configuration, on another version it runs the update again. It can be repeated until it succeeds, and the issue disappears then. While the issue exists, *Install* refuses to start a second update.
 
-The repair issue of a failed installation disappears when an installation succeeds.
+Use the web interface of the PixelixUpdater only as a last resort, if the repair keeps failing.
+
+Removing the device from Home Assistant removes its backup and its repair issues as well.
 
 The installation can be automated, e.g. at night, with the blueprint [pixelix_auto_update.yaml](../../blueprint/pixelix_auto_update.yaml). It installs the updates of the selected devices at the given time.
-
-An older PixelixUpdater (which can not be updated over the air) works with the integration as well.
 
 ## Troubleshooting
 
