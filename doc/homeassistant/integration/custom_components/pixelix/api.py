@@ -275,6 +275,173 @@ class PixelixClient:
         """
         await self._async_request("POST", "/notify", payload=payload)
 
+    async def async_list_files(self, directory: str) -> list[str]:
+        """List all files below a directory of the device filesystem.
+
+        The listing is paged and ends with an empty page. Subdirectories are
+        listed recursively, after the files of the directory itself.
+
+        Args:
+            self: The client instance.
+            directory: The absolute path of the directory, e.g.
+                ``/configuration``.
+
+        Returns:
+            The absolute paths of all files, in the order of the listing.
+
+        Raises:
+            PixelixConnectionError: The device is not reachable.
+            PixelixAuthError: The web login was rejected.
+            PixelixRequestError: The device answered with an HTTP error.
+            PixelixResponseError: The answer is invalid or incompatible.
+        """
+        files: list[str] = []
+        directories: list[str] = []
+        page = 0
+
+        while True:
+            payload = await self._async_request(
+                "GET", "/fs", params={"dir": directory, "page": str(page)}
+            )
+            entries = payload.get("data")
+
+            if not isinstance(entries, list):
+                raise PixelixResponseError(
+                    "The file listing is not a list."
+                )
+
+            if not entries:
+                break
+
+            for entry in entries:
+                name = entry.get("name") if isinstance(entry, dict) else None
+
+                if not isinstance(name, str):
+                    raise PixelixResponseError(
+                        "A file listing entry has no name."
+                    )
+
+                if entry.get("type") == "dir":
+                    directories.append(name)
+                else:
+                    files.append(name)
+
+            page += 1
+
+        for subdirectory in directories:
+            files.extend(await self.async_list_files(subdirectory))
+
+        return files
+
+    async def async_read_file(self, path: str) -> bytes:
+        """Read a file of the device filesystem.
+
+        Args:
+            self: The client instance.
+            path: The absolute path of the file.
+
+        Returns:
+            The raw content of the file.
+
+        Raises:
+            PixelixConnectionError: The device is not reachable.
+            PixelixAuthError: The web login was rejected.
+            PixelixRequestError: The device answered with an HTTP error,
+                e.g. because the file does not exist.
+        """
+        status, body = await self._async_send(
+            "GET", "/fs/file", params={"path": path}
+        )
+
+        if status != HTTPStatus.OK:
+            # Raises the error of the device.
+            self._parse_response(status, body.decode("utf-8", errors="replace"))
+
+        return body
+
+    async def async_write_file(self, path: str, content: bytes) -> None:
+        """Write a file to the device filesystem.
+
+        Args:
+            self: The client instance.
+            path: The absolute path of the file.
+            content: The new content of the file.
+
+        Returns:
+            None.
+
+        Raises:
+            PixelixConnectionError: The device is not reachable.
+            PixelixAuthError: The web login was rejected.
+            PixelixRequestError: The device rejected the file.
+            PixelixResponseError: The answer is invalid or incompatible.
+        """
+        data = aiohttp.FormData()
+        data.add_field(
+            "file",
+            content,
+            filename=path,
+            content_type="application/octet-stream",
+        )
+
+        status, body = await self._async_send("POST", "/fs/file", data=data)
+        self._parse_response(status, body.decode("utf-8", errors="replace"))
+
+    async def async_delete_files(self, path_pattern: str) -> None:
+        """Delete files of the device filesystem.
+
+        Args:
+            self: The client instance.
+            path_pattern: The absolute path of the file. The file name may
+                contain a wildcard, e.g. ``/configuration/*.json``.
+
+        Returns:
+            None.
+
+        Raises:
+            PixelixConnectionError: The device is not reachable.
+            PixelixAuthError: The web login was rejected.
+            PixelixRequestError: The device rejected the request.
+            PixelixResponseError: The answer is invalid or incompatible.
+        """
+        await self._async_request(
+            "DELETE", "/fs/file", params={"path": path_pattern}
+        )
+
+    async def async_partition_change(self) -> None:
+        """Make the device switch to its update partition on the next boot.
+
+        Args:
+            self: The client instance.
+
+        Returns:
+            None.
+
+        Raises:
+            PixelixConnectionError: The device is not reachable.
+            PixelixAuthError: The web login was rejected.
+            PixelixRequestError: The device rejected the request.
+            PixelixResponseError: The answer is invalid or incompatible.
+        """
+        await self._async_request("POST", "/partitionChange")
+
+    async def async_restart(self) -> None:
+        """Restart the device.
+
+        Args:
+            self: The client instance.
+
+        Returns:
+            None.
+
+        Raises:
+            PixelixConnectionError: The device is not reachable.
+            PixelixAuthError: The web login was rejected.
+            PixelixRequestError: The device rejected the request.
+            PixelixResponseError: The answer is invalid or incompatible.
+        """
+        await self._async_request("POST", "/restart")
+
     async def _async_request(
         self,
         method: str,
@@ -300,6 +467,44 @@ class PixelixClient:
             PixelixRequestError: The device answered with an HTTP error.
             PixelixResponseError: The answer is invalid or incompatible.
         """
+        status, body = await self._async_send(
+            method, path, params=params, payload=payload
+        )
+
+        return self._parse_response(
+            status, body.decode("utf-8", errors="replace")
+        )
+
+    # pylint: disable-next=too-many-arguments
+    async def _async_send(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, str] | None = None,
+        payload: dict[str, str | int] | None = None,
+        data: aiohttp.FormData | None = None,
+    ) -> tuple[int, bytes]:
+        """Send a request to the REST API of the device.
+
+        Neither the body of the request nor the one of the response is
+        logged.
+
+        Args:
+            self: The client instance.
+            method: The HTTP method.
+            path: The path below the REST API base path.
+            params: The URL parameters, if any.
+            payload: The JSON body, if any.
+            data: The multipart body, if any.
+
+        Returns:
+            The HTTP status code and the raw response body.
+
+        Raises:
+            PixelixConnectionError: The device is not reachable.
+            PixelixAuthError: The web login was rejected.
+        """
         url = self._base_url.with_path(REST_API_PATH + path)
 
         try:
@@ -309,10 +514,11 @@ class PixelixClient:
                     url,
                     params=params,
                     json=payload,
+                    data=data,
                     headers=self._headers,
                 ) as response:
                     status = response.status
-                    body = await response.text(errors="replace")
+                    body = await response.read()
         except (aiohttp.ClientError, TimeoutError) as err:
             _LOGGER.debug(
                 "%s %s%s: connection failed (%s).",
@@ -331,7 +537,7 @@ class PixelixClient:
         if status == HTTPStatus.UNAUTHORIZED:
             raise PixelixAuthError("The web login was rejected.")
 
-        return self._parse_response(status, body)
+        return status, body
 
     @staticmethod
     def _parse_response(status: int, body: str) -> dict[str, Any]:

@@ -55,7 +55,9 @@ from .helpers import (
     OK_RESPONSE,
     SW_VERSION,
     api_url,
+    form_fields,
     mock_device_status,
+    mock_fs_listing,
     mock_notify,
 )
 
@@ -402,3 +404,215 @@ async def test_missing_device_details_are_none(
     assert client.sw_version is None
     assert client.hw_version is None
     assert client.mac is None
+
+
+def file_entry(name: str) -> dict[str, str | int]:
+    """Create a file entry of a listing.
+
+    Args:
+        name: The absolute path of the file.
+
+    Returns:
+        The entry as the device reports it.
+    """
+    return {"name": name, "size": 3, "type": "file"}
+
+
+async def test_list_files_pages_and_directories(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A listing reads all pages and descends into directories.
+
+    Args:
+        hass: Home Assistant test instance.
+        aioclient_mock: Mock aiohttp client.
+
+    Returns:
+        None.
+    """
+    first = [file_entry(f"/configuration/f{i}.json") for i in range(15)]
+    second = [
+        file_entry("/configuration/f15.json"),
+        {"name": "/configuration/sub", "size": 0, "type": "dir"},
+    ]
+    mock_fs_listing(aioclient_mock, HOST_A, "/configuration", [first, second])
+    mock_fs_listing(
+        aioclient_mock,
+        HOST_A,
+        "/configuration/sub",
+        [[file_entry("/configuration/sub/x.json")]],
+    )
+
+    files = await create_client(hass).async_list_files("/configuration")
+
+    assert files == [
+        *(f"/configuration/f{i}.json" for i in range(16)),
+        "/configuration/sub/x.json",
+    ]
+    queries = [dict(call[1].query) for call in aioclient_mock.mock_calls]
+    assert queries == [
+        {"dir": "/configuration", "page": "0"},
+        {"dir": "/configuration", "page": "1"},
+        {"dir": "/configuration", "page": "2"},
+        {"dir": "/configuration/sub", "page": "0"},
+        {"dir": "/configuration/sub", "page": "1"},
+    ]
+
+
+async def test_read_file_returns_bytes(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """The raw content of a file is returned unchanged.
+
+    Args:
+        hass: Home Assistant test instance.
+        aioclient_mock: Mock aiohttp client.
+
+    Returns:
+        None.
+    """
+    aioclient_mock.get(
+        api_url(HOST_A, "/fs/file?path=/configuration/a.bmp"),
+        content=b"BM\x00\xff",
+    )
+
+    content = await create_client(hass).async_read_file("/configuration/a.bmp")
+
+    assert content == b"BM\x00\xff"
+
+
+async def test_read_file_not_found(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A missing file is reported with the message of the device.
+
+    Args:
+        hass: Home Assistant test instance.
+        aioclient_mock: Mock aiohttp client.
+
+    Returns:
+        None.
+    """
+    aioclient_mock.get(
+        api_url(HOST_A, "/fs/file?path=/configuration/a.json"),
+        status=404,
+        json={"status": "error", "error": {"msg": "File not found."}},
+    )
+
+    with pytest.raises(PixelixRequestError, match="File not found.") as err:
+        await create_client(hass).async_read_file("/configuration/a.json")
+
+    assert err.value.status == 404
+
+
+async def test_write_file_multipart(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A file is uploaded as the multipart field file.
+
+    Args:
+        hass: Home Assistant test instance.
+        aioclient_mock: Mock aiohttp client.
+
+    Returns:
+        None.
+    """
+    aioclient_mock.post(api_url(HOST_A, "/fs/file"), json=OK_RESPONSE)
+
+    await create_client(hass).async_write_file("/configuration/a.json", b"{}\n")
+
+    data = aioclient_mock.mock_calls[0][2]
+    assert isinstance(data, aiohttp.FormData)
+    assert form_fields(data) == [("file", "/configuration/a.json", b"{}\n")]
+
+
+async def test_delete_partition_change_restart(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Delete, partition change and restart use their endpoints.
+
+    Args:
+        hass: Home Assistant test instance.
+        aioclient_mock: Mock aiohttp client.
+
+    Returns:
+        None.
+    """
+    aioclient_mock.delete(
+        api_url(HOST_A, "/fs/file?path=/configuration/*.json"),
+        json=OK_RESPONSE,
+    )
+    aioclient_mock.post(api_url(HOST_A, "/partitionChange"), json=OK_RESPONSE)
+    aioclient_mock.post(api_url(HOST_A, "/restart"), json=OK_RESPONSE)
+    client = create_client(hass)
+
+    await client.async_delete_files("/configuration/*.json")
+    await client.async_partition_change()
+    await client.async_restart()
+
+    calls = [
+        (method.upper(), call_url.path, dict(call_url.query))
+        for method, call_url, _, _ in aioclient_mock.mock_calls
+    ]
+    assert calls == [
+        ("DELETE", "/rest/api/v1/fs/file", {"path": "/configuration/*.json"}),
+        ("POST", "/rest/api/v1/partitionChange", {}),
+        ("POST", "/rest/api/v1/restart", {}),
+    ]
+
+
+async def test_file_requests_auth_rejected(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A rejected web login is reported by a read and a write.
+
+    Args:
+        hass: Home Assistant test instance.
+        aioclient_mock: Mock aiohttp client.
+
+    Returns:
+        None.
+    """
+    aioclient_mock.get(
+        api_url(HOST_A, "/fs/file?path=/configuration/a.json"),
+        status=401,
+        text="",
+    )
+    aioclient_mock.post(api_url(HOST_A, "/fs/file"), status=401, text="")
+    client = create_client(hass)
+
+    with pytest.raises(PixelixAuthError):
+        await client.async_read_file("/configuration/a.json")
+
+    with pytest.raises(PixelixAuthError):
+        await client.async_write_file("/configuration/a.json", b"{}")
+
+
+async def test_file_request_never_logs_content(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Neither the file content nor the password appears in a log.
+
+    Args:
+        hass: Home Assistant test instance.
+        aioclient_mock: Mock aiohttp client.
+        caplog: Captured application logs.
+
+    Returns:
+        None.
+    """
+    caplog.set_level(logging.DEBUG)
+    aioclient_mock.get(
+        api_url(HOST_A, "/fs/file?path=/configuration/a.json"),
+        content=b"private-content",
+    )
+    aioclient_mock.post(api_url(HOST_A, "/fs/file"), json=OK_RESPONSE)
+    client = create_client(hass)
+
+    await client.async_read_file("/configuration/a.json")
+    await client.async_write_file("/configuration/a.json", b"private-content")
+
+    assert "private-content" not in caplog.text
+    assert SECRET not in caplog.text

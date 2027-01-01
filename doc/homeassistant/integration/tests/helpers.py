@@ -30,6 +30,7 @@ from typing import Any
 
 # Home Assistant is provided by the test environment only.
 # pylint: disable=import-error
+import aiohttp
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -185,6 +186,57 @@ def notify_payloads(
         data
         for method, called_url, data, _ in aioclient_mock.mock_calls
         if method.lower() == "post" and str(called_url) == url
+    ]
+
+
+def mock_fs_listing(
+    aioclient_mock: AiohttpClientMocker,
+    host: str,
+    directory: str,
+    pages: list[list[dict[str, Any]]],
+) -> None:
+    """Mock the paged file listing of a directory of a device.
+
+    Args:
+        aioclient_mock: The HTTP client mock.
+        host: The address of the device.
+        directory: The absolute path of the directory.
+        pages: The entries of each page, beginning with page 0. Each entry
+            has the keys ``name``, ``size`` and ``type``. The page after the
+            given ones is answered empty, which ends a listing.
+
+    Returns:
+        None.
+    """
+    for index, entries in enumerate([*pages, []]):
+        aioclient_mock.get(
+            api_url(host, f"/fs?dir={directory}&page={index}"),
+            json={"status": "ok", "data": entries},
+        )
+
+
+def form_fields(
+    data: aiohttp.FormData,
+) -> list[tuple[str, str | None, bytes]]:
+    """Get the fields of a multipart request body.
+
+    Args:
+        data: The form data which was sent to the mocked device.
+
+    Returns:
+        A tuple of name, filename and value for each field.
+    """
+    # aiohttp offers no public accessor to the fields of a form.
+    # pylint: disable-next=protected-access
+    fields = data._fields
+
+    return [
+        (
+            str(options["name"]),
+            options.get("filename"),
+            value if isinstance(value, bytes) else str(value).encode(),
+        )
+        for options, _, value in fields
     ]
 
 
