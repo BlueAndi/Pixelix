@@ -41,13 +41,14 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import (
 )
 from yarl import URL
 
-from custom_components.pixelix import installer
+from custom_components.pixelix import install_common, installer
+from custom_components.pixelix.backup import BackupStore
 from custom_components.pixelix.installer import (
     InstallStage,
     PixelixInstallError,
     PixelixUpdaterUnsupportedError,
 )
-from custom_components.pixelix.updater_api import ImageKind
+from custom_components.pixelix.updater_api import ImageKind, PixelixUpdaterClient, PixelixUpdaterError
 
 from .fake_device import (
     DEFAULT_FILES,
@@ -90,7 +91,7 @@ def fast_polling(monkeypatch: pytest.MonkeyPatch) -> None:
     Returns:
         None.
     """
-    monkeypatch.setattr(installer, "POLL_INTERVAL", 0)
+    monkeypatch.setattr(install_common, "POLL_INTERVAL", 0)
 
 
 @pytest.fixture(name="resolver", autouse=True)
@@ -490,6 +491,130 @@ async def test_legacy_updater_resets_earlier_marker(
     data = stored_backup(hass_storage)
     assert data is not None
     assert data["flash_started"] is False
+
+
+async def test_legacy_updater_refusing_return_names_web_interface(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_storage: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An updater older than v2.0.0 which refuses the return points to its web interface.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        hass_storage: The storage of the Home Assistant test instance.
+        monkeypatch: The pytest monkeypatch fixture.
+
+    Returns:
+        None.
+    """
+    monkeypatch.setattr(installer, "UPDATER_TIMEOUT", 0.01)
+    monkeypatch.setattr(
+        PixelixUpdaterClient,
+        "async_activate_app_partition",
+        AsyncMock(side_effect=PixelixUpdaterError("Refused.", "ACTIVATE_FAILED")),
+    )
+    device = FakeDevice(aioclient_mock)
+    device.legacy_updater = True
+    release = make_release()
+    mock_catalog_images(aioclient_mock, release)
+
+    with pytest.raises(PixelixUpdaterUnsupportedError) as error:
+        await create_installer(hass, []).async_install(release, TARGET, DEVICE_ID)
+
+    assert "did not return the device to Pixelix" in str(error.value)
+    assert f"updater web interface at http://{HOST_A}" in str(error.value)
+    assert not device.uploads
+    assert STORE_KEY not in hass_storage
+
+
+async def test_obsolete_backup_of_another_device_is_replaced(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_storage: dict[str, Any],
+) -> None:
+    """A backup of another device, which was never switched, does not block the installation.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        hass_storage: The storage of the Home Assistant test instance.
+
+    Returns:
+        None.
+    """
+    seed_backup(hass_storage, {"/configuration/old.json": b"0"}, device_id="AABBCCDDEEFF", flash_started=False)
+    device = FakeDevice(aioclient_mock)
+    device.files = {"/configuration/a.json": b"1"}
+    release = make_release()
+    mock_catalog_images(aioclient_mock, release)
+
+    await create_installer(hass, []).async_install(release, TARGET, DEVICE_ID)
+
+    assert device.sw_version == NEW_SW_VERSION
+    assert device.files == {"/configuration/a.json": b"1"}
+    assert STORE_KEY not in hass_storage
+
+
+async def test_marked_backup_of_another_device_blocks_installation(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_storage: dict[str, Any],
+) -> None:
+    """A backup of an interrupted update of another device is kept and stops the installation.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        hass_storage: The storage of the Home Assistant test instance.
+
+    Returns:
+        None.
+    """
+    seed_backup(hass_storage, {"/configuration/old.json": b"0"}, device_id="AABBCCDDEEFF")
+    device = FakeDevice(aioclient_mock)
+    release = make_release()
+    mock_catalog_images(aioclient_mock, release)
+
+    with pytest.raises(PixelixInstallError, match="another device"):
+        await create_installer(hass, []).async_install(release, TARGET, DEVICE_ID)
+
+    assert not device.uploads
+    assert stored_files(hass_storage) == {"/configuration/old.json": b"0"}
+
+
+async def test_failed_backup_removal_does_not_fail_installation(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_storage: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A backup which can not be removed is logged only, the installation succeeds.
+
+    Args:
+        hass: The Home Assistant test instance.
+        aioclient_mock: The mock of the aiohttp client.
+        hass_storage: The storage of the Home Assistant test instance.
+        monkeypatch: The pytest monkeypatch fixture.
+
+    Returns:
+        None.
+    """
+    seed_backup(hass_storage, {"/configuration/a.json": b"1"}, flash_started=False)
+    remove = AsyncMock(side_effect=OSError("Read-only file system"))
+    monkeypatch.setattr(BackupStore, "async_remove", remove)
+    device = FakeDevice(aioclient_mock)
+    device.files = {"/configuration/a.json": b"1"}
+    release = make_release()
+    mock_catalog_images(aioclient_mock, release)
+
+    await create_installer(hass, []).async_install(release, TARGET, DEVICE_ID)
+
+    assert device.sw_version == NEW_SW_VERSION
+    assert device.files == {"/configuration/a.json": b"1"}
+    assert 2 == remove.await_count
 
 
 async def test_activate_connection_error_continues_to_verify(

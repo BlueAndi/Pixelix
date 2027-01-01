@@ -40,7 +40,7 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import (
     AiohttpClientMocker,
 )
 
-from custom_components.pixelix import installer
+from custom_components.pixelix import install_common, installer
 from custom_components.pixelix.api import (
     PixelixAuthError,
     PixelixClient,
@@ -102,7 +102,7 @@ def fast_polling(monkeypatch: pytest.MonkeyPatch) -> None:
     Returns:
         None.
     """
-    monkeypatch.setattr(installer, "POLL_INTERVAL", 0)
+    monkeypatch.setattr(install_common, "POLL_INTERVAL", 0)
 
 
 @pytest.fixture(name="resolver", autouse=True)

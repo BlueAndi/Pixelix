@@ -44,7 +44,7 @@ from .api import (
 )
 from .catalog import DirectImages, Release, normalize_version
 from .const import APP_TIMEOUT
-from .installer import InstallStage, PixelixInstallError, async_download, async_poll
+from .install_common import InstallStage, PixelixInstallError, async_download, async_poll
 
 ###############################################################################
 # Variables

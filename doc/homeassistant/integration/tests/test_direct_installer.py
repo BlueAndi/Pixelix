@@ -34,9 +34,9 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import (
     AiohttpClientMocker,
 )
 
-from custom_components.pixelix import direct_installer, installer
+from custom_components.pixelix import direct_installer, install_common
 from custom_components.pixelix.api import PixelixAuthError
-from custom_components.pixelix.installer import InstallStage, PixelixInstallError
+from custom_components.pixelix.install_common import InstallStage, PixelixInstallError
 
 from .fake_device import NEW_SW_VERSION, OLD_SW_VERSION, requested
 from .fake_tc002 import (
@@ -76,7 +76,7 @@ def fast_polling(monkeypatch: pytest.MonkeyPatch) -> None:
     Returns:
         None.
     """
-    monkeypatch.setattr(installer, "POLL_INTERVAL", 0)
+    monkeypatch.setattr(install_common, "POLL_INTERVAL", 0)
     monkeypatch.setattr(direct_installer, "APP_TIMEOUT", 0.05)
 
 
