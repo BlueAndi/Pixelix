@@ -58,10 +58,14 @@ _RELEASE_FIELDS = (
 ###############################################################################
 
 
+# Its methods come from the Home Assistant base class, which the lint job of the CI does not install.
+# pylint: disable-next=too-few-public-methods
 class BackupCorruptError(HomeAssistantError):
     """The stored backup has an invalid format. It is kept unchanged."""
 
 
+# Its methods come from the Home Assistant base class, which the lint job of the CI does not install.
+# pylint: disable-next=too-few-public-methods
 class BackupWriteError(HomeAssistantError):
     """The backup could not be stored."""
 

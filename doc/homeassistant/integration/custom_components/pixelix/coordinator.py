@@ -53,6 +53,8 @@ CATALOG_KEY: HassKey["PixelixCatalogCoordinator"] = HassKey("pixelix_catalog")
 ###############################################################################
 
 
+# Its methods come from the Home Assistant base class, which the lint job of the CI does not install.
+# pylint: disable-next=too-few-public-methods
 class PixelixCatalogCoordinator(DataUpdateCoordinator[Catalog]):
     """Read the release catalog, which all Pixelix devices share."""
 

@@ -64,6 +64,8 @@ class InstallStage(StrEnum):
     RESTORE = "restore"
 
 
+# Its methods come from the Home Assistant base class, which the lint job of the CI does not install.
+# pylint: disable-next=too-few-public-methods
 class PixelixInstallError(HomeAssistantError):
     """The installation of a release failed."""
 

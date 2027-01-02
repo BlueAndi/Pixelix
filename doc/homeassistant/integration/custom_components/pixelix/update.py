@@ -103,6 +103,8 @@ class PixelixFirmwareUpdate(CoordinatorEntity[PixelixCatalogCoordinator], Update
         identifier = entry.unique_id or entry.entry_id
         self._attr_unique_id = f"{identifier}_firmware"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, identifier)})
+        self._attr_in_progress = False
+        self._attr_update_percentage = None
 
     @property
     def should_poll(self) -> bool:

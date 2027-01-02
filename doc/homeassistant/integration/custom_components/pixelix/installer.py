@@ -97,6 +97,8 @@ _UNSUPPORTED_UPDATER_STUCK_MESSAGE = (
 ###############################################################################
 
 
+# Its methods come from the Home Assistant base class, which the lint job of the CI does not install.
+# pylint: disable-next=too-few-public-methods
 class PixelixUpdaterUnsupportedError(PixelixInstallError):
     """The PixelixUpdater of the device is older than v2.0.0.
 

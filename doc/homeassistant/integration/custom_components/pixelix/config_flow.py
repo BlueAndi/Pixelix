@@ -482,6 +482,8 @@ class PixelixConfigFlow(ConfigFlow, domain=DOMAIN):
         return error, device_id, hostname
 
 
+# Its methods come from the Home Assistant base class, which the lint job of the CI does not install.
+# pylint: disable-next=too-few-public-methods
 class PixelixOptionsFlow(OptionsFlow):
     """Change the options of a Pixelix device."""
 
